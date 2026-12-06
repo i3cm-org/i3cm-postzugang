@@ -16,7 +16,7 @@ Agents and people prepare replies. Writing into a real mailbox must stay control
 
 ## Alternatives considered
 
-- **Sending through Microsoft:** out of scope; the person sends from their own program.
+- **Sending through Microsoft:** not in this version; the person sends from their own program. Sending is planned and will be a decision of its own (right `Mail.Send`, new consent).
 
 ## Consequences
 

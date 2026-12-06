@@ -15,7 +15,8 @@ Diese Dokumentation beschreibt das Modul in der Fassung 0.2.0 und die Drohne in 
 - **Mails holen.** Die Drohne liest die Ordner des Postfachs und übergibt jede Nachricht an `mail`. Im Postfach setzt, verschiebt und löscht sie dabei nichts.
 - **Entwürfe ablegen.** Wie bisher, aber nur in das Postfach, das `mail` für die Verbindung angelegt hat.
 - **Hinweis-Mail.** Nach jeder Anmeldung legt die Drohne eine Nachricht in den Posteingang des Postfachs. Ohne sie wird keine Verbindung „Verbunden“.
-- **Nicht enthalten:** Senden über Microsoft, Zugriff über ein delegiertes Konto, private Microsoft-Konten, Schreiben ins Postfach außer Entwürfen und der Hinweis-Mail.
+- **Geplant:** Senden über Microsoft. Es braucht zusätzlich das Recht `Mail.Send` und eine neue Zustimmung jeder Person.
+- **Nicht enthalten:** Zugriff über ein delegiertes Konto, private Microsoft-Konten, Schreiben ins Postfach außer Entwürfen und der Hinweis-Mail.
 
 ## Teile
 

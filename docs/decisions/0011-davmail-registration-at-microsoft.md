@@ -10,7 +10,7 @@ A sign-in at Microsoft needs a registered application. Registering an own applic
 ## Decision
 
 1. Postzugang uses the public registration of DavMail. In the consent dialog Microsoft names the application **DavMail**.
-2. The requested scope is `openid profile offline_access Mail.ReadWrite`: the mails of the signed-in mailbox, no sending.
+2. The requested scope is `openid profile offline_access Mail.ReadWrite`: the mails of the signed-in mailbox, no sending. Sending is planned; it adds `Mail.Send` and needs a new consent.
 3. The drone refuses a sign-in if Microsoft grants other scopes than requested (apart from `email`) or a scope for shared mailboxes.
 4. Sign-ins go through the common endpoint `organizations`, so the directory follows from the sign-in and any Microsoft directory can be used. Personal Microsoft accounts are not supported.
 

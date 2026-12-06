@@ -23,7 +23,8 @@ This documentation describes what is built: the module `postzugang` in version 0
 - **Fetching mails.** The drone reads the folders of the mailbox and hands every message to `mail`. In the mailbox it sets, moves and deletes nothing.
 - **Depositing drafts.** Only into the mailbox that `mail` created for the connection, and only after it was confirmed in `mail`.
 - **Notice mail.** After every sign-in the drone puts a message into the inbox of the mailbox. Without it no connection becomes "Connected".
-- **Not included:** sending through Microsoft, access through a delegated account, personal Microsoft accounts, writing to the mailbox other than drafts and the notice mail.
+- **Planned:** sending through Microsoft. It will need the additional right `Mail.Send` and a new consent of each person.
+- **Not included:** access through a delegated account, personal Microsoft accounts, writing to the mailbox other than drafts and the notice mail.
 
 ## Layout
 
