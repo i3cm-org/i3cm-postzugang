@@ -1,0 +1,52 @@
+<!doctype html>
+<!-- Templates of the module "postzugang". Loaded by the UI frame; contains only <template> elements,
+     no code and no data. The frame fills data-attr and data-field and translates data-label
+     (texts postzugang-connections--label-<key>; on a button it replaces the button's text). The
+     link of a sign-in is fixed here; no address comes from the drone. -->
+<html lang="en">
+<body>
+<template data-page="postzugang" data-title="Postzugang" data-title-key="postzugang-page-title">
+  <postzugang-connect></postzugang-connect>
+</template>
+<template data-aspect="connections" data-type="postzugang:Connection">
+  <dl class="card">
+    <dt data-label="address">Mailbox</dt><dd data-attr="address"></dd>
+    <dt data-label="label">Label</dt><dd data-attr="label"></dd>
+    <dt data-label="status">Status</dt><dd><postzugang-value key="status"></postzugang-value></dd>
+    <dt data-label="connectedAt">Connected</dt><dd data-attr="connectedAt"></dd>
+    <dt data-label="lastError">Last error</dt><dd data-attr="lastError"></dd>
+    <dt data-label="importSince">Fetch from</dt><dd data-attr="importSince"></dd>
+    <dt data-label="importState">Fetching</dt><dd><postzugang-value key="importState"></postzugang-value></dd>
+    <dt data-label="importAt">Fetching reported</dt><dd data-attr="importAt"></dd>
+    <dt data-label="importError">Fetching error</dt><dd data-attr="importError"></dd>
+  </dl>
+  <postzugang-refresh status="anmeldung trennen entfernen"></postzugang-refresh>
+  <p data-label="signInHint">A running sign-in with its code is in the tree below this connection.</p>
+  <p data-label="revokeHintText">After disconnecting, also remove the app "DavMail" at Microsoft (My Account, Apps), so that old copies of the sign-in no longer hold.</p>
+  <base-action op="postzugang/signIn" params='{"id": "{id}"}' confirm="Start a new sign-in for this mailbox? / Für dieses Postfach neu anmelden?" data-label="actionSignIn">Sign in again</base-action>
+  <base-action op="postzugang/disconnect" params='{"id": "{id}"}' confirm="Disconnect this mailbox? / Dieses Postfach trennen?" data-label="actionDisconnect">Disconnect</base-action>
+  <base-action op="postzugang/remove" params='{"id": "{id}"}' confirm="Remove this connection? / Diese Verbindung entfernen?" data-label="actionRemove">Remove</base-action>
+</template>
+<template data-aspect="connections" data-type="postzugang:SignIn">
+  <dl class="card">
+    <dt data-label="status">Status</dt><dd><postzugang-value key="status"></postzugang-value></dd>
+    <dt data-label="userCode">Code</dt><dd data-attr="userCode"></dd>
+    <dt data-label="expiresAt">Valid until</dt><dd data-attr="expiresAt"></dd>
+    <dt data-label="result">Result</dt><dd data-attr="result"></dd>
+  </dl>
+  <!-- the frame does not poll: while the sign-in runs, the node is shown again every 5 seconds -->
+  <postzugang-refresh status="wartet angefordert code"></postzugang-refresh>
+  <postzugang-when status="wartet angefordert">
+    <p data-label="waitHint">The code is being requested. This page updates itself; the code appears here within a minute or two.</p>
+  </postzugang-when>
+  <postzugang-when status="code">
+    <p><span data-label="codeHint">Enter the code at Microsoft and sign in with the account that may open this mailbox:</span>
+      <a href="https://microsoft.com/devicelogin" target="_blank" rel="noopener noreferrer">https://microsoft.com/devicelogin</a></p>
+    <p data-label="codeFailHint">If you already entered a code and the sign-in failed: disconnect in i3cm and remove the app "DavMail" at Microsoft.</p>
+  </postzugang-when>
+  <postzugang-when status="wartet angefordert code">
+    <base-action op="postzugang/cancelSignIn" params='{"id": "{id}"}' data-label="actionCancel">Cancel</base-action>
+  </postzugang-when>
+</template>
+</body>
+</html>

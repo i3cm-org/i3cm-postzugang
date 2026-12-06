@@ -1,0 +1,199 @@
+# Types, profiles and rooms
+
+The module `postzugang` declares four types in the namespace `postzugang`. Other module sources
+import them as `import { Connection } from "@i3cm/postzugang"`. The notation follows the kernel's
+type notation: an attribute with `?` is optional, all others are required.
+
+Status values are stored as German words. The display texts below are the English ones
+(`i18n/en.ftl`); `i18n/de.ftl` holds the German ones.
+
+Only the module writes these objects. A hook refuses every direct create, update, delete, link and
+unlink for every identity except the carrier `postzugang:system` (see
+[operations.md](operations.md#hook-checkwrite)).
+
+## `postzugang:Space`
+
+The own room of one person in the module. It holds the person's sign-ins (and connections created
+before connections lived in rooms). `connect` or `signIn` creates it on the person's first call.
+
+| Attribute | Value type | Required | Meaning |
+|---|---|---|---|
+| `owner` | `Ref<PersonAccount, "postzugangSpace", "0..1">` | no | The person. A person account has at most one space. |
+| `room` | `Ref<Room, "roomSpace", "0..1">` | yes | The room the space stands for. The space lies in this room itself. |
+
+Display texts: name "Mail access", description "Room of a person in the mail access module".
+
+## `postzugang:Connection`
+
+A connection to one Microsoft 365 mailbox. It lies in the room given at `connect`. The rights of
+that room decide who sees and operates it.
+
+| Attribute | Value type | Required | Meaning |
+|---|---|---|---|
+| `owner` | `Ref<PersonAccount, "postzugangConnections">` | no | Who created the connection. No rights follow from it. |
+| `ownerId` | `string`, `@indexed` | yes | Account id of `owner` as a plain string, readable without the right to read accounts. Set at `connect`, never changed. |
+| `address` | `string`, `@unique`, `@indexed` | yes | Sign-in name of the mailbox, lower case. Unique in the tenant. Never changed while the connection exists; on deletion it becomes `entfernt:<id>` so that the address is free again. |
+| `status` | `Enum`, `@indexed` | yes | See [Connection status](#connection-status). |
+| `statusBefore` | `Enum<"getrennt" \| "verbunden" \| "abgelaufen" \| "fehler">` | no | The status before the running sign-in. A sign-in that does not succeed sets `status` back to it (`getrennt` if missing). |
+| `statusAt` | `DateTime` | yes | When `status` last changed. |
+| `generation` | `Int` | yes | Number of successful sign-ins. `0` at `connect`, `+1` with every `signInDone`. |
+| `msTenant` | `string` | no | Microsoft directory id (GUID, lower case) of the first successful sign-in. |
+| `signedInOid` | `string` | no | Object id of the Microsoft account of the first successful sign-in. |
+| `signedInAs` | `string` | no | Account name of the last successful sign-in; always equal to `address`. |
+| `lastError` | `string` | no | Last error of a sign-in or of the token, as compact JSON `{"class":"…","code":"…"}`. Cleared by `signInDone`. |
+| `connectedAt` | `DateTime` | no | Time of the last successful sign-in. |
+| `checkedAt` | `DateTime` | no | Set by `signInDone`, and by `connectionState` without `status`. |
+| `revokeHint` | `boolean` | no | `true` after a disconnect completed: the view reminds to revoke the app at Microsoft. `false` after `signInDone`. |
+| `label` | `string` | no | Display name, at most 200 characters, control characters removed. |
+| `mailbox` | `string` | no | Id of the `mail:Mailbox` the drone fetches into and deposits into. A plain string: `mail` does not depend on this module. Set once by `mailboxCreated`. |
+| `importSince` | `DateTime` | no | Mails from this time on are fetched. Only the date counts for the search in the mailbox. Set at `connect`, never changed. |
+| `importState` | `Enum<"aus" \| "läuft" \| "fertig" \| "fehler">` | no | State of fetching, see [Fetch state](#fetch-state). |
+| `importAt` | `DateTime` | no | When the drone last reported `importState`. |
+| `importError` | `string` | no | Error of fetching as compact JSON `{"class":"import","code":"…"}`, only while `importState` is `fehler`. Separate from `lastError`. |
+
+`connect` fills `ownerId`, `address`, `status`, `statusBefore`, `statusAt`, `generation`,
+`importSince`, `importState` and, if given, `label`. The drone fills the rest through its
+operations.
+
+Display texts: name `{ $address }`, description "Connection to a Microsoft 365 mailbox, in a room".
+
+### Connection status
+
+| Stored value | Display | Meaning |
+|---|---|---|
+| `getrennt` | Disconnected | No token at the drone. After a disconnect, or after a first sign-in that did not succeed. |
+| `anmeldung` | Signing in | A sign-in is running. |
+| `verbunden` | Connected | The drone holds a valid token for the current `generation`. Fetching and deposits are possible. |
+| `abgelaufen` | Expired | The token is no longer valid, or the drone has no entry for it. |
+| `fehler` | Error | Renewing the token failed repeatedly for another reason than expiry. |
+| `trennen` | Disconnecting | The drone is dropping the token. |
+| `entfernen` | Removing | The drone is dropping the token; afterwards the module deletes the connection. |
+
+Transitions: [operations.md](operations.md#state-machine-of-a-connection).
+
+### Fetch state
+
+| Stored value | Display | Meaning |
+|---|---|---|
+| `aus` | Off | Nothing reported yet. |
+| `läuft` | Running | A pass over the folders has not reached its end. |
+| `fertig` | Up to date | The last pass reached the end without open errors. |
+| `fehler` | Error | See `importError`. |
+
+The display key of `läuft` is `postzugang-Connection-importState-laeuft`: Fluent keys are ASCII,
+and the UI element `postzugang-value` writes umlauts of a value as `ae`, `oe`, `ue`, `ss`.
+
+## `postzugang:SignIn`
+
+A sign-in by device code, asked for by a person. It lies in the own room of that person, so only
+that person, the administrators and the drone see the code.
+
+| Attribute | Value type | Required | Meaning |
+|---|---|---|---|
+| `connection` | `Ref<Connection, "signIns">` | yes | The connection to sign in. |
+| `requestedBy` | `Ref<PersonAccount, "postzugangSignIns">` | no | Who started the sign-in. Only this person may cancel it. |
+| `status` | `Enum`, `@indexed` | yes | See [Sign-in status](#sign-in-status). |
+| `requestedAt` | `DateTime` | yes | When the sign-in was started. Counts for the limit of 5 sign-ins per person and hour. |
+| `codeKind` | `Enum<"ms-devicelogin">` | no | Names the fixed link the view shows (`https://microsoft.com/devicelogin`). No link comes from the drone. |
+| `userCode` | `string` | no | The device code, 4 to 16 characters `A-Z`, `0-9`, `-`. Cleared when the sign-in ends. |
+| `expiresAt` | `DateTime` | no | Until when the code is valid; at most 15 minutes after `signInCode`. |
+| `result` | `string` | no | Why the sign-in ended, as compact JSON `{"class":"…","code":"…"}`. |
+
+Display texts: name "Sign-in { $status }", description "Sign-in by device code".
+
+### Sign-in status
+
+| Stored value | Display | Open | Meaning |
+|---|---|---|---|
+| `wartet` | Waiting | yes | The drone has not taken the sign-in yet. |
+| `angefordert` | Requesting code | yes | The drone took it and starts DavMail. |
+| `code` | Enter the code | yes | The code is ready (`userCode`, `expiresAt`). |
+| `fertig` | Done | no | The sign-in succeeded. |
+| `abgelaufen` | Expired | no | The code ran out, the sign-in waited too long, or the drone restarted. |
+| `abgelehnt` | Refused | no | The drone discarded the sign-in (`result`). |
+| `abgebrochen` | Cancelled | no | Cancelled by the person, or the connection was disconnected or removed. |
+
+Transitions: [operations.md](operations.md#state-machine-of-a-sign-in).
+
+## `postzugang:Config`
+
+The settings of the module in the tenant. Exactly one object, made by `setup` on activation, found
+by `purpose`.
+
+| Attribute | Value type | Required | Meaning |
+|---|---|---|---|
+| `purpose` | `string`, `@unique` | yes | Always `settings`. |
+| `drone` | `Ref<DroneAccount, "postzugangDrone", "0..1">` | no | The drone account whose reports count. Set by `setDrone`. |
+| `msTenant` | `string` | no | No longer used: not set and not checked. |
+
+Display texts: name "Mail access settings", description "Drone and Microsoft directory of the
+tenant".
+
+## Aspect `connections`
+
+The view "Connections". Every person sees the connections they may read, by the rights of their
+rooms, each with the sign-ins they may read (their own; administrators and the drone read all).
+
+| Node | Entry | Attributes | Tabs and sub-nodes |
+|---|---|---|---|
+| `postzugang:Connection` | `generation >= 0` (all connections) | `address`, `label`, `status`, `connectedAt`, `lastError`, `revokeHint`, `importSince`, `importState`, `importAt`, `importError` | tab `signIns` (path `signIns`; columns `status`, `userCode`, `expiresAt`, `requestedAt`); sub-node `signIns` |
+| `postzugang:SignIn` | — | `status`, `codeKind`, `userCode`, `expiresAt`, `result` | — |
+
+The UI templates (`ui/postzugang.html`) show buttons for `signIn`, `disconnect` and `remove` on a
+connection and `cancelSignIn` on an open sign-in. While a connection is in `anmeldung`, `trennen`
+or `entfernen`, or a sign-in is open, the node is shown again every 5 seconds, for at most 20
+minutes. The page `postzugang` holds the form for `connect`.
+
+## Filters
+
+| Name | Type | Expression | Used by |
+|---|---|---|---|
+| `signInsOpen` | `postzugang:SignIn` | `status in ('wartet', 'angefordert', 'code')` | Sign-ins the drone has to work on. |
+| `connectionsToForget` | `postzugang:Connection` | `status in ('trennen', 'entfernen')` | The drone, as `@postzugang:connectionsToForget`: connections whose token it has to drop. |
+
+## Rooms
+
+| Room | Made by | Holds |
+|---|---|---|
+| `postzugang` | The kernel, as the module's room (`rooms` in `module.ts`) | The settings object. Parent of the persons' rooms. |
+| A person's room, a `base:Room` named `Postzugang` | `connect` or `signIn`, on the person's first call | One `postzugang:Space` and the person's sign-ins. Its parent is the room `postzugang`. |
+| Any room of the tenant | The person, chosen at `connect` | Connections. The kernel checks `create@postzugang:Connection` on it. |
+
+## Profiles
+
+| Profile | For | Rights | Room |
+|---|---|---|---|
+| `owner` | People | `read` on `Space`, `Connection`, `SignIn`, when `_room.roomSpace.owner = %me` | `postzugang` |
+| `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `base:Room` | `root` |
+| `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang` | `postzugang`, `root` |
+| `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root` | `postzugang`, `root` |
+| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read` on `base:Room`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
+
+Short names stand for `postzugang:<Type>`.
+
+What the rights mean in the operations:
+
+- `create` of `connector` on a room is what `connect` asks the kernel (`may(room,
+  "create@postzugang:Connection")`).
+- `write` of `connector` on a connection marks who may operate it (`signIn`, `disconnect`,
+  `remove`). Direct writes are still refused by the hook.
+- `read` on `base:Room` lets the form list the rooms; the kernel answers `may` on a room only for
+  whoever can read it.
+- `write` of `admin` on `Config` marks the administrators for `setDrone`, `remove` and
+  `forceRemove` (`may(config, "write@postzugang:Config")`). Tenant administrators (`base:admin`)
+  count as well. The drone (`signer`) only reads `Config` and is therefore no administrator.
+
+`connector` holds in the whole tenant. *Planned:* from kernel 0.12 it is assigned at a single
+room.
+
+## Carrier
+
+| Carrier | Profiles | Use |
+|---|---|---|
+| `system` (identity `postzugang:system`) | `keeper` | Every operation declares `impersonates: ["system"]`. The operations decide who may act, then read and write as the carrier. |
+
+## Settings type
+
+The settings are the type `postzugang:Config` above. Nobody writes it directly: `setup` creates it,
+`setDrone` changes `drone`. Setup steps for administrators are in the
+[tenant administrator guide](../tenant-admin/README.md#the-settings-postzugangconfig).

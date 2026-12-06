@@ -1,0 +1,983 @@
+//! Tests against a small kernel in memory: objects with parts and references, the order
+//! operations the module uses (create, update, link, unlink, delete), one identity at a time.
+
+use super::*;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+
+#[derive(Clone, Default)]
+struct Obj {
+    room: String,
+    parts: BTreeMap<String, serde_json::Map<String, Value>>,
+    refs: Vec<(String, String, String)>, // (reference "ns:Type.end", from, to)
+    version: i64,
+}
+/// a hook that runs once before the next order is checked
+type BeforeOrder = Box<dyn FnOnce(&Mock)>;
+
+struct Mock {
+    objs: RefCell<BTreeMap<String, Obj>>,
+    /// runs once just before the next order is checked: a concurrent writer
+    before_order: RefCell<Option<BeforeOrder>>,
+    /// unique addresses of deleted connections: the kernel deletes softly and keeps them
+    graveyard: RefCell<Vec<Value>>,
+    me: RefCell<String>,
+    now: RefCell<DateTime<Utc>>,
+    next: RefCell<u32>,
+    admins: Vec<String>,
+    /// (person, room): may create and write connections in the room
+    connectors: RefCell<Vec<(String, String)>>,
+}
+
+/// Reverse end names of the references the module uses.
+fn reverse(reference: &str) -> &'static str {
+    match reference {
+        "postzugang:Space.owner" => "postzugangSpace",
+        "postzugang:Space.room" => "roomSpace",
+        "postzugang:Connection.owner" => "postzugangConnections",
+        "postzugang:SignIn.connection" => "signIns",
+        "postzugang:SignIn.requestedBy" => "postzugangSignIns",
+        "postzugang:Config.drone" => "postzugangDrone",
+        "base:Room.parent" => "children",
+        _ => "?",
+    }
+}
+
+impl Mock {
+    fn new() -> Mock {
+        let m = Mock {
+            objs: RefCell::new(BTreeMap::new()),
+            before_order: RefCell::new(None),
+            graveyard: RefCell::new(Vec::new()),
+            me: RefCell::new(String::new()),
+            now: RefCell::new(parse_ts("2026-12-04T10:00:00Z").unwrap()),
+            next: RefCell::new(0),
+            admins: vec!["admin".into()],
+            connectors: RefCell::new(Vec::new()),
+        };
+        m.put("r1", "root", ROOM, json!({ "name": "Buchhaltung" }));
+        m.put("r2", "root", ROOM, json!({ "name": "Verein" }));
+        m.put("modroom", "root", ROOM, json!({ "name": "postzugang" }));
+        m.put("cfg", "modroom", CONFIG, json!({ "purpose": SETTINGS }));
+        m.put("drone", "root", DRONE_ACCOUNT, json!({}));
+        m.put("admin", "root", PERSON_ACCOUNT, json!({}));
+        m.attach(
+            "admin",
+            ACCOUNT,
+            json!({ "login": "admin", "email": "admin@firma.de" }),
+        );
+        m.objs.borrow_mut().get_mut("cfg").unwrap().refs.push((
+            "postzugang:Config.drone".into(),
+            "cfg".into(),
+            "drone".into(),
+        ));
+        m
+    }
+    fn put(&self, id: &str, room: &str, t: &str, attrs: Value) {
+        let mut o = Obj {
+            room: room.into(),
+            ..Default::default()
+        };
+        o.parts
+            .insert(t.into(), attrs.as_object().cloned().unwrap_or_default());
+        self.objs.borrow_mut().insert(id.into(), o);
+    }
+    fn attach(&self, id: &str, t: &str, attrs: Value) {
+        self.objs
+            .borrow_mut()
+            .get_mut(id)
+            .unwrap()
+            .parts
+            .insert(t.into(), attrs.as_object().cloned().unwrap());
+    }
+    fn person(&self, id: &str, email: &str) {
+        self.put(id, "root", PERSON_ACCOUNT, json!({}));
+        self.attach(id, ACCOUNT, json!({ "login": id, "email": email }));
+    }
+    fn allow(&self, who: &str, room: &str) {
+        self.connectors.borrow_mut().push((who.into(), room.into()));
+    }
+    fn as_(&self, who: &str) -> &Self {
+        *self.me.borrow_mut() = who.into();
+        self
+    }
+    fn later(&self, minutes: i64) {
+        let t = *self.now.borrow() + Duration::minutes(minutes);
+        *self.now.borrow_mut() = t;
+    }
+    fn a(&self, id: &str, t: &str, name: &str) -> Value {
+        self.objs
+            .borrow()
+            .get(id)
+            .and_then(|o| o.parts.get(t))
+            .and_then(|p| p.get(name))
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+    fn count(&self, t: &str) -> usize {
+        self.objs
+            .borrow()
+            .values()
+            .filter(|o| o.parts.contains_key(t))
+            .count()
+    }
+    fn view(&self, id: &str) -> Option<Value> {
+        let objs = self.objs.borrow();
+        let o = objs.get(id)?;
+        let parts: Vec<Value> = o
+            .parts
+            .iter()
+            .map(|(t, a)| json!({ "type": t, "attributes": a }))
+            .collect();
+        let mut refs: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for other in objs.values() {
+            for (r, from, to) in &other.refs {
+                let end = r.rsplit('.').next().unwrap().to_string();
+                if from == id {
+                    refs.entry(end).or_default().push(to.clone());
+                }
+                if to == id {
+                    refs.entry(reverse(r).into())
+                        .or_default()
+                        .push(from.clone());
+                }
+            }
+        }
+        Some(
+            json!({ "id": id, "room": o.room, "parts": parts, "references": refs, "_version": o.version }),
+        )
+    }
+}
+
+impl Host for Mock {
+    fn me(&self) -> Result<String, String> {
+        Ok(self.me.borrow().clone())
+    }
+    fn is_system(&self) -> Result<bool, String> {
+        Ok(*self.me.borrow() == "system")
+    }
+    fn may(&self, id: &str, art: &str) -> Result<bool, String> {
+        let me = self.me.borrow().clone();
+        if id == "cfg" {
+            return Ok(
+                (art.starts_with("read") || art.starts_with("write")) && self.admins.contains(&me)
+            );
+        }
+        let c = self.connectors.borrow();
+        match art {
+            "create@postzugang:Connection" => Ok(c.iter().any(|(w, r)| *w == me && r == id)),
+            "write@postzugang:Connection" => {
+                let room = self
+                    .objs
+                    .borrow()
+                    .get(id)
+                    .map(|o| o.room.clone())
+                    .unwrap_or_default();
+                Ok(c.iter().any(|(w, r)| *w == me && *r == room))
+            }
+            _ => Ok(false),
+        }
+    }
+    fn rooms(&self) -> Result<Value, String> {
+        Ok(json!({ "postzugang": "modroom" }))
+    }
+    fn get_as_system(&self, id: &str) -> Result<Value, String> {
+        self.view(id)
+            .ok_or_else(|| error_status("object.not_found", "no", json!({}), 404))
+    }
+    fn query_as_system(&self, t: &str, filter: &Value) -> Result<Value, String> {
+        let objs = self.objs.borrow();
+        let mut out = Vec::new();
+        for (id, o) in objs.iter() {
+            let Some(p) = o.parts.get(t) else { continue };
+            if let Some(eq) = filter.get("equals").and_then(Value::as_object)
+                && !eq.iter().all(|(k, v)| p.get(k) == Some(v))
+            {
+                continue;
+            }
+            if filter.get("where").and_then(Value::as_str) == Some("email.exists()")
+                && p.get("email")
+                    .and_then(Value::as_str)
+                    .is_none_or(str::is_empty)
+            {
+                continue;
+            }
+            if let Some(w) = filter.get("where").and_then(Value::as_str) {
+                let allowed: Vec<&str> = w.split('\'').skip(1).step_by(2).collect();
+                if w.starts_with("status in")
+                    && !allowed.contains(&p.get("status").and_then(Value::as_str).unwrap_or(""))
+                {
+                    continue;
+                }
+            }
+            out.push(json!({ "id": id }));
+        }
+        Ok(if filter.get("where").is_some() {
+            json!({ "items": out, "next": null })
+        } else {
+            Value::Array(out)
+        })
+    }
+    fn ends_as_system(&self, id: &str, end: &str) -> Result<Vec<String>, String> {
+        let v = self.view(id).unwrap_or(Value::Null);
+        Ok(v.get("references")
+            .and_then(|r| r.get(end))
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+    fn order_as_system(&self, order: &Value) -> Result<Value, String> {
+        let ops = order.get("ops").unwrap_or(order);
+        let hook = self.before_order.borrow_mut().take();
+        if let Some(hook) = hook {
+            hook(self);
+        }
+        if let Some(ex) = order.get("expectVersions").and_then(Value::as_object) {
+            for (id, v) in ex {
+                if self.objs.borrow().get(id).map(|o| o.version) != v.as_i64() {
+                    return Err(error_status(
+                        "version.changed",
+                        "changed",
+                        json!({ "id": id }),
+                        409,
+                    ));
+                }
+            }
+        }
+
+        let mut local: BTreeMap<String, String> = BTreeMap::new();
+        let resolve = |l: &BTreeMap<String, String>, s: &str| {
+            l.get(s).cloned().unwrap_or_else(|| s.to_string())
+        };
+        for op in ops.as_array().unwrap() {
+            match op["op"].as_str().unwrap() {
+                "create" => {
+                    let n = {
+                        let mut n = self.next.borrow_mut();
+                        *n += 1;
+                        *n
+                    };
+                    let id = format!("o{n}");
+                    let room = resolve(&local, op["room"].as_str().unwrap());
+                    let mut o = Obj {
+                        room,
+                        ..Default::default()
+                    };
+                    for (t, a) in op["types"].as_object().unwrap() {
+                        o.parts.insert(t.clone(), a.as_object().cloned().unwrap());
+                    }
+                    // @unique address
+                    if let Some(addr) = o.parts.get(CONNECTION).and_then(|p| p.get("address"))
+                        && (self.graveyard.borrow().contains(addr)
+                            || self.objs.borrow().values().any(|x| {
+                                x.parts.get(CONNECTION).and_then(|p| p.get("address")) == Some(addr)
+                            }))
+                    {
+                        return Err(error_status(
+                            "integrity.not_unique",
+                            "address",
+                            json!({}),
+                            409,
+                        ));
+                    }
+                    self.objs.borrow_mut().insert(id.clone(), o);
+                    local.insert(op["ref"].as_str().unwrap().into(), id);
+                }
+                "update" => {
+                    let id = resolve(&local, op["id"].as_str().unwrap());
+                    let mut objs = self.objs.borrow_mut();
+                    let o = objs.get_mut(&id).ok_or("object.not_found")?;
+                    o.version += 1;
+                    for (t, a) in op["types"].as_object().unwrap() {
+                        let p = o.parts.get_mut(t).ok_or("type.not_attached")?;
+                        for (k, v) in a.as_object().unwrap() {
+                            if v.is_null() {
+                                p.remove(k);
+                            } else {
+                                p.insert(k.clone(), v.clone());
+                            }
+                        }
+                    }
+                }
+                "link" => {
+                    let from = resolve(&local, op["from"].as_str().unwrap());
+                    let to = resolve(&local, op["to"].as_str().unwrap());
+                    let r = op["reference"].as_str().unwrap().to_string();
+                    self.objs
+                        .borrow_mut()
+                        .get_mut(&from)
+                        .ok_or("object.not_found")?
+                        .refs
+                        .push((r, from.clone(), to));
+                }
+                "unlink" => {
+                    let id = resolve(&local, op["id"].as_str().unwrap());
+                    let end = op["end"].as_str().unwrap().to_string();
+                    if let Some(o) = self.objs.borrow_mut().get_mut(&id) {
+                        o.refs.retain(|(r, _, _)| !r.ends_with(&format!(".{end}")));
+                    }
+                }
+                "delete" => {
+                    let id = resolve(&local, op["id"].as_str().unwrap());
+                    let mut objs = self.objs.borrow_mut();
+                    if let Some(addr) = objs
+                        .get(&id)
+                        .and_then(|o| o.parts.get(CONNECTION))
+                        .and_then(|p| p.get("address"))
+                    {
+                        self.graveyard.borrow_mut().push(addr.clone());
+                    }
+                    objs.remove(&id);
+                    for o in objs.values_mut() {
+                        o.refs.retain(|(_, f, t)| f != &id && t != &id);
+                    }
+                }
+                other => panic!("op {other}"),
+            }
+        }
+        Ok(serde_json::to_value(local).unwrap())
+    }
+    fn now(&self) -> DateTime<Utc> {
+        *self.now.borrow()
+    }
+}
+
+fn eid(e: &str) -> String {
+    serde_json::from_str::<Value>(e).unwrap()["error_id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn cp(address: &str) -> Value {
+    json!({ "room": "r1", "address": address, "importSince": "2026-11-01T00:00:00Z" })
+}
+
+/// anna may connect in r1 and starts a connection to anna@firma.de
+fn started(m: &Mock) -> (String, String) {
+    m.person("anna", "Anna@Firma.de");
+    m.allow("anna", "r1");
+    let r = connect(m.as_("anna"), &cp("anna@firma.de")).unwrap();
+    (
+        r["connection"].as_str().unwrap().to_string(),
+        r["signIn"].as_str().unwrap().to_string(),
+    )
+}
+
+fn connected(m: &Mock) -> (String, String) {
+    m.person("anna", "Anna@Firma.de");
+    m.allow("anna", "r1");
+    let r = connect(m.as_("anna"), &cp("anna@firma.de")).unwrap();
+    let c = r["connection"].as_str().unwrap().to_string();
+    let si = r["signIn"].as_str().unwrap().to_string();
+    sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    sign_in_code(m.as_("drone"), &json!({ "id": si, "codeKind": "ms-devicelogin", "userCode": "ABCD-1234", "expiresAt": "2026-12-04T10:10:00Z" })).unwrap();
+    sign_in_done(m.as_("drone"), &json!({ "id": si, "msTenant": "AAAAAAAA-1111-2222-3333-444444444444", "oid": "o-1", "account": "anna@firma.de" })).unwrap();
+    (c, si)
+}
+
+#[test]
+fn connect_puts_the_connection_in_the_room_and_the_signin_in_the_space() {
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    assert_eq!(m.a(&c, CONNECTION, "address"), json!("anna@firma.de"));
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("anmeldung"));
+    assert_eq!(
+        m.a(&c, CONNECTION, "importSince"),
+        json!("2026-11-01T00:00:00Z")
+    );
+    assert_eq!(m.a(&c, CONNECTION, "importState"), json!("aus"));
+    assert_eq!(m.view(&c).unwrap()["room"], json!("r1"));
+    // the sign-in lies in anna's own room, not in r1
+    let si_room = m.view(&si).unwrap()["room"].as_str().unwrap().to_string();
+    assert_ne!(si_room, "r1");
+    assert_eq!(m.count(SPACE), 1);
+    // the address need not be the login's; any number of mailboxes
+    let r = connect(m.as_("anna"), &cp("buchhaltung@kunde.de")).unwrap();
+    assert_eq!(
+        m.a(r["connection"].as_str().unwrap(), CONNECTION, "address"),
+        json!("buchhaltung@kunde.de")
+    );
+    assert_eq!(m.count(SPACE), 1);
+    // a sign-in while one runs is refused
+    assert_eq!(
+        eid(&sign_in(m.as_("anna"), &json!({ "id": c })).unwrap_err()),
+        "pz.sign_in_running"
+    );
+}
+
+#[test]
+fn connect_needs_the_right_in_the_room_and_a_good_address() {
+    let m = Mock::new();
+    assert_eq!(
+        eid(&connect(m.as_("drone"), &cp("x@firma.de")).unwrap_err()),
+        "pz.person_required"
+    );
+    m.person("ben", "ben@firma.de");
+    assert_eq!(
+        eid(&connect(m.as_("ben"), &cp("ben@firma.de")).unwrap_err()),
+        "pz.not_allowed"
+    );
+    m.allow("ben", "r2");
+    assert_eq!(
+        eid(&connect(m.as_("ben"), &cp("ben@firma.de")).unwrap_err()),
+        "pz.not_allowed"
+    );
+    m.allow("ben", "r1");
+    for bad in [
+        "",
+        "ben",
+        "a@b",
+        "a@b@c.de",
+        "a b@c.de",
+        "<x>@c.de",
+        "a@.de",
+        "a@c.de\u{202e}x",
+        "a\r\nb@c.de",
+    ] {
+        assert_eq!(
+            eid(&connect(m.as_("ben"), &cp(bad)).unwrap_err()),
+            "pz.bad_address",
+            "{bad:?}"
+        );
+    }
+    assert_eq!(
+        eid(&connect(
+            m.as_("ben"),
+            &json!({ "room": "r1", "address": "ben@firma.de" })
+        )
+        .unwrap_err()),
+        "pz.bad_params"
+    );
+    assert_eq!(eid(&connect(m.as_("ben"), &json!({ "room": "r1", "address": "ben@firma.de", "importSince": "2027-01-01T00:00:00Z" })).unwrap_err()), "pz.bad_params");
+    // upper case is folded
+    let r = connect(m.as_("ben"), &cp("Ben@Firma.DE")).unwrap();
+    assert_eq!(
+        m.a(r["connection"].as_str().unwrap(), CONNECTION, "address"),
+        json!("ben@firma.de")
+    );
+}
+
+#[test]
+fn a_mailbox_is_connected_once_in_the_tenant() {
+    let m = Mock::new();
+    started(&m);
+    m.person("ben", "ben@firma.de");
+    m.allow("ben", "r2");
+    assert_eq!(eid(&connect(m.as_("ben"), &json!({ "room": "r2", "address": "ANNA@firma.de", "importSince": "2026-11-01T00:00:00Z" })).unwrap_err()), "pz.mailbox_connected");
+    // a never connected address whose sign-in ended is free again
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    cancel_sign_in(m.as_("anna"), &json!({ "id": si })).unwrap();
+    m.person("ben", "ben@firma.de");
+    m.allow("ben", "r2");
+    let r = connect(
+        m.as_("ben"),
+        &json!({ "room": "r2", "address": "anna@firma.de", "importSince": "2026-11-01T00:00:00Z" }),
+    )
+    .unwrap();
+    assert!(m.view(&c).is_none());
+    assert_eq!(
+        m.view(r["connection"].as_str().unwrap()).unwrap()["room"],
+        json!("r2")
+    );
+    // once connected it stays reserved, also when disconnected
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
+    forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
+    m.person("ben", "ben@firma.de");
+    m.allow("ben", "r2");
+    assert_eq!(eid(&connect(m.as_("ben"), &json!({ "room": "r2", "address": "anna@firma.de", "importSince": "2026-11-01T00:00:00Z" })).unwrap_err()), "pz.mailbox_connected");
+}
+
+#[test]
+fn a_connection_stays_with_its_first_account() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    let si = sign_in(m.as_("anna"), &json!({ "id": c })).unwrap()["signIn"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    sign_in_code(
+        m.as_("drone"),
+        &json!({ "id": si, "codeKind": "ms-devicelogin", "userCode": "ABCD" }),
+    )
+    .unwrap();
+    assert_eq!(eid(&sign_in_done(m.as_("drone"), &json!({ "id": si, "msTenant": "aaaaaaaa-1111-2222-3333-444444444444", "oid": "o-2", "account": "anna@firma.de" })).unwrap_err()), "pz.other_account");
+    sign_in_done(m.as_("drone"), &json!({ "id": si, "msTenant": "aaaaaaaa-1111-2222-3333-444444444444", "oid": "o-1", "account": "anna@firma.de" })).unwrap();
+}
+
+#[test]
+fn full_sign_in_and_generation() {
+    let m = Mock::new();
+    let (c, si) = connected(&m);
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("verbunden"));
+    assert_eq!(m.a(&c, CONNECTION, "generation"), json!(1));
+    assert_eq!(
+        m.a(&c, CONNECTION, "msTenant"),
+        json!("aaaaaaaa-1111-2222-3333-444444444444")
+    );
+    assert_eq!(m.a(&si, SIGNIN, "status"), json!("fertig"));
+    assert_eq!(m.a(&si, SIGNIN, "userCode"), Value::Null);
+    // the settings no longer fix a directory
+    assert_eq!(m.a("cfg", CONFIG, "msTenant"), Value::Null);
+    // sign in again: before = verbunden
+    sign_in(m.as_("anna"), &json!({ "id": c })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "statusBefore"), json!("verbunden"));
+}
+
+#[test]
+fn only_the_named_drone_reports_and_in_order() {
+    let m = Mock::new();
+    let (_, si) = started(&m);
+    m.put("rogue", "root", DRONE_ACCOUNT, json!({}));
+    assert_eq!(
+        eid(&sign_in_start(m.as_("rogue"), &json!({ "id": si })).unwrap_err()),
+        "pz.not_the_drone"
+    );
+    assert_eq!(
+        eid(&sign_in_code(
+            m.as_("drone"),
+            &json!({ "id": si, "codeKind": "ms-devicelogin", "userCode": "ABCD" })
+        )
+        .unwrap_err()),
+        "pz.wrong_state"
+    );
+    sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    assert_eq!(
+        eid(&sign_in_code(
+            m.as_("drone"),
+            &json!({ "id": si, "codeKind": "evil", "userCode": "ABCD" })
+        )
+        .unwrap_err()),
+        "pz.bad_code_kind"
+    );
+    assert_eq!(
+        eid(&sign_in_code(
+            m.as_("drone"),
+            &json!({ "id": si, "codeKind": "ms-devicelogin", "userCode": "<a href>" })
+        )
+        .unwrap_err()),
+        "pz.bad_user_code"
+    );
+    let r = sign_in_code(m.as_("drone"), &json!({ "id": si, "codeKind": "ms-devicelogin", "userCode": "ABCD", "expiresAt": "2027-01-01T00:00:00Z" })).unwrap();
+    assert_eq!(r["expiresAt"], json!("2026-12-04T10:15:00Z"));
+    assert_eq!(
+        eid(&sign_in_code(
+            m.as_("drone"),
+            &json!({ "id": si, "codeKind": "ms-devicelogin", "userCode": "EFGH" })
+        )
+        .unwrap_err()),
+        "pz.wrong_state"
+    );
+    assert_eq!(eid(&sign_in_done(m.as_("drone"), &json!({ "id": si, "msTenant": "cccccccc-1111-2222-3333-444444444444", "oid": "o", "account": "boss@firma.de" })).unwrap_err()), "pz.account_mismatch");
+    m.later(16);
+    assert_eq!(eid(&sign_in_done(m.as_("drone"), &json!({ "id": si, "msTenant": "cccccccc-1111-2222-3333-444444444444", "oid": "o", "account": "anna@firma.de" })).unwrap_err()), "pz.wrong_state");
+}
+
+#[test]
+fn other_directories_are_fine() {
+    let m = Mock::new();
+    connected(&m);
+    let r = connect(m.as_("anna"), &cp("carl@other.de")).unwrap();
+    let si = r["signIn"].as_str().unwrap().to_string();
+    sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    sign_in_code(
+        m.as_("drone"),
+        &json!({ "id": si, "codeKind": "ms-devicelogin", "userCode": "ABCD" }),
+    )
+    .unwrap();
+    sign_in_done(m.as_("drone"), &json!({ "id": si, "msTenant": "bbbbbbbb-1111-2222-3333-444444444444", "oid": "o", "account": "carl@other.de" })).unwrap();
+    assert_eq!(
+        m.a(r["connection"].as_str().unwrap(), CONNECTION, "status"),
+        json!("verbunden")
+    );
+}
+
+#[test]
+fn failed_and_cancelled_sign_ins_go_back() {
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    sign_in_failed(m.as_("drone"), &json!({ "id": si, "status": "abgelehnt", "error": { "class": "target", "code": "pz.account_mismatch<script>" } })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("getrennt"));
+    assert_eq!(
+        m.a(&si, SIGNIN, "result"),
+        json!("{\"class\":\"target\",\"code\":\"pz.account_mismatchscript\"}")
+    );
+    let si2 = sign_in(m.as_("anna"), &json!({ "id": c })).unwrap()["signIn"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    // someone else, even with rights in the room, cannot cancel anna's sign-in
+    m.person("ben", "ben@firma.de");
+    m.allow("ben", "r1");
+    assert_eq!(
+        eid(&cancel_sign_in(m.as_("ben"), &json!({ "id": si2 })).unwrap_err()),
+        "pz.not_found"
+    );
+    cancel_sign_in(m.as_("anna"), &json!({ "id": si2 })).unwrap();
+    assert_eq!(m.a(&si2, SIGNIN, "status"), json!("abgebrochen"));
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("getrennt"));
+    // ben may sign in on the connection of his room; the code lies in his own room
+    let si3 = sign_in(m.as_("ben"), &json!({ "id": c })).unwrap()["signIn"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_ne!(m.view(&si3).unwrap()["room"], m.view(&si2).unwrap()["room"]);
+}
+
+#[test]
+fn disconnect_and_remove_wait_for_the_drone() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    m.person("ben", "ben@firma.de");
+    m.allow("ben", "r2");
+    assert_eq!(
+        eid(&disconnect(m.as_("ben"), &json!({ "id": c })).unwrap_err()),
+        "pz.not_found"
+    );
+    assert_eq!(
+        eid(&sign_in(m.as_("ben"), &json!({ "id": c })).unwrap_err()),
+        "pz.not_found"
+    );
+    disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("trennen"));
+    assert_eq!(
+        eid(&sign_in(m.as_("anna"), &json!({ "id": c })).unwrap_err()),
+        "pz.busy"
+    );
+    forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("getrennt"));
+    assert_eq!(m.a(&c, CONNECTION, "revokeHint"), json!(true));
+    assert_eq!(
+        eid(&forgotten(m.as_("drone"), &json!({ "id": c })).unwrap_err()),
+        "pz.wrong_state"
+    );
+    remove(m.as_("admin"), &json!({ "id": c })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("entfernen"));
+    forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
+    assert_eq!(m.count(CONNECTION), 0);
+    assert_eq!(m.count(SIGNIN), 0);
+    // the same mailbox can be connected again (the address of the deleted one is a tombstone)
+    let again = connect(m.as_("anna"), &cp("anna@firma.de")).unwrap();
+    assert_eq!(
+        m.a(again["connection"].as_str().unwrap(), CONNECTION, "address"),
+        json!("anna@firma.de")
+    );
+}
+
+#[test]
+fn force_remove_only_after_seven_days_by_admin() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    remove(m.as_("anna"), &json!({ "id": c })).unwrap();
+    assert_eq!(
+        eid(&force_remove(m.as_("anna"), &json!({ "id": c })).unwrap_err()),
+        "pz.not_found"
+    );
+    assert_eq!(
+        eid(&force_remove(m.as_("admin"), &json!({ "id": c })).unwrap_err()),
+        "pz.not_stuck"
+    );
+    m.later(7 * 24 * 60);
+    force_remove(m.as_("admin"), &json!({ "id": c })).unwrap();
+    assert_eq!(m.count(CONNECTION), 0);
+}
+
+#[test]
+fn connection_state_only_from_connected() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    connection_state(m.as_("drone"), &json!({ "id": c })).unwrap();
+    connection_state(m.as_("drone"), &json!({ "id": c, "status": "abgelaufen", "error": { "class": "auth", "code": "invalid_grant" } })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("abgelaufen"));
+    connection_state(m.as_("drone"), &json!({ "id": c, "status": "fehler" })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("abgelaufen"));
+    assert_eq!(
+        eid(
+            &connection_state(m.as_("drone"), &json!({ "id": c, "status": "verbunden" }))
+                .unwrap_err()
+        ),
+        "pz.bad_params"
+    );
+}
+
+#[test]
+fn expire_ends_old_sign_ins() {
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    m.later(10);
+    assert_eq!(
+        expire_sign_ins(m.as_("system"), &json!({})).unwrap()["expired"],
+        json!([])
+    );
+    m.later(25);
+    assert_eq!(
+        expire_sign_ins(m.as_("system"), &json!({})).unwrap()["expired"],
+        json!([si])
+    );
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("getrennt"));
+}
+
+#[test]
+fn rate_limit_per_hour() {
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    cancel_sign_in(m.as_("anna"), &json!({ "id": si })).unwrap();
+    for _ in 1..MAX_SIGNINS_PER_HOUR {
+        let si = sign_in(m.as_("anna"), &json!({ "id": c })).unwrap()["signIn"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        cancel_sign_in(m.as_("anna"), &json!({ "id": si })).unwrap();
+    }
+    assert_eq!(
+        eid(&sign_in(m.as_("anna"), &json!({ "id": c })).unwrap_err()),
+        "pz.too_many_signins"
+    );
+    assert_eq!(
+        eid(&connect(m.as_("anna"), &cp("x@firma.de")).unwrap_err()),
+        "pz.too_many_signins"
+    );
+    m.later(61);
+    sign_in(m.as_("anna"), &json!({ "id": c })).unwrap();
+}
+
+#[test]
+fn check_write_only_for_the_carrier() {
+    let m = Mock::new();
+    assert!(
+        check_write(
+            m.as_("system"),
+            &json!({ "type": CONNECTION, "on": "update" })
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        eid(&check_write(
+            m.as_("admin"),
+            &json!({ "type": CONNECTION, "on": "update" })
+        )
+        .unwrap_err()),
+        "pz.write_via_operations"
+    );
+    assert_eq!(
+        eid(&check_write(
+            m.as_("anna"),
+            &json!({ "type": CONNECTION, "on": "create" })
+        )
+        .unwrap_err()),
+        "pz.write_via_operations"
+    );
+}
+
+#[test]
+fn set_drone_only_admin_and_drone_accounts() {
+    let m = Mock::new();
+    m.person("anna", "anna@firma.de");
+    m.allow("anna", "r1");
+    m.put("d2", "root", DRONE_ACCOUNT, json!({}));
+    assert_eq!(
+        eid(&set_drone(m.as_("anna"), &json!({ "account": "d2" })).unwrap_err()),
+        "pz.admin_required"
+    );
+    assert_eq!(
+        eid(&set_drone(m.as_("admin"), &json!({ "account": "anna" })).unwrap_err()),
+        "pz.not_a_drone"
+    );
+    set_drone(m.as_("admin"), &json!({ "account": "d2" })).unwrap();
+    let si = connect(m.as_("anna"), &cp("anna@firma.de")).unwrap()["signIn"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_eq!(
+        eid(&sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap_err()),
+        "pz.not_the_drone"
+    );
+    sign_in_start(m.as_("d2"), &json!({ "id": si })).unwrap();
+}
+
+#[test]
+fn setup_is_idempotent_and_takes_over_old_connections() {
+    let m = Mock::new();
+    m.put(
+        "old",
+        "r1",
+        CONNECTION,
+        json!({ "address": "old@firma.de", "status": "verbunden", "generation": 1 }),
+    );
+    setup(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(m.count(CONFIG), 1);
+    assert_eq!(
+        m.a("old", CONNECTION, "importSince"),
+        json!("2026-12-04T10:00:00Z")
+    );
+    assert_eq!(m.a("old", CONNECTION, "importState"), json!("aus"));
+    m.later(10);
+    m.objs.borrow_mut().remove("cfg");
+    setup(m.as_("system"), &json!({})).unwrap();
+    setup(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(m.count(CONFIG), 1);
+    assert_eq!(
+        m.a("old", CONNECTION, "importSince"),
+        json!("2026-12-04T10:00:00Z")
+    );
+}
+
+#[test]
+fn sign_in_start_tells_the_drone_what_it_needs() {
+    let m = Mock::new();
+    let (_, si) = started(&m);
+    let r = sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    assert_eq!(r["address"], json!("anna@firma.de"));
+    assert_eq!(r["generation"], json!(0));
+    assert_eq!(r["login"], json!("anna"));
+    assert_eq!(r["owner"], json!("anna"));
+    assert_eq!(r["roomName"], json!("Buchhaltung"));
+}
+
+#[test]
+fn mailbox_is_recorded_once() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    assert_eq!(
+        eid(&mailbox_created(m.as_("anna"), &json!({ "id": c, "mailbox": "mb1" })).unwrap_err()),
+        "pz.person_required".replace("person_required", "not_the_drone")
+    );
+    assert_eq!(
+        eid(&mailbox_created(m.as_("drone"), &json!({ "id": c, "mailbox": "mb 1" })).unwrap_err()),
+        "pz.bad_params"
+    );
+    mailbox_created(m.as_("drone"), &json!({ "id": c, "mailbox": "mb1" })).unwrap();
+    mailbox_created(m.as_("drone"), &json!({ "id": c, "mailbox": "mb1" })).unwrap();
+    assert_eq!(
+        eid(&mailbox_created(m.as_("drone"), &json!({ "id": c, "mailbox": "mb2" })).unwrap_err()),
+        "pz.mailbox_differs"
+    );
+    assert_eq!(m.a(&c, CONNECTION, "mailbox"), json!("mb1"));
+}
+
+#[test]
+fn import_state_reports() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    import_state(m.as_("drone"), &json!({ "id": c, "state": "läuft" })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "importState"), json!("läuft"));
+    import_state(
+        m.as_("drone"),
+        &json!({ "id": c, "state": "fehler", "error": { "class": "kernel", "code": "mail.x<y>" } }),
+    )
+    .unwrap();
+    assert_eq!(
+        m.a(&c, CONNECTION, "importError"),
+        json!("{\"class\":\"kernel\",\"code\":\"mail.xy\"}")
+    );
+    assert_eq!(
+        eid(&import_state(m.as_("drone"), &json!({ "id": c, "state": "aus" })).unwrap_err()),
+        "pz.bad_params"
+    );
+    assert_eq!(
+        eid(&import_state(m.as_("anna"), &json!({ "id": c, "state": "läuft" })).unwrap_err()),
+        "pz.not_the_drone"
+    );
+}
+
+#[test]
+fn concurrent_cancel_and_done_do_not_both_win() {
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    sign_in_code(
+        m.as_("drone"),
+        &json!({ "id": si, "codeKind": "ms-devicelogin", "userCode": "ABCD" }),
+    )
+    .unwrap();
+    let si2 = si.clone();
+    *m.before_order.borrow_mut() = Some(Box::new(move |m: &Mock| {
+        *m.me.borrow_mut() = "anna".into();
+        cancel_sign_in(m, &json!({ "id": si2 })).unwrap();
+        *m.me.borrow_mut() = "drone".into();
+    }));
+    let e = sign_in_done(m.as_("drone"), &json!({ "id": si, "msTenant": "aaaaaaaa-1111-2222-3333-444444444444", "oid": "o", "account": "anna@firma.de" })).unwrap_err();
+    assert_eq!(eid(&e), "version.changed");
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("getrennt"));
+    assert_eq!(m.a(&si, SIGNIN, "status"), json!("abgebrochen"));
+}
+
+#[test]
+fn connect_needs_a_named_drone_and_sets_owner_id() {
+    let m = Mock::new();
+    m.objs.borrow_mut().get_mut("cfg").unwrap().refs.clear();
+    m.person("anna", "anna@firma.de");
+    m.allow("anna", "r1");
+    assert_eq!(
+        eid(&connect(m.as_("anna"), &cp("anna@firma.de")).unwrap_err()),
+        "pz.no_drone"
+    );
+    let m = Mock::new();
+    let (c, _) = started(&m);
+    assert_eq!(m.a(&c, CONNECTION, "ownerId"), json!("anna"));
+}
+
+#[test]
+fn drone_is_no_admin_and_schedules_are_system_only() {
+    let m = Mock::new();
+    m.put("d2", "root", DRONE_ACCOUNT, json!({}));
+    assert_eq!(
+        eid(&set_drone(m.as_("drone"), &json!({ "account": "d2" })).unwrap_err()),
+        "pz.person_required"
+    );
+    m.person("anna", "anna@firma.de");
+    assert_eq!(
+        eid(&expire_sign_ins(m.as_("anna"), &json!({})).unwrap_err()),
+        "pz.system_only"
+    );
+    assert_eq!(
+        eid(&setup(m.as_("anna"), &json!({})).unwrap_err()),
+        "pz.system_only"
+    );
+}
+
+#[test]
+fn bad_tenant_or_oid_refused() {
+    let m = Mock::new();
+    let (_, si) = started(&m);
+    sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    sign_in_code(
+        m.as_("drone"),
+        &json!({ "id": si, "codeKind": "ms-devicelogin", "userCode": "ABCD" }),
+    )
+    .unwrap();
+    assert_eq!(
+        eid(&sign_in_done(
+            m.as_("drone"),
+            &json!({ "id": si, "msTenant": "common", "oid": "o", "account": "anna@firma.de" })
+        )
+        .unwrap_err()),
+        "pz.bad_params"
+    );
+    assert_eq!(eid(&sign_in_done(m.as_("drone"), &json!({ "id": si, "msTenant": "aaaaaaaa-1111-2222-3333-444444444444", "oid": "o<x>", "account": "anna@firma.de" })).unwrap_err()), "pz.bad_params");
+}
+
+#[test]
+fn owner_can_end_without_room_right() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    // anna verliert das Recht am Raum: trennen und entfernen gehen weiter, neu anmelden nicht
+    m.connectors.borrow_mut().retain(|(w, _)| w != "anna");
+    assert_eq!(
+        eid(&sign_in(m.as_("anna"), &json!({ "id": c })).unwrap_err()),
+        "pz.not_found"
+    );
+    disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("trennen"));
+    remove(m.as_("anna"), &json!({ "id": c })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("entfernen"));
+}

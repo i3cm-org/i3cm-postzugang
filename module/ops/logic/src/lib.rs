@@ -1,0 +1,1234 @@
+//! Operations of the postzugang module, written against a small `Host` trait so that they can be
+//! tested without the kernel. The component (`postzugang-ops`) implements `Host` on the kernel's
+//! connection.
+//!
+//! Persons call `connect`, `cancelSignIn`, `disconnect` and `remove`; administrators `remove`,
+//! `forceRemove` and `setDrone`; the drone named in the settings reports with `signInStart`,
+//! `signInCode`, `signInDone`, `signInFailed`, `connectionState` and `forgotten`. Every write goes
+//! through the carrier `system`; the hook `checkWrite` refuses all other writes, links and unlinks
+//! of the module's types. Errors are JSON strings made by `error`, with an HTTP `status`; errors of
+//! the kernel are passed on unchanged.
+
+use chrono::{DateTime, Duration, SecondsFormat, Utc};
+use serde_json::{Value, json};
+
+#[cfg(test)]
+mod tests;
+
+pub const SPACE: &str = "postzugang:Space";
+pub const CONNECTION: &str = "postzugang:Connection";
+pub const SIGNIN: &str = "postzugang:SignIn";
+pub const CONFIG: &str = "postzugang:Config";
+pub const ROOM: &str = "base:Room";
+pub const PERSON_ACCOUNT: &str = "base:PersonAccount";
+pub const ACCOUNT: &str = "base:Account";
+pub const DRONE_ACCOUNT: &str = "base:DroneAccount";
+pub const MODULE_ROOM: &str = "postzugang";
+pub const SETTINGS: &str = "settings";
+
+/// Sign-ins a person may start per hour.
+pub const MAX_SIGNINS_PER_HOUR: usize = 5;
+/// Longest validity of a device code the drone may report.
+pub const MAX_CODE_MINUTES: i64 = 15;
+/// Grace after `expiresAt` before the schedule ends a sign-in.
+pub const EXPIRE_GRACE_MINUTES: i64 = 5;
+/// A sign-in waiting or asking for its code longer than this ends as `abgelaufen`.
+pub const MAX_PENDING_MINUTES: i64 = 30;
+/// Days a connection must have been `trennen` or `entfernen` before `forceRemove`.
+pub const FORCE_REMOVE_DAYS: i64 = 7;
+/// Code kinds and the link the view shows for them; nothing else is accepted.
+pub const CODE_KINDS: &[&str] = &["ms-devicelogin"];
+
+/// What the operations need from the kernel. `get`, `may` and `me` act in the caller's identity;
+/// the `_as_system` functions act as the carrier `system`.
+pub trait Host {
+    fn me(&self) -> Result<String, String>;
+    fn is_system(&self) -> Result<bool, String>;
+    fn may(&self, id: &str, art: &str) -> Result<bool, String>;
+    fn rooms(&self) -> Result<Value, String>;
+    fn get_as_system(&self, id: &str) -> Result<Value, String>;
+    fn query_as_system(&self, type_: &str, filter: &Value) -> Result<Value, String>;
+    fn ends_as_system(&self, id: &str, end: &str) -> Result<Vec<String>, String>;
+    fn order_as_system(&self, ops: &Value) -> Result<Value, String>;
+    fn now(&self) -> DateTime<Utc>;
+}
+
+pub fn error(id: &str, description: &str, params: Value) -> String {
+    error_status(id, description, params, 422)
+}
+
+pub fn error_status(id: &str, description: &str, mut params: Value, status: u16) -> String {
+    let hint = params
+        .as_object_mut()
+        .and_then(|p| p.remove("hint"))
+        .unwrap_or(Value::Null);
+    let mut e =
+        json!({ "error_id": id, "description": description, "params": params, "status": status });
+    if !hint.is_null() {
+        e["hint"] = hint;
+    }
+    e.to_string()
+}
+
+fn ts(t: DateTime<Utc>) -> String {
+    t.to_rfc3339_opts(SecondsFormat::Secs, true)
+}
+
+fn parse_ts(s: &str) -> Option<DateTime<Utc>> {
+    DateTime::parse_from_rfc3339(s)
+        .ok()
+        .map(|t| t.with_timezone(&Utc))
+}
+
+/// The attributes of one type in an object view.
+pub fn part<'a>(view: &'a Value, t: &str) -> Option<&'a serde_json::Map<String, Value>> {
+    view.get("parts")?
+        .as_array()?
+        .iter()
+        .find(|p| p.get("type").and_then(Value::as_str) == Some(t))?
+        .get("attributes")?
+        .as_object()
+}
+
+fn attr(view: &Value, t: &str, name: &str) -> Option<String> {
+    part(view, t)?
+        .get(name)
+        .and_then(Value::as_str)
+        .map(String::from)
+}
+
+fn attr_i64(view: &Value, t: &str, name: &str) -> i64 {
+    part(view, t)
+        .and_then(|p| p.get(name))
+        .and_then(Value::as_i64)
+        .unwrap_or(0)
+}
+
+fn reference(view: &Value, end: &str) -> Option<String> {
+    view.get("references")?
+        .get(end)?
+        .as_array()?
+        .first()?
+        .as_str()
+        .map(String::from)
+}
+
+fn ids(found: &Value) -> Vec<String> {
+    let list = match found {
+        Value::Array(a) => a.clone(),
+        Value::Object(o) => o
+            .get("items")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    list.iter()
+        .filter_map(|v| v.get("id").and_then(Value::as_str).map(String::from))
+        .collect()
+}
+
+fn id_param(params: &Value) -> Result<String, String> {
+    params
+        .get("id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .ok_or_else(|| {
+            error(
+                "pz.bad_params",
+                "id is required",
+                json!({ "param": "id", "hint": "give the id of the object" }),
+            )
+        })
+}
+
+/// One answer for "does not exist" and "not yours", so nothing is revealed.
+fn not_found(id: &str) -> String {
+    error_status(
+        "pz.not_found",
+        "no such object for you",
+        json!({ "id": id, "hint": "check the id; you can act only on your own connections" }),
+        404,
+    )
+}
+
+fn get_typed(host: &dyn Host, id: &str, t: &str) -> Result<Value, String> {
+    match host.get_as_system(id) {
+        Ok(v)
+            if part(&v, t).is_some() && v.get("deleted").and_then(Value::as_bool) != Some(true) =>
+        {
+            Ok(v)
+        }
+        _ => Err(not_found(id)),
+    }
+}
+
+/// The caller as a person: account id, its view. Refuses agents and drones and deactivated accounts.
+fn person(host: &dyn Host) -> Result<(String, Value), String> {
+    let me = host.me()?;
+    let view = host.get_as_system(&me).map_err(|_| {
+        error_status(
+            "pz.person_required",
+            "only a person may do this",
+            json!({ "hint": "sign in to i3cm as yourself" }),
+            403,
+        )
+    })?;
+    if part(&view, PERSON_ACCOUNT).is_none() {
+        return Err(error_status(
+            "pz.person_required",
+            "only a person may do this",
+            json!({ "hint": "sign in to i3cm as yourself" }),
+            403,
+        ));
+    }
+    if part(&view, ACCOUNT)
+        .and_then(|p| p.get("deactivated"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return Err(error_status(
+            "pz.person_required",
+            "the account is deactivated",
+            json!({ "hint": "ask an administrator" }),
+            403,
+        ));
+    }
+    Ok((me, view))
+}
+
+fn config(host: &dyn Host) -> Result<Value, String> {
+    let found = host.query_as_system(CONFIG, &json!({ "equals": { "purpose": SETTINGS } }))?;
+    let id = ids(&found).into_iter().next().ok_or_else(|| {
+        error_status(
+            "pz.not_set_up",
+            "the settings of the module are missing",
+            json!({ "hint": "deactivate and activate the module again, or ask the operator" }),
+            409,
+        )
+    })?;
+    host.get_as_system(&id)
+}
+
+/// An administrator of the tenant: a person who can read the settings (profile `admin` or the keeper of the tenant).
+fn is_admin(host: &dyn Host) -> Result<bool, String> {
+    let cfg = config(host)?;
+    let id = cfg
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    // a write right: readers such as the drone (`signer`) do not hold it; the hook
+    // still refuses direct writes, so the right only marks who administers
+    host.may(&id, "write@postzugang:Config")
+}
+
+/// The caller must be the drone named in the settings.
+fn drone(host: &dyn Host) -> Result<Value, String> {
+    let me = host.me()?;
+    let cfg = config(host)?;
+    if reference(&cfg, "drone").as_deref() != Some(me.as_str()) {
+        return Err(error_status(
+            "pz.not_the_drone",
+            "only the drone named in the settings reports",
+            json!({ "hint": "an administrator names the drone with setDrone" }),
+            403,
+        ));
+    }
+    Ok(cfg)
+}
+
+fn module_room(host: &dyn Host) -> Result<String, String> {
+    host.rooms()?
+        .get(MODULE_ROOM)
+        .and_then(Value::as_str)
+        .map(String::from)
+        .ok_or_else(|| {
+            error_status(
+                "pz.not_set_up",
+                "the module room is not known",
+                json!({ "hint": "ask the operator" }),
+                409,
+            )
+        })
+}
+
+fn status(view: &Value, t: &str) -> String {
+    attr(view, t, "status").unwrap_or_default()
+}
+
+fn open_signin(s: &str) -> bool {
+    matches!(s, "wartet" | "angefordert" | "code")
+}
+
+/// Ops that end the open sign-ins of a connection with `to`.
+fn end_signins(
+    host: &dyn Host,
+    conn: &str,
+    to: &str,
+    result: Option<&str>,
+) -> Result<Vec<Value>, String> {
+    let mut ops = Vec::new();
+    for si in host.ends_as_system(conn, "signIns")? {
+        let v = host.get_as_system(&si)?;
+        if open_signin(&status(&v, SIGNIN)) {
+            let mut a = json!({ "status": to, "userCode": null });
+            if let Some(r) = result {
+                a["result"] = json!(r);
+            }
+            ops.push(json!({ "op": "update", "id": si, "types": { SIGNIN: a } }));
+        }
+    }
+    Ok(ops)
+}
+
+/// Ops bound to the versions of the objects they were decided on (`expectVersions`): a concurrent
+/// operation on the same connection or sign-in makes the order fail with `version.changed`
+/// instead of the last writer winning.
+pub fn guarded(ops: Vec<Value>, views: &[&Value]) -> Value {
+    let mut ex = serde_json::Map::new();
+    for v in views {
+        if let (Some(id), Some(ver)) = (
+            v.get("id").and_then(Value::as_str),
+            v.get("_version").and_then(Value::as_i64),
+        ) {
+            ex.insert(id.to_string(), json!(ver));
+        }
+    }
+    json!({ "ops": ops, "expectVersions": ex })
+}
+
+fn back_to_before(view: &Value) -> String {
+    attr(view, CONNECTION, "statusBefore").unwrap_or_else(|| "getrennt".into())
+}
+
+// ---------------------------------------------------------------------------------------------
+// persons
+
+/// A mailbox address as DavMail takes it for LOGIN: lower case, one `@`, simple characters.
+pub fn valid_address(a: &str) -> bool {
+    let mut parts = a.split('@');
+    let (Some(local), Some(domain), None) = (parts.next(), parts.next(), parts.next()) else {
+        return false;
+    };
+    a.len() <= 254
+        && !local.is_empty()
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && local
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "._%+-".contains(c))
+        && domain
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || ".-".contains(c))
+}
+
+/// The person's own room for her sign-ins (code visible only to her): found, or made by `ops`.
+fn space_room(host: &dyn Host, me: &str, ops: &mut Vec<Value>) -> Result<String, String> {
+    match host
+        .ends_as_system(me, "postzugangSpace")?
+        .into_iter()
+        .next()
+    {
+        Some(space) => {
+            let v = host.get_as_system(&space)?;
+            reference(&v, "room").ok_or_else(|| {
+                error_status(
+                    "pz.broken_space",
+                    "the room of your sign-ins is missing",
+                    json!({ "hint": "ask an administrator" }),
+                    409,
+                )
+            })
+        }
+        None => {
+            let parent = module_room(host)?;
+            ops.push(json!({ "op": "create", "ref": "r", "room": parent, "types": { ROOM: { "name": "Postzugang" } } }));
+            ops.push(
+                json!({ "op": "link", "reference": "base:Room.parent", "from": "r", "to": parent }),
+            );
+            ops.push(json!({ "op": "create", "ref": "s", "room": "r", "types": { SPACE: {} } }));
+            ops.push(json!({ "op": "link", "reference": "postzugang:Space.owner", "from": "s", "to": me }));
+            ops.push(json!({ "op": "link", "reference": "postzugang:Space.room", "from": "s", "to": "r" }));
+            Ok("r".into())
+        }
+    }
+}
+
+/// At most a few sign-ins per person and hour; and a drone must be named.
+fn sign_in_allowed(host: &dyn Host, me: &str) -> Result<(), String> {
+    let now = host.now();
+    let mut recent = 0;
+    for si in host.ends_as_system(me, "postzugangSignIns")? {
+        let v = host.get_as_system(&si)?;
+        if attr(&v, SIGNIN, "requestedAt")
+            .and_then(|t| parse_ts(&t))
+            .is_some_and(|t| now - t < Duration::hours(1))
+        {
+            recent += 1;
+        }
+    }
+    if recent >= MAX_SIGNINS_PER_HOUR {
+        return Err(error_status(
+            "pz.too_many_signins",
+            "too many sign-ins in the last hour",
+            json!({ "limit": MAX_SIGNINS_PER_HOUR, "hint": "wait an hour and try again" }),
+            409,
+        ));
+    }
+    // without a named drone nobody would ever show the code
+    if reference(&config(host)?, "drone").is_none() {
+        return Err(error_status(
+            "pz.no_drone",
+            "no drone is set up for the mail access",
+            json!({ "hint": "ask an administrator to name the drone with setDrone" }),
+            409,
+        ));
+    }
+    Ok(())
+}
+
+/// Ops for a new sign-in of `me` on `conn` (local name or id), in the person's own room.
+fn sign_in_ops(host: &dyn Host, me: &str, conn: &str, ops: &mut Vec<Value>) -> Result<(), String> {
+    let room = space_room(host, me, ops)?;
+    ops.push(json!({ "op": "create", "ref": "si", "room": room, "types": { SIGNIN: { "status": "wartet", "requestedAt": ts(host.now()) } } }));
+    ops.push(json!({ "op": "link", "reference": "postzugang:SignIn.connection", "from": "si", "to": conn }));
+    ops.push(json!({ "op": "link", "reference": "postzugang:SignIn.requestedBy", "from": "si", "to": me }));
+    Ok(())
+}
+
+/// `connect {room, address, importSince, label?}`: a connection to the mailbox `address` in the
+/// room `room`, for whoever may create connections there (the kernel answers by the rights of the
+/// room). The address is the sign-in name of the mailbox; it need not be the caller's address. A
+/// mailbox is connected at most once in the tenant. Adds a sign-in `wartet` in the caller's own
+/// room. Returns `{connection, signIn}`.
+pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let (me, _) = person(host)?;
+    let room = params.get("room").and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
+        .ok_or_else(|| error("pz.bad_params", "room is required", json!({ "param": "room", "hint": "give the id of the room the connection goes into" })))?;
+    let address = params
+        .get("address")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    if !valid_address(&address) {
+        return Err(error(
+            "pz.bad_address",
+            "the address is not a supported mailbox address",
+            json!({ "param": "address", "hint": "give the sign-in name of the mailbox, for example name@example.org" }),
+        ));
+    }
+    let since = params.get("importSince").and_then(Value::as_str).and_then(parse_ts)
+        .ok_or_else(|| error("pz.bad_params", "importSince is required (RFC 3339)", json!({ "param": "importSince", "hint": "mails from this time on are fetched, for example 30 days ago" })))?;
+    let now = host.now();
+    if since > now {
+        return Err(error(
+            "pz.bad_params",
+            "importSince lies in the future",
+            json!({ "param": "importSince", "hint": "give a time in the past" }),
+        ));
+    }
+    let label: Option<String> = params
+        .get("label")
+        .and_then(Value::as_str)
+        .map(|l| {
+            l.chars()
+                .filter(|c| !c.is_control())
+                .take(200)
+                .collect::<String>()
+        })
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty());
+    if !host.may(room, "create@postzugang:Connection")? {
+        return Err(error_status(
+            "pz.not_allowed",
+            "you may not create connections in this room",
+            json!({ "room": room, "hint": "ask an administrator for the right to connect mailboxes in this room" }),
+            403,
+        ));
+    }
+    sign_in_allowed(host, &me)?;
+    let mut ops: Vec<Value> = Vec::new();
+    let mut seen: Vec<Value> = Vec::new();
+    // A connection that never got connected and whose sign-in ended does not keep the address:
+    // a mistyped or foreign address must not stay reserved. It is removed in the same order.
+    if let Some(old) =
+        ids(&host.query_as_system(CONNECTION, &json!({ "equals": { "address": address } }))?)
+            .into_iter()
+            .next()
+    {
+        let v = host.get_as_system(&old)?;
+        if attr_i64(&v, CONNECTION, "generation") != 0 || status(&v, CONNECTION) != "getrennt" {
+            return Err(error_status(
+                "pz.mailbox_connected",
+                "this mailbox is already connected in the tenant",
+                json!({ "hint": "ask who connected it to give you the rights to its room" }),
+                409,
+            ));
+        }
+        ops.extend(delete_connection_ops(host, &old)?);
+        seen.push(v);
+    }
+    let mut attrs = json!({ "address": address, "ownerId": me, "status": "anmeldung", "statusBefore": "getrennt", "statusAt": ts(now), "generation": 0, "importSince": ts(since), "importState": "aus" });
+    if let Some(l) = label {
+        attrs["label"] = json!(l);
+    }
+    ops.push(json!({ "op": "create", "ref": "c", "room": room, "types": { CONNECTION: attrs } }));
+    ops.push(
+        json!({ "op": "link", "reference": "postzugang:Connection.owner", "from": "c", "to": me }),
+    );
+    sign_in_ops(host, &me, "c", &mut ops)?;
+    let done = host.order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>()))?;
+    Ok(
+        json!({ "connection": done.get("c").cloned().unwrap_or(Value::Null), "signIn": done.get("si").cloned().unwrap_or(Value::Null) }),
+    )
+}
+
+/// `signIn {id}`: a new sign-in for an existing connection, by whoever may write it.
+pub fn sign_in(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let (me, _) = person(host)?;
+    let id = id_param(params)?;
+    let v = writable_connection(host, &id)?;
+    let st = status(&v, CONNECTION);
+    match st.as_str() {
+        "anmeldung" => {
+            return Err(error_status(
+                "pz.sign_in_running",
+                "a sign-in for this mailbox is running",
+                json!({ "connection": id, "hint": "enter the code shown, or cancel the sign-in" }),
+                409,
+            ));
+        }
+        "trennen" | "entfernen" => {
+            return Err(error_status(
+                "pz.busy",
+                "the connection is being disconnected",
+                json!({ "connection": id, "hint": "wait a minute and try again" }),
+                409,
+            ));
+        }
+        _ => {}
+    }
+    sign_in_allowed(host, &me)?;
+    let mut ops = vec![
+        json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "anmeldung", "statusBefore": st, "statusAt": ts(host.now()) } } }),
+    ];
+    sign_in_ops(host, &me, &id, &mut ops)?;
+    let done = host.order_as_system(&guarded(ops, &[&v]))?;
+    Ok(json!({ "connection": id, "signIn": done.get("si").cloned().unwrap_or(Value::Null) }))
+}
+
+/// `cancelSignIn {id}`: ends an open sign-in of the caller (`abgebrochen`); the connection goes back.
+pub fn cancel_sign_in(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let (me, _) = person(host)?;
+    let id = id_param(params)?;
+    let si = get_typed(host, &id, SIGNIN)?;
+    if reference(&si, "requestedBy").as_deref() != Some(me.as_str()) {
+        return Err(not_found(&id));
+    }
+    if !open_signin(&status(&si, SIGNIN)) {
+        return Ok(json!({ "signIn": id, "status": status(&si, SIGNIN) }));
+    }
+    let mut ops = vec![
+        json!({ "op": "update", "id": id, "types": { SIGNIN: { "status": "abgebrochen", "userCode": null, "result": "{\"class\":\"user\",\"code\":\"pz.cancelled\"}" } } }),
+    ];
+    let mut seen = vec![si.clone()];
+    if let Some(c) = reference(&si, "connection") {
+        let cv = host.get_as_system(&c)?;
+        if status(&cv, CONNECTION) == "anmeldung" {
+            ops.push(json!({ "op": "update", "id": c, "types": { CONNECTION: { "status": back_to_before(&cv), "statusAt": ts(host.now()) } } }));
+        }
+        seen.push(cv);
+    }
+    host.order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>()))?;
+    Ok(json!({ "signIn": id, "status": "abgebrochen" }))
+}
+
+/// A connection the caller may write (the rights of its room); else "not found".
+fn writable_connection(host: &dyn Host, id: &str) -> Result<Value, String> {
+    let v = get_typed(host, id, CONNECTION)?;
+    if !host.may(id, "write@postzugang:Connection")? {
+        return Err(not_found(id));
+    }
+    Ok(v)
+}
+
+/// Ending a connection (disconnect, remove) is always open to whoever connected it, even without
+/// write right on the room any more: the person must be able to get the token out of the drone.
+fn endable_connection(host: &dyn Host, id: &str) -> Result<Value, String> {
+    let v = get_typed(host, id, CONNECTION)?;
+    if host.may(id, "write@postzugang:Connection")?
+        || attr(&v, CONNECTION, "ownerId").is_some_and(|o| o == host.me().unwrap_or_default())
+    {
+        return Ok(v);
+    }
+    Err(not_found(id))
+}
+
+/// `disconnect {id}`: by whoever may write the connection or connected it; the drone drops the token (`trennen`, then `getrennt` after `forgotten`).
+pub fn disconnect(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    person(host)?;
+    let id = id_param(params)?;
+    let v = endable_connection(host, &id)?;
+    let st = status(&v, CONNECTION);
+    if matches!(st.as_str(), "trennen" | "entfernen") {
+        return Ok(json!({ "connection": id, "status": st }));
+    }
+    let mut ops = end_signins(
+        host,
+        &id,
+        "abgebrochen",
+        Some("{\"class\":\"user\",\"code\":\"pz.disconnected\"}"),
+    )?;
+    ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "trennen", "statusAt": ts(host.now()) } } }));
+    host.order_as_system(&guarded(ops, &[&v]))?;
+    Ok(json!({ "connection": id, "status": "trennen" }))
+}
+
+/// `remove {id}`: by whoever may write the connection or connected it, or an administrator; the drone drops the token, then the module deletes the connection.
+pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    person(host)?;
+    let id = id_param(params)?;
+    let v = match endable_connection(host, &id) {
+        Ok(v) => v,
+        Err(_) if is_admin(host)? => get_typed(host, &id, CONNECTION)?,
+        Err(e) => return Err(e),
+    };
+    if status(&v, CONNECTION) == "entfernen" {
+        return Ok(json!({ "connection": id, "status": "entfernen" }));
+    }
+    let mut ops = end_signins(
+        host,
+        &id,
+        "abgebrochen",
+        Some("{\"class\":\"user\",\"code\":\"pz.removed\"}"),
+    )?;
+    ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "entfernen", "statusAt": ts(host.now()) } } }));
+    host.order_as_system(&guarded(ops, &[&v]))?;
+    Ok(json!({ "connection": id, "status": "entfernen" }))
+}
+
+/// Deletes a connection with its sign-ins. The kernel deletes softly and keeps `@unique` values of
+/// deleted objects, so the address is first overwritten with a tombstone: the person can connect
+/// the same mailbox again later.
+fn delete_connection_ops(host: &dyn Host, id: &str) -> Result<Vec<Value>, String> {
+    let mut ops: Vec<Value> = host
+        .ends_as_system(id, "signIns")?
+        .into_iter()
+        .map(|si| json!({ "op": "delete", "id": si }))
+        .collect();
+    ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "address": format!("entfernt:{id}") } } }));
+    ops.push(json!({ "op": "delete", "id": id }));
+    Ok(ops)
+}
+
+/// `forceRemove {id}`: an administrator deletes a connection that waited for the drone longer than 7 days.
+pub fn force_remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    person(host)?;
+    let id = id_param(params)?;
+    if !is_admin(host)? {
+        return Err(not_found(&id));
+    }
+    let v = get_typed(host, &id, CONNECTION)?;
+    let st = status(&v, CONNECTION);
+    let since = attr(&v, CONNECTION, "statusAt").and_then(|t| parse_ts(&t));
+    let old = since.is_some_and(|t| host.now() - t >= Duration::days(FORCE_REMOVE_DAYS));
+    if !matches!(st.as_str(), "trennen" | "entfernen") || !old {
+        return Err(error_status(
+            "pz.not_stuck",
+            "only a connection waiting for the drone for 7 days may be force-removed",
+            json!({ "status": st, "hint": "use remove; the drone confirms within minutes" }),
+            409,
+        ));
+    }
+    host.order_as_system(&Value::Array(delete_connection_ops(host, &id)?))?;
+    Ok(json!({ "connection": id, "deleted": true }))
+}
+
+/// `setDrone {account}`: an administrator names the drone account whose reports count.
+pub fn set_drone(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    person(host)?;
+    if !is_admin(host)? {
+        return Err(error_status(
+            "pz.admin_required",
+            "only an administrator names the drone",
+            json!({ "hint": "ask an administrator" }),
+            403,
+        ));
+    }
+    let account = params
+        .get("account")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            error(
+                "pz.bad_params",
+                "account is required",
+                json!({ "param": "account", "hint": "give the id of the drone account" }),
+            )
+        })?;
+    let a = host
+        .get_as_system(account)
+        .map_err(|_| not_found(account))?;
+    if part(&a, DRONE_ACCOUNT).is_none() {
+        return Err(error(
+            "pz.not_a_drone",
+            "the account is no drone account",
+            json!({ "account": account, "hint": "give the id of a drone account" }),
+        ));
+    }
+    let cfg = config(host)?;
+    let cid = cfg
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let ops = json!([
+        { "op": "unlink", "id": cid, "end": "drone" },
+        { "op": "link", "reference": "postzugang:Config.drone", "from": cid, "to": account },
+    ]);
+    host.order_as_system(&ops)?;
+    Ok(json!({ "drone": account }))
+}
+
+// ---------------------------------------------------------------------------------------------
+// the drone
+
+fn signin_for_drone(host: &dyn Host, params: &Value) -> Result<(String, Value), String> {
+    drone(host)?;
+    let id = id_param(params)?;
+    let si = get_typed(host, &id, SIGNIN)?;
+    Ok((id, si))
+}
+
+fn wrong_state(id: &str, st: &str) -> String {
+    error_status(
+        "pz.wrong_state",
+        "the sign-in is not in the state for this report",
+        json!({ "id": id, "status": st, "hint": "drop the sign-in process and its token" }),
+        409,
+    )
+}
+
+/// `signInStart {id}`: the drone took a waiting sign-in (`wartet` → `angefordert`).
+pub fn sign_in_start(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let (id, si) = signin_for_drone(host, params)?;
+    let st = status(&si, SIGNIN);
+    if st != "wartet" {
+        return Err(wrong_state(&id, &st));
+    }
+    let c = reference(&si, "connection").ok_or_else(|| not_found(&id))?;
+    let cv = host.get_as_system(&c)?;
+    if status(&cv, CONNECTION) != "anmeldung" {
+        return Err(wrong_state(&id, &status(&cv, CONNECTION)));
+    }
+    // für die Nachricht im Postfach: wer die Anmeldung ausgelöst hat (die Drohne liest keine Konten)
+    let requester = reference(&si, "requestedBy").and_then(|a| host.get_as_system(&a).ok());
+    let login = requester
+        .as_ref()
+        .and_then(|a| attr(a, ACCOUNT, "login"))
+        .unwrap_or_default();
+    let name = requester
+        .as_ref()
+        .and_then(|a| {
+            attr(a, ACCOUNT, "name")
+                .or_else(|| attr(a, PERSON_ACCOUNT, "name"))
+                .or_else(|| attr(a, ACCOUNT, "displayName"))
+        })
+        .unwrap_or_default();
+    let room_name = cv
+        .get("room")
+        .and_then(Value::as_str)
+        .and_then(|r| host.get_as_system(r).ok())
+        .and_then(|r| attr(&r, ROOM, "name"))
+        .unwrap_or_default();
+    host.order_as_system(&guarded(
+        vec![json!({ "op": "update", "id": id, "types": { SIGNIN: { "status": "angefordert" } } })],
+        &[&si, &cv],
+    ))?;
+    Ok(
+        json!({ "signIn": id, "status": "angefordert", "connection": c, "address": attr(&cv, CONNECTION, "address"),
+        "generation": attr_i64(&cv, CONNECTION, "generation"), "owner": attr(&cv, CONNECTION, "ownerId"), "login": login,
+        "name": name, "roomName": room_name, "mailbox": attr(&cv, CONNECTION, "mailbox") }),
+    )
+}
+
+fn valid_user_code(c: &str) -> bool {
+    (4..=16).contains(&c.len())
+        && c.chars()
+            .all(|ch| ch.is_ascii_uppercase() || ch.is_ascii_digit() || ch == '-')
+}
+
+/// `signInCode {id, codeKind, userCode, expiresAt}`: once, in `angefordert`. `expiresAt` is capped at now plus 15 minutes.
+pub fn sign_in_code(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let (id, si) = signin_for_drone(host, params)?;
+    let st = status(&si, SIGNIN);
+    if st != "angefordert" {
+        return Err(wrong_state(&id, &st));
+    }
+    let kind = params
+        .get("codeKind")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !CODE_KINDS.contains(&kind) {
+        return Err(error(
+            "pz.bad_code_kind",
+            "unknown code kind",
+            json!({ "codeKind": kind, "hint": "use ms-devicelogin" }),
+        ));
+    }
+    let code = params
+        .get("userCode")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !valid_user_code(code) {
+        return Err(error(
+            "pz.bad_user_code",
+            "the code must have 4 to 16 characters A-Z, 0-9 or -",
+            json!({ "hint": "report the code as Microsoft gave it" }),
+        ));
+    }
+    let now = host.now();
+    let cap = now + Duration::minutes(MAX_CODE_MINUTES);
+    let expires = params
+        .get("expiresAt")
+        .and_then(Value::as_str)
+        .and_then(parse_ts)
+        .map(|t| t.min(cap))
+        .unwrap_or(cap);
+    if expires <= now {
+        return Err(error(
+            "pz.code_expired",
+            "the code is already expired",
+            json!({ "hint": "end the sign-in with signInFailed" }),
+        ));
+    }
+    host.order_as_system(&guarded(vec![json!({ "op": "update", "id": id, "types": { SIGNIN: { "status": "code", "codeKind": kind, "userCode": code, "expiresAt": ts(expires) } } })], &[&si]))?;
+    Ok(json!({ "signIn": id, "status": "code", "expiresAt": ts(expires) }))
+}
+
+/// `signInDone {id, msTenant, oid, account}`: the account signed in is the address of the
+/// connection (any Microsoft directory); the connection becomes `verbunden` with a new
+/// generation. Refused after the code ran out (`pz.wrong_state`): the drone then drops the token.
+pub fn sign_in_done(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let (id, si) = signin_for_drone(host, params)?;
+    let st = status(&si, SIGNIN);
+    let now = host.now();
+    let in_time = attr(&si, SIGNIN, "expiresAt")
+        .and_then(|t| parse_ts(&t))
+        .is_some_and(|t| now <= t);
+    if st != "code" || !in_time {
+        return Err(wrong_state(&id, &st));
+    }
+    let c = reference(&si, "connection").ok_or_else(|| not_found(&id))?;
+    let cv = host.get_as_system(&c)?;
+    if status(&cv, CONNECTION) != "anmeldung" {
+        return Err(wrong_state(&id, &status(&cv, CONNECTION)));
+    }
+    let account = params
+        .get("account")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let address = attr(&cv, CONNECTION, "address").unwrap_or_default();
+    if account.is_empty() || account != address {
+        return Err(error(
+            "pz.account_mismatch",
+            "the account signed in is not the address of the connection",
+            json!({ "hint": "drop the token and end the sign-in with signInFailed" }),
+        ));
+    }
+    let tenant = params
+        .get("msTenant")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_lowercase();
+    let oid = params
+        .get("oid")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let guid = |s: &str| {
+        s.len() == 36
+            && s.chars().enumerate().all(|(i, c)| {
+                if [8, 13, 18, 23].contains(&i) {
+                    c == '-'
+                } else {
+                    c.is_ascii_hexdigit()
+                }
+            })
+    };
+    if !guid(&tenant)
+        || oid.is_empty()
+        || oid.len() > 64
+        || !oid.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    {
+        return Err(error(
+            "pz.bad_params",
+            "msTenant and oid are required",
+            json!({ "hint": "report the claims of the sign-in" }),
+        ));
+    }
+    // a connection stays with the account it was first connected to (directory and object id)
+    if let (Some(t), Some(o)) = (
+        attr(&cv, CONNECTION, "msTenant"),
+        attr(&cv, CONNECTION, "signedInOid"),
+    ) && (t != tenant || o != oid)
+    {
+        return Err(error(
+            "pz.other_account",
+            "another Microsoft account than the one first connected",
+            json!({ "hint": "drop the token; a new account needs a new connection" }),
+        ));
+    }
+    let mut ops = Vec::new();
+    let generation = attr_i64(&cv, CONNECTION, "generation") + 1;
+    ops.push(json!({ "op": "update", "id": c, "types": { CONNECTION: {
+        "status": "verbunden", "statusAt": ts(now), "generation": generation, "msTenant": tenant,
+        "signedInOid": oid, "signedInAs": account, "connectedAt": ts(now), "checkedAt": ts(now),
+        "lastError": null, "revokeHint": false } } }));
+    ops.push(json!({ "op": "update", "id": id, "types": { SIGNIN: { "status": "fertig", "userCode": null } } }));
+    host.order_as_system(&guarded(ops, &[&si, &cv]))?;
+    Ok(json!({ "connection": c, "status": "verbunden", "generation": generation }))
+}
+
+/// `signInFailed {id, status, error}`: `abgelaufen` or `abgelehnt` with `{class, code}`; the connection goes back.
+pub fn sign_in_failed(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    let (id, si) = signin_for_drone(host, params)?;
+    let to = params
+        .get("status")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !matches!(to, "abgelaufen" | "abgelehnt") {
+        return Err(error(
+            "pz.bad_params",
+            "status must be abgelaufen or abgelehnt",
+            json!({ "param": "status", "hint": "give abgelaufen or abgelehnt" }),
+        ));
+    }
+    let st = status(&si, SIGNIN);
+    if !open_signin(&st) {
+        return Ok(json!({ "signIn": id, "status": st }));
+    }
+    let result = error_value(params);
+    let mut ops = vec![
+        json!({ "op": "update", "id": id, "types": { SIGNIN: { "status": to, "result": result, "userCode": null } } }),
+    ];
+    let mut seen = vec![si.clone()];
+    if let Some(c) = reference(&si, "connection") {
+        let cv = host.get_as_system(&c)?;
+        if status(&cv, CONNECTION) == "anmeldung" {
+            ops.push(json!({ "op": "update", "id": c, "types": { CONNECTION: { "status": back_to_before(&cv), "statusAt": ts(host.now()), "lastError": result } } }));
+        }
+        seen.push(cv);
+    }
+    host.order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>()))?;
+    Ok(json!({ "signIn": id, "status": to }))
+}
+
+/// `{class, code}` from `params.error`, as compact JSON, filtered (letters, digits, `.`, `_`, `-`; at most 64 each).
+fn error_value(params: &Value) -> String {
+    let clean = |s: &str| {
+        s.chars()
+            .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+            .take(64)
+            .collect::<String>()
+    };
+    let e = params.get("error");
+    let class = clean(
+        e.and_then(|e| e.get("class"))
+            .and_then(Value::as_str)
+            .unwrap_or("drone"),
+    );
+    let code = clean(
+        e.and_then(|e| e.get("code"))
+            .and_then(Value::as_str)
+            .unwrap_or("pz.unknown"),
+    );
+    json!({ "class": class, "code": code }).to_string()
+}
+
+/// `connectionState {id, status?, error?}`: from `verbunden` to `abgelaufen`, `fehler` or `trennen`
+/// (the account was deactivated, deleted or changed its address); without `status` it only records
+/// a successful use (`checkedAt`).
+pub fn connection_state(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    drone(host)?;
+    let id = id_param(params)?;
+    let v = get_typed(host, &id, CONNECTION)?;
+    let st = status(&v, CONNECTION);
+    let now = ts(host.now());
+    let to = params.get("status").and_then(Value::as_str);
+    let ops = match to {
+        None => {
+            vec![json!({ "op": "update", "id": id, "types": { CONNECTION: { "checkedAt": now } } })]
+        }
+        Some(t @ ("abgelaufen" | "fehler" | "trennen")) => {
+            if st != "verbunden" {
+                return Ok(json!({ "connection": id, "status": st }));
+            }
+            vec![
+                json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": t, "statusAt": now, "lastError": error_value(params) } } }),
+            ]
+        }
+        Some(_) => {
+            return Err(error(
+                "pz.bad_params",
+                "status must be abgelaufen, fehler or trennen",
+                json!({ "param": "status", "hint": "give abgelaufen, fehler or trennen, or leave it out" }),
+            ));
+        }
+    };
+    host.order_as_system(&guarded(ops, &[&v]))?;
+    Ok(json!({ "connection": id, "status": to.unwrap_or(&st) }))
+}
+
+/// `mailboxCreated {id, mailbox}`: the mail mailbox of the connection, as mail made it. Set once;
+/// another id later is refused (the drone keeps the first).
+pub fn mailbox_created(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    drone(host)?;
+    let id = id_param(params)?;
+    let mb = params
+        .get("mailbox")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|m| {
+            !m.is_empty()
+                && m.len() <= 64
+                && m.chars()
+                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+        .ok_or_else(|| {
+            error(
+                "pz.bad_params",
+                "mailbox is required",
+                json!({ "param": "mailbox", "hint": "give the id mail answered" }),
+            )
+        })?;
+    let v = get_typed(host, &id, CONNECTION)?;
+    match attr(&v, CONNECTION, "mailbox") {
+        Some(m) if m == mb => Ok(json!({ "connection": id, "mailbox": mb })),
+        Some(_) => Err(error_status(
+            "pz.mailbox_differs",
+            "the connection already has another mailbox",
+            json!({ "hint": "keep the mailbox recorded first" }),
+            409,
+        )),
+        None => {
+            host.order_as_system(&guarded(
+                vec![
+                    json!({ "op": "update", "id": id, "types": { CONNECTION: { "mailbox": mb } } }),
+                ],
+                &[&v],
+            ))?;
+            Ok(json!({ "connection": id, "mailbox": mb }))
+        }
+    }
+}
+
+/// `importState {id, state, error?}`: how fetching goes (`läuft`, `fertig`, `fehler`).
+pub fn import_state(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    drone(host)?;
+    let id = id_param(params)?;
+    let state = params
+        .get("state")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !matches!(state, "läuft" | "fertig" | "fehler") {
+        return Err(error(
+            "pz.bad_params",
+            "state must be läuft, fertig or fehler",
+            json!({ "param": "state", "hint": "give läuft, fertig or fehler" }),
+        ));
+    }
+    let v = get_typed(host, &id, CONNECTION)?;
+    let mut a = json!({ "importState": state, "importAt": ts(host.now()) });
+    a["importError"] = if state == "fehler" {
+        json!(error_value(params))
+    } else {
+        Value::Null
+    };
+    host.order_as_system(&guarded(
+        vec![json!({ "op": "update", "id": id, "types": { CONNECTION: a } })],
+        &[&v],
+    ))?;
+    Ok(json!({ "connection": id, "importState": state }))
+}
+
+/// `forgotten {id}`: the drone dropped the token. `trennen` becomes `getrennt` (with the hint to
+/// revoke at Microsoft); `entfernen` deletes the connection with its sign-ins.
+pub fn forgotten(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    drone(host)?;
+    let id = id_param(params)?;
+    let v = get_typed(host, &id, CONNECTION)?;
+    match status(&v, CONNECTION).as_str() {
+        "trennen" => {
+            host.order_as_system(&guarded(vec![json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "getrennt", "statusAt": ts(host.now()), "revokeHint": true } } })], &[&v]))?;
+            Ok(json!({ "connection": id, "status": "getrennt" }))
+        }
+        "entfernen" => {
+            host.order_as_system(&Value::Array(delete_connection_ops(host, &id)?))?;
+            Ok(json!({ "connection": id, "deleted": true }))
+        }
+        st => Err(error_status(
+            "pz.wrong_state",
+            "the connection is not being disconnected",
+            json!({ "id": id, "status": st, "hint": "keep the token" }),
+            409,
+        )),
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// hook, lifecycle, schedule
+
+/// Hook `checkWrite` (phase `before`): only the carrier `system` writes, links and unlinks the
+/// objects of the module; every other identity, also the keeper of the tenant, is refused.
+pub fn check_write(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    if host.is_system()? {
+        return Ok(json!({}));
+    }
+    Err(error_status(
+        "pz.write_via_operations",
+        "the objects of the mail access are written only through its operations",
+        json!({ "type": params.get("type"), "on": params.get("on"), "hint": "use connect, disconnect or remove" }),
+        403,
+    ))
+}
+
+/// Lifecycle, schedules: only the carrier runs them.
+fn system_only(host: &dyn Host) -> Result<(), String> {
+    if host.is_system()? {
+        Ok(())
+    } else {
+        Err(error_status(
+            "pz.system_only",
+            "only the module itself runs this",
+            json!({ "hint": "this runs on a schedule" }),
+            403,
+        ))
+    }
+}
+
+/// Lifecycle `activate` and `upgrade`: makes the settings object once (found by `purpose`).
+pub fn setup(host: &dyn Host, _params: &Value) -> Result<Value, String> {
+    system_only(host)?;
+    // Bestand von vor dem Holen: nur Mails ab dem Update
+    let now = ts(host.now());
+    let mut after: Option<String> = None;
+    for _ in 0..100 {
+        let mut filter = json!({ "limit": 200 });
+        if let Some(a) = &after {
+            filter["after"] = json!(a);
+        }
+        let page = host.query_as_system(CONNECTION, &filter)?;
+        for id in ids(&page) {
+            let v = host.get_as_system(&id)?;
+            if attr(&v, CONNECTION, "importSince").is_none() {
+                host.order_as_system(&json!([{ "op": "update", "id": id, "types": { CONNECTION: { "importSince": now, "importState": "aus" } } }]))?;
+            }
+        }
+        after = page.get("next").and_then(Value::as_str).map(String::from);
+        if after.is_none() {
+            break;
+        }
+    }
+    let found = ids(&host.query_as_system(CONFIG, &json!({ "equals": { "purpose": SETTINGS } }))?);
+    if let Some(id) = found.into_iter().next() {
+        return Ok(json!({ "config": id }));
+    }
+    let room = module_room(host)?;
+    let done = host.order_as_system(&json!([{ "op": "create", "ref": "cfg", "room": room, "types": { CONFIG: { "purpose": SETTINGS } } }]))?;
+    Ok(json!({ "config": done.get("cfg") }))
+}
+
+/// Schedule `expireSignIns`: ends sign-ins whose code ran out more than 5 minutes ago, and those
+/// waiting or asking for a code longer than 30 minutes (the drone is gone); their connections go back.
+pub fn expire_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String> {
+    system_only(host)?;
+    let now = host.now();
+    let mut ended = Vec::new();
+    let mut skipped = Vec::new();
+    let mut after: Option<String> = None;
+    for _ in 0..20 {
+        let mut filter =
+            json!({ "where": "status in ('wartet', 'angefordert', 'code')", "limit": 100 });
+        if let Some(a) = &after {
+            filter["after"] = json!(a);
+        }
+        let page = host.query_as_system(SIGNIN, &filter)?;
+        for id in ids(&page) {
+            let si = host.get_as_system(&id)?;
+            let st = status(&si, SIGNIN);
+            let expired = match st.as_str() {
+                "code" => attr(&si, SIGNIN, "expiresAt")
+                    .and_then(|t| parse_ts(&t))
+                    .is_none_or(|t| now - t > Duration::minutes(EXPIRE_GRACE_MINUTES)),
+                _ => attr(&si, SIGNIN, "requestedAt")
+                    .and_then(|t| parse_ts(&t))
+                    .is_none_or(|t| now - t > Duration::minutes(MAX_PENDING_MINUTES)),
+            };
+            if !expired {
+                continue;
+            }
+            let mut ops = vec![
+                json!({ "op": "update", "id": id, "types": { SIGNIN: { "status": "abgelaufen", "userCode": null, "result": "{\"class\":\"time\",\"code\":\"pz.code_expired\"}" } } }),
+            ];
+            let mut seen = vec![si.clone()];
+            if let Some(c) = reference(&si, "connection")
+                && let Ok(cv) = host.get_as_system(&c)
+            {
+                if status(&cv, CONNECTION) == "anmeldung" {
+                    ops.push(json!({ "op": "update", "id": c, "types": { CONNECTION: { "status": back_to_before(&cv), "statusAt": ts(now) } } }));
+                }
+                seen.push(cv);
+            }
+            // one broken sign-in must not stop the others
+            match host.order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>())) {
+                Ok(_) => ended.push(id),
+                Err(_) => skipped.push(id),
+            }
+        }
+        after = page.get("next").and_then(Value::as_str).map(String::from);
+        if after.is_none() {
+            break;
+        }
+    }
+    Ok(json!({ "expired": ended, "skipped": skipped }))
+}
+
+/// Dispatch by operation name.
+pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
+    match op {
+        "connect" => connect(host, params),
+        "signIn" => sign_in(host, params),
+        "cancelSignIn" => cancel_sign_in(host, params),
+        "disconnect" => disconnect(host, params),
+        "remove" => remove(host, params),
+        "forceRemove" => force_remove(host, params),
+        "setDrone" => set_drone(host, params),
+        "signInStart" => sign_in_start(host, params),
+        "signInCode" => sign_in_code(host, params),
+        "signInDone" => sign_in_done(host, params),
+        "signInFailed" => sign_in_failed(host, params),
+        "connectionState" => connection_state(host, params),
+        "forgotten" => forgotten(host, params),
+        "mailboxCreated" => mailbox_created(host, params),
+        "importState" => import_state(host, params),
+        "checkWrite" => check_write(host, params),
+        "setup" => setup(host, params),
+        "expireSignIns" => expire_sign_ins(host, params),
+        other => Err(error(
+            "pz.unknown_operation",
+            "no such operation",
+            json!({ "op": other, "hint": "see the module's README for its operations" }),
+        )),
+    }
+}

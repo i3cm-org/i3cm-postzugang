@@ -1,0 +1,807 @@
+//! Ausführer `imap-append` und Ordnersuche, angebunden an das Modul mail
+//! (0.9: depositJob, deposited, draftsFolderFound) über die REST-API des Kerns.
+//!
+//! Regeln:
+//! - Abgelegt werden genau die bestätigten Bytes: Die Drohne prüft den Fingerabdruck
+//!   (`sha256:` über Länge, `:`, Nachricht, Ziel-JSON) selbst, bevor sie schreibt.
+//! - Ordner und UIDVALIDITY müssen dem eingefrorenen Ziel gleichen, sonst `failed`.
+//! - Genau einmal: Vor dem APPEND sucht die Drohne die `X-I3cm-Deposit-Id` im Zielordner;
+//!   ohne APPENDUID sucht sie danach noch einmal.
+//! - Zugangsdaten kommen nie aus dem Kern: `credentialRef` nennt eine Umgebungsvariable
+//!   `PZ_CRED_<REF>` der Drohne; bei `davmail` gilt nur die verbundene Mailbox.
+//! - Mailbox-Server ohne TLS nur, wenn ihr Host in `PZ_PLAIN_IMAP` steht (Testnetz); TLS ist in
+//!   dieser Stufe noch nicht gebaut, andere Server werden abgelehnt.
+
+use crate::{imap, Config, State, Status};
+use base64::Engine;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::time::{Duration, Instant};
+
+pub struct Kern {
+    base: String,
+    token: String,
+    agent: ureq::Agent,
+}
+
+impl Kern {
+    pub fn from_env() -> Option<Kern> {
+        let base = std::env::var("PZ_KERN").ok().filter(|s| !s.is_empty())?;
+        let file = std::env::var("PZ_KERN_TOKEN_FILE").ok()?;
+        let token = std::fs::read_to_string(&file).ok()?.trim().to_string();
+        if token.is_empty() {
+            return None;
+        }
+        Some(Kern {
+            base,
+            token,
+            agent: ureq::AgentBuilder::new()
+                .timeout(Duration::from_secs(60))
+                .redirects(0)
+                .build(),
+        })
+    }
+
+    pub fn req(&self, method: &str, path: &str) -> ureq::Request {
+        self.agent
+            .request(method, &format!("{}{}", self.base, path))
+            .set("Authorization", &format!("Bearer {}", self.token))
+    }
+
+    pub fn call(&self, r: ureq::Request, body: Option<Value>) -> Result<Value, String> {
+        let res = match body {
+            Some(b) => r.send_json(b),
+            None => r.call(),
+        };
+        match res {
+            Ok(x) => x.into_json().map_err(|e| e.to_string()),
+            Err(ureq::Error::Status(code, x)) => {
+                let v: Value = x.into_json().unwrap_or(Value::Null);
+                let id = s(&v, "error_id");
+                let id: String = id
+                    .chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || "._-".contains(*c))
+                    .take(100)
+                    .collect();
+                Err(format!("Kern {code}: {id}"))
+            }
+            Err(e) => Err(format!("Kern: {e}")),
+        }
+    }
+
+    fn op(&self, op: &str, params: Value, lock: Option<&str>) -> Result<Value, String> {
+        self.op_in("mail", op, params, lock)
+    }
+
+    /// Operation eines Moduls in der Identität der Drohne.
+    pub fn op_in(
+        &self,
+        module: &str,
+        op: &str,
+        params: Value,
+        lock: Option<&str>,
+    ) -> Result<Value, String> {
+        let mut r = self.req("POST", &format!("/v1/modules/{module}/ops/{op}"));
+        if let Some(l) = lock {
+            r = r.set("I3cm-Lock", l);
+        }
+        self.call(r, Some(params))
+    }
+
+    /// GET eines Pfads als JSON.
+    pub fn get(&self, path: &str) -> Result<Value, String> {
+        self.call(self.req("GET", path), None)
+    }
+
+    /// Ein Objekt als Ansicht; `Ok(None)` nur bei `404` (fehlt oder nicht lesbar).
+    pub fn view(&self, id: &str) -> Result<Option<Value>, String> {
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
+            return Ok(None);
+        }
+        match self.req("GET", &format!("/v1/objects/{id}")).call() {
+            Ok(x) => x.into_json().map(Some).map_err(|e| e.to_string()),
+            Err(ureq::Error::Status(404, _)) => Ok(None),
+            Err(ureq::Error::Status(code, _)) => Err(format!("Kern {code}")),
+            Err(e) => Err(format!("Kern: {e}")),
+        }
+    }
+
+    /// Alle lesbaren Objekte eines Typs (IDs), geblättert; höchstens `max`, sonst Fehler.
+    pub fn list_all(&self, ty: &str, where_: &str, max: usize) -> Result<Vec<String>, String> {
+        let mut out: Vec<String> = Vec::new();
+        loop {
+            let mut r = self
+                .req("GET", &format!("/v1/types/{ty}/objects"))
+                .query("where", where_)
+                .query("limit", "500");
+            if let Some(last) = out.last() {
+                r = r.query("after", last);
+            }
+            let v = self.call(r, None)?;
+            let page: Vec<String> = v
+                .as_array()
+                .ok_or("Kern: keine Liste")?
+                .iter()
+                .filter_map(|o| o.get("id").and_then(|i| i.as_str()).map(str::to_string))
+                .collect();
+            let n = page.len();
+            out.extend(page);
+            if out.len() > max {
+                return Err(format!("mehr als {max} Objekte"));
+            }
+            if n < 500 {
+                return Ok(out);
+            }
+        }
+    }
+
+    pub fn list(&self, ty: &str, filter: &str) -> Result<Vec<String>, String> {
+        let v = self.call(
+            self.req("GET", &format!("/v1/types/{ty}/objects"))
+                .query("where", filter)
+                .query("limit", "50"),
+            None,
+        )?;
+        Ok(v.as_array()
+            .map(|a| {
+                a.iter()
+                    .filter_map(|o| o.get("id").and_then(|i| i.as_str()).map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    pub fn attributes(&self, id: &str, ty: &str) -> Result<Value, String> {
+        let v = self.call(self.req("GET", &format!("/v1/objects/{id}")), None)?;
+        v.get("parts")
+            .and_then(|p| p.as_array())
+            .and_then(|a| {
+                a.iter()
+                    .find(|p| p.get("type").and_then(|t| t.as_str()) == Some(ty))
+            })
+            .and_then(|p| p.get("attributes").cloned())
+            .ok_or_else(|| format!("{id}: kein {ty}"))
+    }
+}
+
+/// Warum kein Zugang: `Retry` (später erneut) oder `Fail` (endgültig), je mit Klasse und Code.
+pub enum Refusal {
+    Retry(String, String),
+    Fail(String, String),
+}
+
+/// Eine angemeldete IMAP-Sitzung; `hold` hält, was während der Sitzung nicht wechseln darf
+/// (bei Verbindungen die Sperre des Arbeitsprozesses).
+pub struct Opened<'a> {
+    pub sess: imap::Session,
+    pub hold: Option<Box<dyn Hold + 'a>>,
+}
+
+/// Etwas, das bis zum Ende der Sitzung gehalten wird (z. B. eine Sperre).
+pub trait Hold {}
+impl<T> Hold for std::sync::MutexGuard<'_, T> {}
+
+/// Öffnet das Postfach eines Ziels. `job` ist der Auftrag (mit `confirmedBy`), bei der
+/// Ordnersuche fehlt er.
+pub trait Opener {
+    fn open(&self, target: &Value, job: Option<&Value>) -> Result<Opened<'_>, Refusal>;
+}
+
+/// Betrieb mit Seite: das Postfach der LAN-Seite (`davmail`) oder ein Testpostfach (`imap-password`).
+pub struct LanOpener {
+    pub cfg: std::sync::Arc<Config>,
+    pub state: State,
+}
+
+impl Opener for LanOpener {
+    fn open(&self, target: &Value, _job: Option<&Value>) -> Result<Opened<'_>, Refusal> {
+        let a = access_for(&self.cfg, &self.state, target)
+            .map_err(|(c, code)| Refusal::Retry(c, code))?;
+        open(&a)
+            .map(|sess| Opened { sess, hold: None })
+            .map_err(|(c, code)| Refusal::Retry(c, code))
+    }
+}
+
+/// `imap-password`: Zugang je Verweis aus der Umgebung der Drohne (in beiden Betriebsarten gleich).
+pub fn open_password(target: &Value) -> Result<Opened<'static>, Refusal> {
+    let a = password_access(target).map_err(|(c, code)| Refusal::Retry(c, code))?;
+    open(&a)
+        .map(|sess| Opened { sess, hold: None })
+        .map_err(|(c, code)| Refusal::Retry(c, code))
+}
+
+/// Wie die Drohne ein Postfach erreicht; nie mit Geheimnis im Fehlertext.
+struct Access {
+    addr: String,
+    user: String,
+    password: String,
+}
+
+pub fn s(v: &Value, k: &str) -> String {
+    v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+fn access_for(cfg: &Config, state: &State, mb: &Value) -> Result<Access, (String, String)> {
+    let access = {
+        let a = s(mb, "access");
+        if a.is_empty() {
+            "imap-password".to_string()
+        } else {
+            a
+        }
+    };
+    let account = s(mb, "account");
+    match access.as_str() {
+        "davmail" => {
+            if std::env::var("PZ_DEPOSIT_DAVMAIL").as_deref() != Ok("1") {
+                return Err(("config".into(), "pz.davmail_deposit_disabled".into()));
+            }
+            let g = state.lock().unwrap();
+            match (&g.status, &g.password) {
+                (Status::Verbunden { mailbox, .. }, Some(p))
+                    if mailbox.eq_ignore_ascii_case(&account) =>
+                {
+                    Ok(Access {
+                        addr: cfg.imap.clone(),
+                        user: mailbox.clone(),
+                        password: p.clone(),
+                    })
+                }
+                _ => Err(("auth".into(), "pz.not_connected".into())),
+            }
+        }
+        "imap-password" => password_access(mb),
+        _ => Err(("config".into(), "pz.access_not_supported".into())),
+    }
+}
+
+fn password_access(mb: &Value) -> Result<Access, (String, String)> {
+    let account = s(mb, "account");
+    {
+        {
+            let server = s(mb, "server");
+            let host = server
+                .rsplit_once(':')
+                .map(|(h, _)| h)
+                .unwrap_or(&server)
+                .to_string();
+            let plain: Vec<String> = std::env::var("PZ_PLAIN_IMAP")
+                .unwrap_or_default()
+                .split(',')
+                .map(|x| x.trim().to_string())
+                .collect();
+            if !plain.iter().any(|p| !p.is_empty() && *p == host) {
+                return Err(("config".into(), "pz.tls_not_built".into()));
+            }
+            // Zugang je Verweis: PZ_CRED_<REF> (Passwort), PZ_CRED_<REF>_SERVER und _ACCOUNT. Das
+            // Passwort geht nur an den Server und das Konto, die die Drohne selbst dazu kennt.
+            let r = s(mb, "credentialRef");
+            if r.is_empty() || r.len() > 64 || !r.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return Err(("config".into(), "pz.bad_credential_ref".into()));
+            }
+            let var = format!("PZ_CRED_{}", r.to_uppercase());
+            let no = || ("config".to_string(), "pz.no_credentials".to_string());
+            let password = std::env::var(&var).map_err(|_| no())?;
+            let bound_server = std::env::var(format!("{var}_SERVER")).map_err(|_| no())?;
+            let bound_account = std::env::var(format!("{var}_ACCOUNT")).map_err(|_| no())?;
+            if bound_server != server || bound_account != account {
+                return Err(("config".into(), "pz.credential_mismatch".into()));
+            }
+            let addr = if server.contains(':') {
+                server.clone()
+            } else {
+                format!("{server}:143")
+            };
+            Ok(Access {
+                addr,
+                user: account,
+                password,
+            })
+        }
+    }
+}
+
+fn open(a: &Access) -> Result<imap::Session, (String, String)> {
+    let mut sess = imap::Session::connect(&a.addr, Duration::from_secs(30))
+        .map_err(|_| ("network".to_string(), "pz.connect".to_string()))?;
+    sess.login(&a.user, &a.password)
+        .map_err(|_| ("auth".to_string(), "pz.login".to_string()))?;
+    Ok(sess)
+}
+
+pub fn drafts_folder(
+    sess: &mut imap::Session,
+    configured: &str,
+) -> Result<String, (String, String)> {
+    let folders = sess
+        .list()
+        .map_err(|_| ("server".to_string(), "pz.list".to_string()))?;
+    if !configured.is_empty() {
+        return folders
+            .iter()
+            .find(|f| f.name == configured)
+            .map(|f| f.name.clone())
+            .ok_or(("target".into(), "pz.drafts_folder_missing".into()));
+    }
+    let hits: Vec<_> = folders
+        .iter()
+        .filter(|f| f.attrs.iter().any(|a| a.eq_ignore_ascii_case("\\Drafts")))
+        .collect();
+    match hits.as_slice() {
+        [one] => Ok(one.name.clone()),
+        [] => Err(("target".into(), "pz.no_drafts_folder".into())),
+        _ => Err(("target".into(), "pz.drafts_ambiguous".into())),
+    }
+}
+
+/// Abstand nach einem Fehlschlag je Postfach: 1, 5, 15, dann 60 Minuten.
+pub type Backoff = std::collections::HashMap<String, (u32, Instant)>;
+
+fn backoff_due(b: &Backoff, id: &str) -> bool {
+    b.get(id)
+        .map(|(_, at)| Instant::now() >= *at)
+        .unwrap_or(true)
+}
+
+fn backoff_fail(b: &mut Backoff, id: &str) {
+    let n = b.get(id).map(|(n, _)| n + 1).unwrap_or(1);
+    let mins = [1u64, 5, 15, 60][(n as usize - 1).min(3)];
+    b.insert(
+        id.to_string(),
+        (n, Instant::now() + Duration::from_secs(mins * 60)),
+    );
+}
+
+/// Postfächer ohne bekannten Entwurfsordner: Ordner suchen und melden.
+fn resolve_folders(op: &dyn Opener, k: &Kern, b: &mut Backoff, log: &mut Vec<String>) {
+    let ids = match k.list("mail:Mailbox", "@mail:mailboxesWithoutDraftsFolder") {
+        Ok(x) => x,
+        Err(e) => {
+            log.push(format!("Postfächer: {e}"));
+            return;
+        }
+    };
+    for id in ids {
+        if !backoff_due(b, &id) {
+            continue;
+        }
+        let mb = match k.attributes(&id, "mail:Mailbox") {
+            Ok(m) => m,
+            Err(e) => {
+                log.push(e);
+                backoff_fail(b, &id);
+                continue;
+            }
+        };
+        let mut mb = mb;
+        mb["mailbox"] = json!(id);
+        let r = (|| {
+            let o = op.open(&mb, None).map_err(|r| match r {
+                Refusal::Retry(c, code) | Refusal::Fail(c, code) => (c, code),
+            })?;
+            let mut sess = o.sess;
+            let name = drafts_folder(&mut sess, &s(&mb, "draftsFolder"))?;
+            let v = sess
+                .examine_uidvalidity(&name)
+                .map_err(|_| ("server".to_string(), "pz.examine".to_string()))?;
+            sess.logout();
+            drop(o.hold);
+            Ok::<_, (String, String)>((name, v))
+        })();
+        match r {
+            Ok((name, v)) => match k.op(
+                "draftsFolderFound",
+                json!({"mailbox": id, "name": name, "uidValidity": v}),
+                None,
+            ) {
+                Ok(_) => {
+                    b.remove(&id);
+                    log.push(format!("Postfach {id}: Entwurfsordner gemeldet"))
+                }
+                Err(e) => {
+                    backoff_fail(b, &id);
+                    log.push(format!("Postfach {id}: {e}"))
+                }
+            },
+            Err((c, code)) => {
+                backoff_fail(b, &id);
+                log.push(format!("Postfach {id}: {c}/{code}"))
+            }
+        }
+    }
+}
+
+fn fingerprint(eml: &[u8], target: &str) -> String {
+    let mut h = Sha256::new();
+    h.update(eml.len().to_string().as_bytes());
+    h.update(b":");
+    h.update(eml);
+    h.update(target.as_bytes());
+    format!(
+        "sha256:{}",
+        h.finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    )
+}
+
+/// Ziel als kanonischer Text, wie Mail ihn hasht: Schlüssel sortiert, ohne Leerraum
+/// (serde_json ohne preserve_order; ein Test sichert die Sortierung).
+fn canonical(target: &Value) -> String {
+    match target {
+        Value::String(t) => t.clone(),
+        v => v.to_string(),
+    }
+}
+
+/// Wert der Kopfzeile `name` im Kopf der Nachricht (ohne Faltung, nur der erste Treffer).
+fn header_value(eml: &[u8], name: &str) -> Option<String> {
+    let text = String::from_utf8_lossy(eml);
+    let head = text.split("\r\n\r\n").next().unwrap_or("");
+    head.split("\r\n").find_map(|l| {
+        let (k, v) = l.split_once(':')?;
+        k.eq_ignore_ascii_case(name).then(|| v.trim().to_string())
+    })
+}
+
+enum Outcome {
+    Deposited {
+        folder: String,
+        uid: Option<u64>,
+        uid_validity: u64,
+    },
+    Retry {
+        folder: String,
+        class: String,
+        code: String,
+    },
+    /// `uid_validity`: die auf dem Server gesehene UIDVALIDITY, wenn sie vom Ziel abweicht. Mail
+    /// erkennt die Abweichung nur an diesen Daten (nicht am Fehlercode) und vergisst dann den Ordner.
+    Failed {
+        folder: String,
+        class: String,
+        code: String,
+        uid_validity: Option<u64>,
+    },
+    /// nichts melden (Auftrag unlesbar, Sperre zu alt): bleibt eingereiht
+    Skip(String),
+}
+
+fn run_job(opener: &dyn Opener, k: &Kern, id: &str, lock: &str, deadline: Instant) -> Outcome {
+    let job = match k.op("depositJob", json!({ "id": id }), Some(lock)) {
+        Ok(j) => j,
+        Err(e) => return Outcome::Skip(format!("Auftrag unlesbar: {e}")),
+    };
+    let Some(target_v) = job.get("target") else {
+        return Outcome::Skip("Auftrag ohne Ziel".into());
+    };
+    let target_str = canonical(target_v);
+    let target: Value = match target_v {
+        Value::String(t) => serde_json::from_str(t).unwrap_or(Value::Null),
+        v => v.clone(),
+    };
+    let folder = s(&target, "folder");
+    let fail = |c: &str, code: &str| Outcome::Failed {
+        folder: folder.clone(),
+        class: c.into(),
+        code: code.into(),
+        uid_validity: None,
+    };
+    let mismatch = |seen: u64| Outcome::Failed {
+        folder: folder.clone(),
+        class: "target".into(),
+        code: "mail.folder_mismatch".into(),
+        uid_validity: Some(seen),
+    };
+    let retry = |c: &str, code: &str| Outcome::Retry {
+        folder: folder.clone(),
+        class: c.into(),
+        code: code.into(),
+    };
+    let eml = match base64::engine::general_purpose::STANDARD.decode(s(&job, "eml")) {
+        Ok(b) => b,
+        Err(_) => return fail("kernel", "pz.bad_eml"),
+    };
+    // Genau die bestätigten Bytes: Fingerabdruck über Nachricht und Ziel immer prüfen
+    if fingerprint(&eml, &target_str) != s(&job, "fingerprint") {
+        return fail("kernel", "pz.fingerprint_mismatch");
+    }
+    let deposit_id = s(&job, "depositId");
+    if !(16..=64).contains(&deposit_id.len())
+        || !deposit_id.chars().all(|c| c.is_ascii_alphanumeric())
+    {
+        return fail("kernel", "pz.bad_deposit_id");
+    }
+    if header_value(&eml, "X-I3cm-Deposit-Id").as_deref() != Some(deposit_id.as_str()) {
+        return fail("kernel", "pz.deposit_id_not_in_message");
+    }
+    if folder.is_empty() {
+        return fail("kernel", "pz.bad_target");
+    }
+    let Some(want_v) = target.get("uidValidity").and_then(|x| x.as_u64()) else {
+        return fail("target", "pz.no_uidvalidity");
+    };
+    // Flags aus dem Ziel (vom Fingerabdruck gedeckt); \Draft Pflicht, nur \Draft und \Seen erlaubt
+    let flags: Vec<String> = target
+        .get("flags")
+        .and_then(|f| f.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !flags.iter().any(|f| f == "\\Draft")
+        || flags.iter().any(|f| f != "\\Draft" && f != "\\Seen")
+    {
+        return fail("kernel", "pz.bad_flags");
+    }
+    // Zugang aus dem Ziel (server, account, access, credentialRef bzw. connection), nicht aus dem
+    // heutigen Postfach; bei Verbindungen prüft der Opener die Verbindung gegen den Auftrag
+    let opened = match opener.open(&target, Some(&job)) {
+        Ok(o) => o,
+        Err(Refusal::Retry(c, code)) => return retry(&c, &code),
+        Err(Refusal::Fail(c, code)) => return fail(&c, &code),
+    };
+    let _hold = opened.hold;
+    let mut sess = opened.sess;
+    // Der Zielordner muss bestehen; die feste Bindung ist seine UIDVALIDITY
+    match sess.list() {
+        Ok(fs) if fs.iter().any(|f| f.name == folder) => {}
+        Ok(_) => {
+            // Ordner verschwunden: den jetzt per \Drafts gefundenen samt UIDVALIDITY melden, damit
+            // Mail die Abweichung an den Daten sieht und den Ordner vergisst (mit Mail abgestimmt)
+            let seen = match drafts_folder(&mut sess, "") {
+                Ok(name) => sess.examine_uidvalidity(&name).ok().map(|v| (name, v)),
+                Err(_) => None,
+            };
+            sess.logout();
+            return match seen {
+                Some((name, v)) => Outcome::Failed {
+                    folder: name,
+                    class: "target".into(),
+                    code: "mail.folder_mismatch".into(),
+                    uid_validity: Some(v),
+                },
+                None => fail("target", "mail.folder_mismatch"),
+            };
+        }
+        Err(_) => return retry("server", "pz.list"),
+    }
+    let v = match sess.examine_uidvalidity(&folder) {
+        Ok(v) => v,
+        Err(_) => return retry("server", "pz.examine"),
+    };
+    if v != want_v {
+        return mismatch(v);
+    }
+    // schon da? (Wiederholung nach Absturz)
+    match sess.uid_search_header("X-I3cm-Deposit-Id", &deposit_id) {
+        Ok(hits) if !hits.is_empty() => {
+            sess.logout();
+            return Outcome::Deposited {
+                folder,
+                uid: hits.iter().min().copied(),
+                uid_validity: v,
+            };
+        }
+        Ok(_) => {}
+        Err(_) => return retry("server", "pz.search"),
+    }
+    // Sperre noch sicher in Kraft? Sonst nicht schreiben (eine andere Drohne könnte übernehmen)
+    if Instant::now() >= deadline {
+        sess.logout();
+        return Outcome::Skip("Sperre zu alt, nicht abgelegt".into());
+    }
+    let r = sess.append(&folder, &flags, &eml);
+    let out = match r {
+        Ok(Some((vv, uid))) if vv == v => Outcome::Deposited {
+            folder: folder.clone(),
+            uid: Some(uid),
+            uid_validity: v,
+        },
+        Ok(Some((vv, _))) => mismatch(vv),
+        Ok(None) => {
+            // ohne APPENDUID: nachsehen; findet die Suche die eben abgelegte Nachricht nicht, trägt
+            // sie auf diesem Server nicht, und eine Wiederholung könnte doppelt ablegen
+            let _ = sess.examine_uidvalidity(&folder);
+            match sess.uid_search_header("X-I3cm-Deposit-Id", &deposit_id) {
+                Ok(h) if !h.is_empty() => Outcome::Deposited {
+                    folder: folder.clone(),
+                    uid: h.iter().min().copied(),
+                    uid_validity: v,
+                },
+                Ok(_) => fail("server", "pz.unverifiable"),
+                Err(_) => fail("server", "pz.unverifiable"),
+            }
+        }
+        Err(e) if e.contains("[TOOBIG]") || e.contains("[LIMIT]") => fail("server", "pz.too_big"),
+        Err(e) if e.contains("[OVERQUOTA]") => retry("server", "pz.over_quota"),
+        Err(e)
+            if e.contains("[UNAVAILABLE]")
+                || e.contains("[INUSE]")
+                || e.contains("[SERVERBUG]") =>
+        {
+            retry("server", "pz.unavailable")
+        }
+        Err(e) if e.starts_with("APPEND: NO") || e.starts_with("APPEND: BAD") => {
+            fail("server", "pz.append_refused")
+        }
+        // Verbindung mitten im APPEND verloren: offen, ob abgelegt; die Suche beim nächsten Versuch klärt es
+        Err(_) => retry("network", "pz.append_io"),
+    };
+    sess.logout();
+    out
+}
+
+fn report(k: &Kern, id: &str, lock: &str, o: &Outcome) -> Result<Value, String> {
+    let p = match o {
+        Outcome::Deposited {
+            folder,
+            uid,
+            uid_validity,
+        } => {
+            let mut p = json!({"id": id, "status": "deposited", "folder": folder, "uidValidity": uid_validity});
+            if let Some(u) = uid {
+                p["uid"] = json!(u);
+            }
+            p
+        }
+        Outcome::Retry {
+            folder,
+            class,
+            code,
+        } => {
+            let mut p = json!({"id": id, "status": "retry", "folder": folder, "error": {"class": class, "code": code}});
+            // Einspielen läuft gesammelt: Mail soll eine Minute warten statt nach eigenem Rückstau
+            if code == "pz.not_yet_injected" || code == "pz.work_restart" {
+                p["retryAfter"] = json!(60);
+            }
+            p
+        }
+        Outcome::Failed {
+            folder,
+            class,
+            code,
+            uid_validity,
+        } => {
+            let mut p = json!({"id": id, "status": "failed", "folder": folder, "error": {"class": class, "code": code}});
+            if let Some(v) = uid_validity {
+                p["uidValidity"] = json!(v);
+            }
+            p
+        }
+        Outcome::Skip(_) => return Ok(Value::Null),
+    };
+    k.op("deposited", p, Some(lock))
+}
+
+/// Abarbeiten der eingereihten Ablagen: je Umlauf eine, per Sperre über den Filter.
+fn deposits(opener: &dyn Opener, k: &Kern, log: &mut Vec<String>) {
+    const TTL: u64 = 600;
+    let taken = Instant::now();
+    let lock = match k.call(
+        k.req("POST", "/v1/locks"),
+        Some(
+            json!({"filter": "@mail:readyToDepositImap", "limit": 1, "mode": "write", "ttl": TTL}),
+        ),
+    ) {
+        Ok(l) => l,
+        Err(e) => {
+            log.push(format!("Sperre: {e}"));
+            return;
+        }
+    };
+    let Some(lk) = lock
+        .get("lock")
+        .and_then(|l| l.as_str())
+        .map(str::to_string)
+    else {
+        return;
+    };
+    let ids: Vec<String> = lock
+        .get("objects")
+        .and_then(|o| o.as_array())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    // vor dem APPEND muss noch die Hälfte der Frist übrig sein
+    let deadline = taken + Duration::from_secs(TTL / 2);
+    for id in ids {
+        let o = run_job(opener, k, &id, &lk, deadline);
+        let what = match &o {
+            Outcome::Deposited { uid, .. } => format!(
+                "abgelegt (UID {})",
+                uid.map(|u| u.to_string()).unwrap_or("?".into())
+            ),
+            Outcome::Retry { class, code, .. } => format!("später erneut ({class}/{code})"),
+            Outcome::Failed { class, code, .. } => format!("gescheitert ({class}/{code})"),
+            Outcome::Skip(why) => format!("nicht gemeldet ({why})"),
+        };
+        match report(k, &id, &lk, &o) {
+            Ok(_) => log.push(format!("Ablage {id}: {what}")),
+            Err(e) => log.push(format!("Ablage {id}: {what}, Meldung: {e}")),
+        }
+    }
+    let _ = k.call(k.req("DELETE", &format!("/v1/locks/{lk}")), None);
+}
+
+/// Ein Umlauf: Ordner suchen, dann eine Sperre voll Ablagen. Fehler stehen in `log`.
+pub fn round(opener: &dyn Opener, k: &Kern, backoff: &mut Backoff, log: &mut Vec<String>) {
+    resolve_folders(opener, k, backoff, log);
+    deposits(opener, k, log);
+}
+
+pub fn new_backoff() -> Backoff {
+    Backoff::new()
+}
+
+/// Schleife des Ausführers im Betrieb mit Seite; läuft nur, wenn PZ_KERN und PZ_KERN_TOKEN_FILE gesetzt sind.
+pub fn run(cfg: std::sync::Arc<Config>, state: State) {
+    let Some(k) = Kern::from_env() else { return };
+    let poll = std::env::var("PZ_POLL")
+        .ok()
+        .and_then(|x| x.parse().ok())
+        .unwrap_or(15u64);
+    eprintln!("imap-append: Kern angebunden, alle {poll} s");
+    let opener = LanOpener { cfg, state };
+    let mut backoff = Backoff::new();
+    loop {
+        let mut log = Vec::new();
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            round(&opener, &k, &mut backoff, &mut log)
+        }));
+        if r.is_err() {
+            log.push("Umlauf abgebrochen (Panic)".into());
+        }
+        for l in log {
+            eprintln!("imap-append: {l}");
+        }
+        std::thread::sleep(Duration::from_secs(poll));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn canonical_sorts_keys() {
+        let v: Value = serde_json::from_str(r#"{"z":1,"a":{"y":[1,"ä"],"b":null}}"#).unwrap();
+        assert_eq!(canonical(&v), r#"{"a":{"b":null,"y":[1,"ä"]},"z":1}"#);
+    }
+
+    #[test]
+    fn header_lookup() {
+        let m = b"From: a\r\nX-I3cm-Deposit-Id: abc123\r\n\r\nX-I3cm-Deposit-Id: nein\r\n";
+        assert_eq!(
+            header_value(m, "x-i3cm-deposit-id").as_deref(),
+            Some("abc123")
+        );
+        assert_eq!(header_value(m, "Subject"), None);
+    }
+
+    #[test]
+    fn fingerprint_shape() {
+        // sha256("3:abc{}")
+        let f = fingerprint(b"abc", "{}");
+        assert!(f.starts_with("sha256:"));
+        assert_eq!(f.len(), 7 + 64);
+        let mut h = Sha256::new();
+        h.update(b"3:abc{}");
+        assert_eq!(
+            f,
+            format!(
+                "sha256:{}",
+                h.finalize()
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect::<String>()
+            )
+        );
+    }
+}

@@ -1,0 +1,286 @@
+# Postzugang für die Verwaltung des Mandanten
+
+Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es beschreibt Voraussetzungen, Einrichtung, Rechte und Restrisiken.
+
+## Begriffe
+
+- **Drohne:** ein eigenes Programm neben dem Kern. Es spricht über ein eigenes Konto (das Drohnenkonto) mit dem Kern. Hier führt es die Anmeldungen durch, bewahrt die Token auf, holt Mails und legt Entwürfe ab.
+- **Werkzeug:** ein Container, den die Drohne für eine Aufgabe startet und anhält. Hier sind es zwei mit DavMail.
+- **Träger:** das interne Konto, mit dem ein Modul seine Objekte schreibt. Hier `postzugang:system`.
+- **Hook:** eine Prüfung des Moduls, die der Kern vor einem Schreibvorgang aufruft und die ihn ablehnen kann.
+- **Raum der Verbindung:** der Raum, den die Person bei `connect` nennt. Seine Rechte entscheiden, wer die Verbindung sieht und bedient.
+- **Eigener Raum der Person:** ein Raum je Person im Modul. Darin liegen nur ihre Anmeldungen mit dem Gerätecode.
+- **`move`:** der Auftrag an den Kern, ein Objekt in einen anderen Raum zu verschieben.
+
+## Voraussetzungen
+
+- **Modul `mail`.** Das Modul `postzugang` setzt `base` und `mail` voraus. `mail` läuft auch ohne `postzugang`. `mail` muss die Operation `createConnectionMailbox` anbieten.
+- **Konten von Organisationen.** Jedes Postfach gehört zu einem Microsoft-365-Konto einer Organisation. Das Verzeichnis ist beliebig. Private Microsoft-Konten lehnt die Drohne ab.
+- **Unterstützte Adressen.** Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen).
+- **Zustimmung bei Microsoft.** Die Personen stimmen bei der Anmeldung der Anwendung DavMail zu. Je nach Einstellung des jeweiligen Microsoft-Verzeichnisses muss dessen Administration diese Zustimmung erlauben.
+- **Gerätecode-Fluss erlaubt.** Microsoft empfiehlt, den Gerätecode-Fluss per Conditional Access zu sperren, und viele Verzeichnisse tun das. Ist er gesperrt, gelingt keine Anmeldung, bis die Administration des Verzeichnisses eine Ausnahme macht.
+- **Eine Drohne.** Der Betreiber stellt für den Mandanten eine Drohne mit ihren zwei Werkzeugen bereit (siehe [betrieb.md](betrieb.md)).
+
+## Einrichtung
+
+1. **Modul aktivieren.** Aktivieren Sie `mail` und danach `postzugang`. Beim Aktivieren legt das Modul sein Einstellungsobjekt an (`postzugang:Config`).
+2. **Drohnenkonto anlegen.** Legen Sie ein Drohnenkonto an. Ordnen Sie ihm drei Profile zu:
+   - `postzugang:signer`;
+   - `mail:depositor` für die Ablage von Entwürfen;
+   - `mail:importer` für das Holen der Mails.
+
+   Geben Sie das Token des Kontos nur dem Betreiber der Drohne.
+3. **Drohne benennen.** Rufen Sie als Verwaltung die Operation `setDrone` mit der ID des Drohnenkontos auf: `setDrone {"account": "<ID>"}`. Nur Meldungen dieses einen Kontos zählen. Ein zweites Konto mit `signer` meldet nichts.
+4. **Personen berechtigen.** Jede Person, die Postfächer verbinden soll, braucht drei Profile:
+   - `postzugang:connector`: Verbindungen anlegen, lesen und bedienen;
+   - `postzugang:owner`: die eigenen Anmeldungen und den Gerätecode lesen;
+   - das Leseprofil des Moduls `mail` für Postfächer (siehe die Dokumentation des Moduls `mail`). Vor Kern 0.12 trägt `mail` als Leser ein, wer die Verbindung angelegt hat.
+5. **Raum wählen.** Legen Sie fest, in welchem Raum welches Postfach liegt. Der Raum muss im Raumbaum hängen (mit einem übergeordneten Raum). Wer Rechte am Raum hat, liest die Mails jedes dort verbundenen Postfachs.
+
+Ohne benannte Drohne lehnen `connect` und `signIn` mit `pz.no_drone` ab.
+
+### Die Einstellungen (`postzugang:Config`)
+
+Es gibt genau ein Einstellungsobjekt je Mandant.
+
+| Feld | Bedeutung | Wer setzt |
+|---|---|---|
+| `drone` | Das Drohnenkonto, dessen Meldungen zählen. | Die Verwaltung mit `setDrone`. |
+| `msTenant` | Ohne Bedeutung. Das Feld bleibt lesbar, wird aber nicht mehr gesetzt und nicht mehr geprüft. | Niemand. |
+
+Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nach einem Tausch des Drohnenkontos.
+
+### Update von der Fassung 0.1.0
+
+Die Fassung 0.1.0 legte jede Verbindung im Raum der Person ab, die sie angelegt hat. Beim Update übernimmt das Modul vorhandene Verbindungen:
+
+- Sie bleiben im eigenen Raum der Person. Die Person liest sie dort weiter mit dem Profil `owner`.
+- `importSince` wird der Zeitpunkt des Updates. Die Drohne holt also nur Mails ab dem Update.
+- Die Einträge der Drohne gelten weiter. Niemand muss sich neu anmelden.
+- Die Drohne lässt im nächsten Umlauf bei `mail` das Postfach anlegen und beginnt zu holen.
+- Das Drohnenkonto braucht dafür das Profil `mail:importer`. Ordnen Sie es vor dem Update zu.
+
+## Rechte und Profile
+
+| Profil | Für wen | Was es erlaubt |
+|---|---|---|
+| `postzugang:connector` | Personen | `create`, `read` und `write` an Verbindungen, `read` an Räumen. Wer es hat, legt Verbindungen an, liest sie und bedient sie über die Operationen. Trennen und Entfernen darf, wer eine Verbindung angelegt hat, auch ohne dieses Profil. |
+| `postzugang:owner` | Personen | Liest, was im eigenen Raum der Person im Modul liegt: ihre Anmeldungen und Verbindungen aus der Fassung 0.1.0. Der Name ist geblieben; er meint jetzt „hat angefordert“. |
+| `postzugang:admin` | Verwaltung | Liest alle Verbindungen in allen Räumen, alle Anmeldungen und die Einstellungen. Darf `setDrone`, `remove` und `forceRemove` aufrufen. Wer den Mandanten verwaltet (`base:admin`), zählt ebenfalls. |
+| `postzugang:signer` | Das Drohnenkonto | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet nur über Operationen. Liest keine Räume und keine Konten. |
+| `postzugang:keeper` | Der Träger des Moduls (`postzugang:system`) | Schreibt alle Objekte des Moduls, Verbindungen in jedem Raum. Kein Mensch und keine Drohne erhält dieses Profil. |
+
+Grundsätze:
+
+- **Geschrieben wird nur über Operationen.** Ein Hook lehnt jedes direkte Anlegen, Ändern, Löschen, Verknüpfen und Lösen an den Objekten des Moduls ab. Das gilt für jede Identität außer dem Träger, auch für die Verwaltung und für Personen mit `connector`. Die Kennung ist `pz.write_via_operations`.
+- **Das Recht am Raum entscheidet.** `connect` fragt den Kern, ob die aufrufende Person im genannten Raum Verbindungen anlegen darf (`create`). `signIn`, `disconnect` und `remove` fragen, ob sie die Verbindung schreiben darf (`write`). `disconnect` und `remove` stehen außerdem immer der Person offen, die die Verbindung angelegt hat. Das Schreibrecht markiert nur, wer bedienen darf. Direkt schreiben lässt der Hook trotzdem nicht.
+- **Anmeldungen bleiben privat.** Die Anmeldung mit dem Gerätecode liegt im eigenen Raum der Person, die sie gestartet hat. `connect` und `signIn` legen diesen Raum beim ersten Aufruf an. Andere Leser des Raums der Verbindung sehen den Code nicht.
+- **Das Feld `owner` der Verbindung** nennt, wer sie angelegt hat. Rechte folgen daraus nicht.
+- **Das Profil `admin` trägt ein Schreibrecht an den Einstellungen.** Es markiert nur, wer verwaltet.
+
+### Übergang: vor und ab Kern 0.12
+
+Die Zuordnung eines Profils an einen einzelnen Raum ist für Kern 0.12 geplant.
+
+**Vor Kern 0.12:**
+
+- `connector` gilt im ganzen Mandanten. Wer das Profil hat, legt in jedem Raum Verbindungen an und sieht und bedient alle Verbindungen des Mandanten.
+- Vergeben Sie `connector` deshalb nur an Personen, denen Sie alle verbundenen Postfächer anvertrauen.
+- Die Postfächer liegen bei `mail` im Raum des Moduls `mail`. Wer die geholten Mails liest, regelt `mail` über die Leser des Postfachs (`readers`). `mail` trägt beim Anlegen einen Leser ein und nennt ihn der Drohne.
+- Das Drohnenkonto liest mit `mail:importer` im Raum des Moduls `mail` alle Postfächer.
+
+**Ab Kern 0.12 (geplant):**
+
+- Sie ordnen `connector` an einem Raum zu, ebenso das Leseprofil von `mail`.
+- Das Postfach bei `mail` liegt unter dem Raum der Verbindung. `readers` bleibt leer. Es gelten die Rechte des Raums.
+
+### Wer ruft welche Operation auf
+
+| Operation | Aufrufer | Wirkung |
+|---|---|---|
+| `connect {room, address, importSince, label?}` | Wer im Raum Verbindungen anlegen darf | Legt die Verbindung im Raum an und startet eine Anmeldung. Höchstens 5 Anmeldungen je Person und Stunde. |
+| `signIn {id}` | Wer die Verbindung schreiben darf | Startet eine neue Anmeldung für eine vorhandene Verbindung. |
+| `cancelSignIn {id}` | Die Person, die die Anmeldung gestartet hat | Bricht die Anmeldung ab. |
+| `disconnect {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat | Die Drohne löscht das Token. Die Verbindung wird `getrennt`. |
+| `remove {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat, oder die Verwaltung | Die Drohne löscht das Token. Danach löscht das Modul die Verbindung. Die Verwaltung darf das in jedem Zustand. |
+| `forceRemove {id}` | Nur die Verwaltung | Löscht eine Verbindung, die seit mindestens 7 Tagen auf `trennen` oder `entfernen` steht. Für den Fall, dass die Drohne nicht mehr antwortet. |
+| `setDrone {account}` | Nur die Verwaltung | Benennt das Drohnenkonto. |
+
+Alle diese Operationen gelten nur für Personenkonten, nicht für Drohnen- oder Agentenkonten. Andere Konten erhalten `pz.person_required`.
+
+Die Drohne meldet über eigene Operationen: `signInStart`, `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `mailboxCreated` und `importState`. Nur das benannte Drohnenkonto darf sie aufrufen.
+
+Nach `forceRemove` kann das Token noch in der Ablage der Drohne liegen. Die Drohne entfernt den Eintrag beim Abgleich, frühestens 24 Stunden nachdem sie das Fehlen zum ersten Mal bemerkt hat. Lassen Sie in diesem Fall bei Microsoft widerrufen. Dasselbe gilt nach jedem `remove`: Die Verbindung ist danach gelöscht, und i3cm erinnert nicht mehr an den Widerruf.
+
+### Ein Postfach höchstens einmal je Mandant
+
+Die Adresse einer Verbindung ist im Mandanten eindeutig und unveränderlich.
+
+- Ein zweites `connect` mit derselben Adresse endet mit `pz.mailbox_connected`, gleich in welchem Raum. Die Meldung nennt weder den Raum noch die ID der anderen Verbindung.
+- Das gilt in jedem Zustand der Verbindung, bis sie entfernt ist.
+- **Ausnahme:** Eine Verbindung, die nie verbunden war und deren Anmeldung beendet ist, hält die Adresse nicht. Das nächste `connect` mit derselben Adresse löscht sie im selben Auftrag, gleich wer es aufruft. Eine vertippte oder fremde Adresse bleibt so nicht belegt.
+- `connect` verrät damit, ob eine Adresse im Mandanten verbunden ist. Das ist angenommen.
+- Eine Verbindung bleibt beim Microsoft-Konto ihrer ersten Anmeldung. Meldet eine spätere Anmeldung ein anderes Verzeichnis oder ein anderes Konto unter derselben Adresse, lehnt das Modul mit `pz.other_account` ab.
+- Wer ein Postfach mit anderen teilen will, gibt ihnen Rechte am Raum.
+
+### Das Postfach bei `mail`
+
+- Nach der ersten erfolgreichen Anmeldung ruft die Drohne bei `mail` die Operation `createConnectionMailbox` auf. `mail` legt ein Postfach (`mail:Mailbox`) für die Verbindung an.
+- Die Drohne merkt sich die ID in ihrer Ablage und meldet sie mit `mailboxCreated`. Sie steht danach im Feld `mailbox` der Verbindung.
+- Die ID wird einmal gesetzt. Eine andere ID lehnt das Modul später mit `pz.mailbox_differs` ab.
+- Die Drohne holt nur in dieses Postfach und legt Entwürfe nur dorthin ab.
+- Gibt es bei `mail` schon ein verwaistes Postfach derselben Adresse, etwa nach dem Entfernen einer früheren Verbindung, übernimmt `mail` es für die neue Verbindung. Die früher geholten Mails bleiben dann im selben Postfach.
+- Scheitert das Anlegen, versucht die Drohne es stündlich erneut. Bis dahin holt sie nichts, und Ablagen scheitern.
+
+### Was das Modul selbst prüft
+
+- **Zeitablauf.** Alle 5 Minuten beendet das Modul Anmeldungen, deren Code seit mehr als 5 Minuten abgelaufen ist. Ebenso Anmeldungen, die länger als 30 Minuten ohne Code warten.
+
+Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht nichts von selbst:**
+
+- Die Verbindungen, die sie angelegt hat, bleiben verbunden. Sie gehören zum Raum.
+- Entziehen Sie der Person die Rechte am Raum und deaktivieren Sie ihr Konto.
+- Soll auch das Postfach nicht mehr verbunden sein, entfernen Sie die Verbindung mit `remove` und lassen Sie bei Microsoft widerrufen.
+
+### Meldungen bei Einrichtung und Verwaltung
+
+| Kennung | Bedeutung | Was tun |
+|---|---|---|
+| `pz.admin_required` | `setDrone` ohne Verwaltungsrecht. | Als Verwaltung aufrufen. |
+| `pz.not_a_drone` | Das bei `setDrone` genannte Konto ist kein Drohnenkonto. | Die ID eines Drohnenkontos angeben. |
+| `pz.no_drone` | Keine Drohne benannt. | `setDrone` aufrufen. |
+| `pz.not_the_drone` | Ein anderes Konto als das benannte Drohnenkonto meldet. | `setDrone` und das Token der Drohne prüfen. |
+| `pz.not_set_up` | Die Einstellungen oder der Raum des Moduls fehlen. | Modul deaktivieren und wieder aktivieren, oder den Betreiber fragen. |
+| `pz.not_allowed` | `connect` ohne das Recht, im Raum Verbindungen anzulegen. | `connector` zuordnen. |
+| `pz.mailbox_connected` | Die Adresse ist im Mandanten schon verbunden. | Rechte am Raum der vorhandenen Verbindung vergeben, oder diese entfernen. |
+| `pz.not_stuck` | `forceRemove` vor Ablauf der 7 Tage oder im falschen Status. | `remove` verwenden. Die Drohne bestätigt binnen Minuten. |
+| `pz.not_found` | Das Objekt gibt es nicht, oder der Aufrufer darf es nicht bedienen. Beide Fälle haben absichtlich dieselbe Antwort. | ID und Rechte prüfen. |
+| `pz.person_required` | Der Aufrufer ist kein Personenkonto, oder das Konto ist deaktiviert. | Als Person aufrufen. |
+| `pz.broken_space` | Der eigene Raum einer Person im Modul fehlt. | Prüfen, ob Objekte des Moduls verschoben wurden. Sonst den Betreiber fragen. |
+| `pz.bad_params` | Ein Parameter fehlt oder ist falsch. | Aufruf prüfen. |
+| `pz.bad_address` | Die Adresse folgt nicht dem unterstützten Muster. | Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen). |
+| `pz.write_via_operations` | Jemand wollte ein Objekt des Moduls direkt schreiben. | Die Operationen verwenden. |
+
+
+## Was die Verwaltung sieht und was nicht
+
+**Sie sehen** (Profil `admin`):
+
+- alle Verbindungen in allen Räumen: Adresse, Bezeichnung, Status, Zeitpunkte, das Microsoft-Verzeichnis, die Kennung und den Namen des angemeldeten Microsoft-Kontos, wer angelegt hat, die ID des Postfachs bei `mail`, den Zustand des Holens, die letzte Fehlerkennung;
+- alle Anmeldungen mit Status und Ergebnis. Während eine Anmeldung auf die Eingabe wartet, auch den Gerätecode. Nach dem Ende löscht das Modul den Code;
+- die Einstellungen.
+
+Die Sicht `connections` zeigt jeder Person die Verbindungen, die sie lesen darf. Mit dem Profil `admin` sehen Sie dort alle Verbindungen des Mandanten. Mit `connector` sieht eine Person vor Kern 0.12 ebenfalls alle, ab Kern 0.12 (geplant) die in den Räumen, an denen sie das Profil hat.
+
+**Sie sehen über Postzugang nicht:**
+
+- Token, Passwörter oder Schlüssel. Sie liegen nie im Kern. Kein Weg führt sie von der Drohne zum Kern;
+- den Inhalt der Postfächer. Die geholten Mails liegen bei `mail`. Wer sie liest, regeln die Rechte dort.
+
+**Sie können nicht:**
+
+- die Anmeldung einer anderen Person abbrechen (`cancelSignIn`). Sie können die Verbindung aber entfernen (`remove`);
+- eine Verbindung, die Sie nicht angelegt haben, ohne Schreibrecht trennen (`disconnect`), und keine Verbindung ohne Schreibrecht neu anmelden (`signIn`).
+
+Die Grenzen dieser Zusagen stehen im nächsten Abschnitt.
+
+## Restrisiken
+
+Dieser Abschnitt nennt, wogegen Postzugang nicht schützt. Lesen Sie ihn, bevor Sie Postzugang einführen.
+
+### Angenommen: Gerätecode-Phishing
+
+Wer Verbindungen anlegen darf, kann jede Nutzerin und jeden Nutzer von Microsoft 365 dazu bringen, das eigene Postfach in seinen Raum zu holen. Er ruft `connect` mit der fremden Adresse auf und gibt den Code weiter, etwa am Telefon. Gibt das Opfer den Code bei Microsoft ein und stimmt zu, ist das Postfach verbunden. Das Opfer muss kein i3cm-Konto haben und nicht zu Ihrer Organisation gehören.
+
+- Die Hinweis-Mail macht das für das Opfer sichtbar. Sie nennt Mandant, Raum und die anfragende Person. Sie verhindert es nicht.
+- Ein Login oder Name, der wie eine Domain aussieht, kann ein Mailprogramm in der Hinweis-Mail als Link anzeigen.
+- Vergeben Sie `connector` nur an Personen, denen Sie das anvertrauen. Unterweisen Sie alle Personen: bei Microsoft nie einen Code eingeben, den man nicht selbst angefordert hat.
+
+### Angenommen: Rechte am Raum
+
+Wer Rechte am Raum hat, liest die Mails jedes dort verbundenen Postfachs. Wer die Verbindung schreiben darf, kann sie trennen, entfernen und neu anmelden; wer sie angelegt hat, kann sie trennen und entfernen. Wer in `mail` bestätigen darf, lässt Entwürfe in das Postfach legen.
+
+- Die Drohne kann Raumrechte nicht prüfen und versucht es nicht. Sie verlässt sich auf den Kern und auf `mail`.
+- Vor Kern 0.12 gilt `connector` im ganzen Mandanten (siehe [Übergang](#übergang-vor-und-ab-kern-012)).
+- Wer die Rechte eines Raums ändern kann, erweitert damit den Kreis der Leser aller dort verbundenen Postfächer. Die Inhaberin des Postfachs erfährt davon nichts.
+
+### Die Verwaltung des Mandanten ist vertraut
+
+Wer den Mandanten verwaltet, kann die Schutzmaßnahmen des Moduls umgehen. Postzugang setzt voraus, dass diese Personen vertrauenswürdig sind.
+
+- **Rechte vergeben.** Die Verwaltung kann sich selbst Rechte an jedem Raum geben und liest dann die Mails der dort verbundenen Postfächer.
+- **Token für den Träger des Moduls.** Die Verwaltung kann ein Token für das Trägerkonto `postzugang:system` ausstellen. Der Hook erkennt nur die Identität, nicht den Weg. Mit einem solchen Token lassen sich die Objekte des Moduls direkt schreiben, an allen Hooks vorbei.
+- **`move` läuft an den Hooks vorbei.** Das Verschieben eines Objekts in einen anderen Raum löst keinen Hook aus. Wer eine Verbindung verschieben darf, ändert damit, wer sie sieht und bedient. Die Hinweis-Mail nennt weiter den Raum zur Zeit der Anmeldung. Verschieben Sie Objekte des Moduls nicht.
+- **Sicht auf Gerätecodes.** Die Verwaltung liest den Code einer laufenden Anmeldung. Mit einem anderen Microsoft-Konto nützt er nichts: Die Drohne verlangt das Konto der Adresse.
+- **Installierte Module.** Hooks anderer Module laufen in Aufträgen des Trägers mit dessen Rechten. Installierte Module gelten als vertraut.
+
+### Das Drohnenkonto
+
+Wer das Token des benannten Drohnenkontos besitzt, kann dem Modul Meldungen schicken. Er kann einer Person den Code eines eigenen Anmeldeablaufs zeigen. Microsoft nennt auch dann „DavMail“; am Namen der Anwendung erkennt die Person den Unterschied nicht. In diesem Fall fehlt aber die Hinweis-Mail im Postfach, oder die Verbindung in i3cm wird nicht „Verbunden“. Mit dem Token des Drohnenkontos lässt sich außerdem Folgendes tun:
+
+- **Mails lesen und einliefern.** Mit `mail:importer` liest das Konto die Postfächer bei `mail` und kann Nachrichten dorthin einliefern. Vor Kern 0.12 gilt das für alle Postfächer im Raum des Moduls `mail`.
+- **Anstehende Ablagen lesen.** Die Drohne holt jeden Ablageauftrag samt Nachricht beim Modul `mail` ab. Wer das Token hat, kann dasselbe.
+- **Ergebnisse von Ablagen melden.** Er kann Ablagen als erledigt oder gescheitert melden, ohne dass etwas abgelegt wurde.
+- **Meldungen der Drohne fälschen.** Er kann Verbindungen als getrennt, abgelaufen oder verbunden melden und den Zustand des Holens setzen. Das Modul vertraut dem benannten Konto. Ein Token für ein Postfach erhält er so nicht.
+
+Auf die Postfächer bei Microsoft greift er damit nicht zu: Die Token liegen bei der Drohne, nicht im Kern.
+
+Behandeln Sie das Token des Drohnenkontos wie das Passwort aller verbundenen Postfächer. Geben Sie es nur dem Betreiber. Tauschen Sie es bei Verdacht.
+
+### Kontoverwalter bei Microsoft
+
+Wer in einem Microsoft-Verzeichnis Konten verwaltet, steht außerhalb von i3cm. Solche Personen können Kennwörter zurücksetzen, sich Zugriff auf Postfächer geben und Anmeldungen widerrufen. Sie können sich als eine Person anmelden und einen Code einlösen. Postzugang schützt nicht dagegen und bemerkt es nicht. Ändert die Microsoft-Administration den Anmeldenamen eines Postfachs, passt die Verbindung nicht mehr: Die Adresse einer Verbindung ist unveränderlich. Entfernen Sie die Verbindung und verbinden Sie neu.
+
+### Der Zugriff ist breiter als die Nutzung
+
+Das Token erlaubt Lesen und Schreiben aller Mails des Postfachs. Die Drohne nutzt davon das Lesen beim Holen, das Ablegen von Entwürfen, das Suchen des Entwurfsordners und die Hinweis-Mail. Wer die Drohne, ihr Secret und ihre Ablage zugleich übernimmt, hat den vollen Zugriff des Tokens auf alle verbundenen Postfächer. Senden gehört nicht zum angefragten Umfang.
+
+### Trennen widerruft nicht bei Microsoft
+
+Trennen und Entfernen löschen das Token nur bei der Drohne. Die Zustimmung bei Microsoft bleibt bestehen, bis jemand sie dort mit dem Konto des Postfachs entfernt. Weisen Sie Personen darauf hin (siehe [personen.md](personen.md)).
+
+### Geholte Mails bleiben
+
+Trennen und Entfernen löschen keine Mail bei `mail`. Wer Rechte am Raum hat, liest die geholten Mails weiter. Wird dieselbe Adresse später neu verbunden, übernimmt `mail` das verwaiste Postfach für die neue Verbindung. Die früher geholten Mails sind dann für die Leser der neuen Verbindung sichtbar. Löschen Sie das Postfach bei `mail`, wenn das nicht gewollt ist.
+
+### Geholte Mails sind nicht löschbar
+
+`mail` friert jede eingehende Mail beim Import ein. Ein Irrläufer oder Spam im Posteingang, den Microsoft nicht als Junk einsortiert hat, bleibt dauerhaft in `mail`; Junk und Papierkorb holt die Drohne nie. *Offene Frage:* Wie unerwünschte Mails aus Zugriff und Suche genommen werden, ohne sie zu löschen, ist noch nicht entschieden.
+
+### Ausgefallene Drohne
+
+Fällt die Drohne aus, ohne sauber zu enden, läuft DavMail im Werkzeug `work` weiter. Die Token aller eingespielten Verbindungen liegen dann weiter im Arbeitsspeicher und auf dem tmpfs des Werkzeugs, höchstens 24 Stunden. Ob DavMail nach dieser Frist sicher endet, ist nicht belegt. In dieser Zeit wirkt kein Trennen und kein Entfernen. Startet die Drohne wieder, holt sie die Token zurück und hält das Werkzeug an.
+
+### Wofür die Drohne dem Kern vertraut
+
+Die Drohne prüft jede Ablage selbst, aber mit Daten aus dem Kern.
+
+- **Der Kern entscheidet, wer bestätigen darf.** Status, Zähler der Anmeldungen und Adresse der Verbindung kommen aus dem Kern. Ebenso, wer eine Ablage bestätigt hat und wann. Die Drohne verlangt nur, dass eine Bestätigung da und frisch ist.
+- **Die Bindung an das Postfach hält die Drohne selbst.** Die ID des Postfachs bei `mail` steht in ihrer Ablage. Ein Auftrag für ein anderes Postfach scheitert, auch wenn der Kern ihn für diese Verbindung ausgibt.
+- **Wer den Kern übernimmt** oder die Strecke zwischen Drohne und Kern mitliest und verändert, kann beliebige Nachrichten als Entwurf in jedes verbundene Postfach legen lassen. Er liest außerdem alle geholten Mails, denn die Drohne liefert sie an den Kern.
+- **Er kann alle Token löschen lassen.** Meldet der Kern Verbindungen als getrennt oder neu angemeldet, verwirft die Drohne die Einträge. Die Personen melden sich dann neu an.
+- Token, verschlüsselte Token und Passwörter gehen nie zum Kern.
+
+### Nicht unterstützte Adressen
+
+Die Drohne setzt Adressen nur ein, wenn sie einem festen Muster folgen:
+
+- vor dem `@`: Kleinbuchstaben `a–z`, Ziffern, `.`, `_`, `+`, `-`;
+- nach dem `@`: Kleinbuchstaben `a–z`, Ziffern, `.`, `-`, mit mindestens einem Punkt.
+
+Nicht unterstützt sind damit:
+
+- Anmeldenamen mit Apostroph (etwa `o'neil@…`);
+- Gastkonten mit `#EXT#` im Anmeldenamen;
+- Umlaute und andere Zeichen außerhalb von ASCII.
+
+`connect` lehnt solche Adressen mit `pz.bad_address` ab. Großbuchstaben stören nicht: Das Modul schreibt die Adresse klein. Das Modul lässt vor dem `@` zusätzlich `%` zu, die Drohne nicht. Eine solche Anmeldung endet bei der Drohne mit `pz.bad_address`.
+
+### Weitere Grenzen
+
+- **Mehrere Verzeichnisse sind ungeprüft.** Liegen Verbindungen aus zwei Microsoft-Verzeichnissen vor, erneuert DavMail die Token über einen gemeinsamen Endpunkt von Microsoft. Ob das trägt, ist noch nicht mit echten Konten aus zwei Verzeichnissen belegt.
+- **`importSince` und Adresse sind fest.** Für beide gibt es keine Operation zum Ändern. Wer mehr holen will, entfernt die Verbindung und verbindet neu.
+- **Anmeldungen laufen nacheinander.** Eine Anmeldung belegt das Werkzeug `signin` bis zu ihrem Ende. Die Reihenfolge der Wartenden ist nicht zugesichert.
+- **Eine Anmeldung unterbricht Holen und Ablagen.** Jede erfolgreiche Anmeldung startet das Werkzeug `work` kurz neu. Ablagen warten in dieser Zeit und werden wiederholt.
+- **Keine Ablage und kein Holen während einer Anmeldung.** Solange eine Verbindung neu angemeldet wird, steht sie nicht auf `verbunden`. Ihre Ablagen scheitern dann endgültig.
+- **Erneuerte Token können verloren gehen.** Stürzt das Werkzeug `work` ab, bevor die Drohne ein erneuertes Token zurückgeholt hat, kann die Verbindung `abgelaufen` werden. Dasselbe kann beim Trennen geschehen: Kann die Drohne die Token dreimal nicht zurückholen, hält sie das Werkzeug trotzdem an, damit das Token der getrennten Verbindung gelöscht wird. Die Person meldet sich dann neu an.

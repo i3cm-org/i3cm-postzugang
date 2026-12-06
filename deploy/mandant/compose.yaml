@@ -1,0 +1,86 @@
+# Postzugang für einen Mandanten: Drohne, Werkzeuge `signin` und `work`, Ausgang nur zu Microsoft.
+#
+# Netze:
+#  - `kern` (von außen, Name in PZ_KERN_NETZ): nur die Drohne, zum Kern ohne TLS innerhalb des Hosts.
+#  - `werkzeuge` (intern, ohne Adresse am Host): Drohne, Werkzeuge, Ausgang. Vom Host aus ist kein
+#    Runner erreichbar; die Werkzeuge haben keinen Weg ins Netz außer über `ausgang`.
+#  - `draussen`: nur `ausgang`, für die Verbindung zu Microsoft.
+# Kein Port wird veröffentlicht. Geheimnisse liegen als Dateien (Modus 400, Besitzer 10001) in ./geheim.
+name: ${PZ_PROJEKT:-pz}
+services:
+  drohne:
+    build: .
+    image: i3cm-postzugang-drohne:${PZ_VERSION:-lokal}
+    environment:
+      PZ_KERN: ${PZ_KERN:?Adresse des Kerns, z. B. http://kern:8480}
+      PZ_KERN_TOKEN_FILE: /run/secrets/kern_token
+      PZ_SECRET_FILE: /run/secrets/pz_secret
+      PZ_SIGNIN_RUNNER: http://signin:8700
+      PZ_SIGNIN_IMAP: signin:1143
+      PZ_WORK_RUNNER: http://work:8700
+      PZ_WORK_IMAP: work:1143
+      PZ_STORE_NEW: ${PZ_STORE_NEW:-}
+    secrets: [kern_token, pz_secret]
+    volumes: ["daten:/data"]
+    read_only: true
+    tmpfs: ["/tmp:size=8m"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges"]
+    stop_grace_period: 5m
+    mem_limit: 128m
+    restart: unless-stopped
+    networks: [kern, werkzeuge]
+    depends_on: [signin, work]
+  signin: &werkzeug
+    image: ${PZ_DAVMAIL_IMAGE:?Digest des DavMail-Images}
+    entrypoint: ["/i3cm/i3cm-runner"]
+    volumes: ["${PZ_RUNNER:?Pfad zum i3cm-runner}:/i3cm/i3cm-runner:ro"]
+    tmpfs: ["/work:size=64m,mode=711", "/tmp:size=64m"]
+    read_only: true
+    user: "0:0"
+    # der Runner wechselt je Aufgabe die UID und räumt danach auf; mehr Rechte braucht er nicht
+    cap_drop: [ALL]
+    cap_add: [SETUID, SETGID, CHOWN, FOWNER, DAC_OVERRIDE, KILL]
+    security_opt: ["no-new-privileges"]
+    environment: { I3CM_RUNNER_SPOOL: /work/spool }
+    extra_hosts:
+      - "login.microsoftonline.com:${PZ_AUSGANG_IP:-10.231.7.2}"
+      - "graph.microsoft.com:${PZ_AUSGANG_IP:-10.231.7.2}"
+    mem_limit: 512m
+    cpus: 1
+    restart: unless-stopped
+    networks: [werkzeuge]
+  work:
+    <<: *werkzeug
+    mem_limit: 768m
+  ausgang:
+    image: ${PZ_NGINX_IMAGE:-nginx:alpine}
+    volumes: ["./egress.conf:/etc/nginx/nginx.conf:ro"]
+    read_only: true
+    tmpfs: ["/var/cache/nginx:size=8m", "/var/run:size=1m", "/tmp:size=8m"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE, SETUID, SETGID, CHOWN]
+    security_opt: ["no-new-privileges"]
+    mem_limit: 64m
+    restart: unless-stopped
+    networks:
+      werkzeuge: { ipv4_address: "${PZ_AUSGANG_IP:-10.231.7.2}" }
+      draussen: {}
+networks:
+  kern:
+    external: true
+    name: ${PZ_KERN_NETZ:?Netz des Kerns}
+  werkzeuge:
+    internal: true
+    driver_opts:
+      # keine Adresse am Host: vom Host aus ist kein Runner und kein IMAP erreichbar
+      com.docker.network.bridge.inhibit_ipv4: "true"
+    ipam:
+      # feste Adresse nur für `ausgang` (.2); alle anderen aus der oberen Hälfte
+      config: [{ subnet: "${PZ_WERKZEUG_NETZ:-10.231.7.0/24}", ip_range: "${PZ_WERKZEUG_BEREICH:-10.231.7.128/25}" }]
+  draussen: {}
+volumes:
+  daten: {}
+secrets:
+  kern_token: { file: ./geheim/kern_token }
+  pz_secret: { file: ./geheim/pz_secret }
