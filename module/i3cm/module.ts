@@ -6,7 +6,7 @@ import type { CarrierDef, FilterDef, HookDef, OperationDef, ProfileDef, Schedule
  * The token never lies in the kernel; the module holds the state, the drone holds the token. `mail` does not know this module: it reads a
  * connection as a plain object by id. Not mandatory.
  */
-export const module = { name: "postzugang", requires: ["base", "mail", "tasks"], version: "0.4.0", minKernel: "0.13.0" };
+export const module = { name: "postzugang", requires: ["base", "mail", "tasks"], version: "0.5.0", minKernel: "0.13.0" };
 export const rooms: string[] = ["postzugang"];
 
 export const profiles: ProfileDef[] = [
@@ -23,6 +23,8 @@ export const profiles: ProfileDef[] = [
   { name: "admin", assign: "person", rights: [
     { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:Config"], room: "postzugang" },
     { sign: "+", art: ["read"], types: ["postzugang:Connection"], room: "root" },
+    /** the failure list: tokens the drone could not drop; delete is the right to retry */
+    { sign: "+", art: ["read", "delete"], types: ["postzugang:ForgetTokenFailure"], room: "root" },
     /** marks administrators for `setDrone`, `remove` and `forceRemove`; direct writes are still refused by the hook */
     { sign: "+", art: ["write"], types: ["postzugang:Config"], room: "postzugang" } ] },
   /** Looks after connections whose person has no active account any more: reads their task "sign in again" (`tasks:Task`) and the connections. The rights act in the whole tenant, so the profile also reads the tasks of other modules. */
@@ -35,6 +37,9 @@ export const profiles: ProfileDef[] = [
   { name: "signer", assign: "account", rights: [
     { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:Config"], room: "postzugang" },
     { sign: "+", art: ["read"], types: ["postzugang:Connection"], room: "root" },
+    /** write to lock the work and to report failed attempts; direct writes are still refused by the hook */
+    { sign: "+", art: ["read", "write"], types: ["postzugang:ForgetToken"], room: "postzugang" },
+    { sign: "+", art: ["read", "write"], types: ["postzugang:ForgetToken"], room: "root" },
     /** `mail:createConnectionMailbox` asks for this beside the connection. It is a real right: the token of the drone could make empty mailboxes too */
     { sign: "+", art: ["create"], types: ["mail:Mailbox"], room: "postzugang" },
     { sign: "+", art: ["create"], types: ["mail:Mailbox"], room: "root" },
@@ -47,6 +52,11 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "create", "write", "delete", "place", "remove"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:Config"], room: "postzugang" },
     { sign: "+", art: ["read", "create", "write", "place", "remove"], types: ["base:Room"], room: "postzugang" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:Connection", "postzugang:SignIn"], room: "root" },
+    { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:ForgetToken"], room: "postzugang" },
+    { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:ForgetToken"], room: "root" },
+    /** a connection the drone has given up on is deleted together with its failure */
+    { sign: "+", art: ["delete"], types: ["postzugang:ForgetTokenFailure"], room: "postzugang" },
+    { sign: "+", art: ["delete"], types: ["postzugang:ForgetTokenFailure"], room: "root" },
     /** the task "sign in again" on a connection: attached and taken off with its status */
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "postzugang" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "root" },
@@ -66,8 +76,8 @@ export const carriers: CarrierDef[] = [ { name: "system", profiles: ["keeper"] }
 export const filters: Record<string, FilterDef> = {
   /** Sign-ins the drone has to work on. */
   signInsOpen: { type: "postzugang:SignIn", where: "status in ('wartet', 'angefordert', 'code')" },
-  /** Connections whose token the drone has to drop. */
-  connectionsToForget: { type: "postzugang:Connection", where: "status in ('trennen', 'entfernen')" },
+  /** Connections whose token the drone has to drop; it takes them with a lock by this filter, which leaves out failed work. */
+  tokensToForget: { type: "postzugang:ForgetToken", where: "requestedAt.exists()" },
 };
 
 export const operations: OperationDef[] = [

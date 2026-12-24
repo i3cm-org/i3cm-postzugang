@@ -23,15 +23,23 @@ pub enum Gate {
     /// or deposited; sign-ins and the dropping of tokens go on.
     Paused,
     /// Nothing is signed in, fetched or deposited until a check passes; `forget`: the drone still
-    /// drops the tokens of connections that end.
-    Halted { why: String, forget: bool },
+    /// drops the tokens of connections that end; `paused` as the kernel says it.
+    Halted {
+        why: String,
+        forget: bool,
+        paused: bool,
+    },
     /// The kernel did not answer; says nothing about the profiles.
     Unknown(String),
 }
 
 /// Reads the answer of `GET /v1/drones/me`.
 pub fn decide(answer: Result<Value, KernError>, deposit: bool) -> Gate {
-    let halted = |why: String| Gate::Halted { why, forget: false };
+    let halted = |why: String| Gate::Halted {
+        why,
+        forget: false,
+        paused: false,
+    };
     let v = match answer {
         Ok(v) => v,
         Err(KernError::Infra(e)) => return Gate::Unknown(e),
@@ -55,14 +63,10 @@ pub fn decide(answer: Result<Value, KernError>, deposit: bool) -> Gate {
         need.push(DEPOSITOR);
     }
     need.retain(|p| !holds(p));
+    // a kernel before 0.13 does not name the switch: not paused
+    let paused = v.pointer("/config/paused").and_then(Value::as_bool) == Some(true);
     if need.is_empty() {
-        // a kernel before 0.13 does not name the switch: not paused
-        let paused = v.pointer("/config/paused").and_then(Value::as_bool);
-        return if paused == Some(true) {
-            Gate::Paused
-        } else {
-            Gate::Ready
-        };
+        return if paused { Gate::Paused } else { Gate::Ready };
     }
     Gate::Halted {
         why: format!(
@@ -70,6 +74,7 @@ pub fn decide(answer: Result<Value, KernError>, deposit: bool) -> Gate {
             need.join(", ")
         ),
         forget: holds(SIGNER),
+        paused,
     }
 }
 
@@ -109,7 +114,7 @@ mod tests {
         assert_eq!(decide(with(&[SIGNER, FETCHER]), false), Gate::Ready);
         for missing in [SIGNER, FETCHER, DEPOSITOR] {
             let held: Vec<&str> = all.iter().copied().filter(|p| *p != missing).collect();
-            let Gate::Halted { why, forget } = decide(with(&held), true) else {
+            let Gate::Halted { why, forget, .. } = decide(with(&held), true) else {
                 panic!("{missing}")
             };
             assert!(why.starts_with("pz.profile_missing: "));
@@ -134,7 +139,11 @@ mod tests {
         }
         assert!(matches!(
             decide(me(&[SIGNER], json!({"paused": true})), true),
-            Gate::Halted { forget: true, .. }
+            Gate::Halted {
+                forget: true,
+                paused: true,
+                ..
+            }
         ));
     }
 
@@ -155,7 +164,7 @@ mod tests {
             ),
             (Ok(json!({})), "pz.check_failed"),
         ] {
-            let Gate::Halted { why, forget } = decide(answer, true) else {
+            let Gate::Halted { why, forget, .. } = decide(answer, true) else {
                 panic!("{code}")
             };
             assert!(why.starts_with(code), "{why}");

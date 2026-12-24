@@ -200,9 +200,12 @@ class Refresh extends I3cmElement {
     this.stop();
     const wanted = (this.getAttribute("status") ?? "").split(/\s+/).filter(Boolean);
     const id = String(this.context?.id ?? "");
-    if (!id || !wanted.includes(attr(this, "status"))) return;
-    const first = Refresh.started.get(id) ?? Date.now();
-    Refresh.started.set(id, first);
+    if (id && wanted.includes(attr(this, "status"))) this.again(id);
+  }
+
+  protected again(id: string, key = id): void {
+    const first = Refresh.started.get(key) ?? Date.now();
+    Refresh.started.set(key, first);
     if (Date.now() - first > 20 * 60 * 1000) return;
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -215,10 +218,27 @@ class Refresh extends I3cmElement {
     this.stop();
   }
 
-  private stop(): void {
+  protected stop(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
 }
 
 customElements.define("postzugang-refresh", Refresh);
+
+/**
+ * <postzugang-forgetting>…</postzugang-forgetting>: shows its content while the drone still has to
+ * drop the token of the shown connection (`revokeHint` is false until then and true afterwards), and
+ * shows the node again meanwhile, with the limits of <postzugang-refresh>.
+ */
+class Forgetting extends Refresh {
+  override update(): void {
+    this.stop();
+    const id = String(this.context?.id ?? "");
+    this.hidden = !id || attr(this, "status") !== "getrennt" || attr(this, "revokeHint") !== "false";
+    // counted apart from a sign-in shown before
+    if (!this.hidden) this.again(id, `forget ${id}`);
+  }
+}
+
+customElements.define("postzugang-forgetting", Forgetting);

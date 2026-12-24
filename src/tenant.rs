@@ -44,6 +44,8 @@ pub struct Work {
     injected_addr: Vec<String>,
     /// Trennläufe nacheinander, in denen das Rückholen scheiterte
     forget_fetch_fails: u32,
+    /// Trennen in der Pause: Verbindung → frühestens wieder
+    forget_wait: HashMap<String, Instant>,
     last_use: Instant,
     last_fetch: Instant,
     last_inject: Option<Instant>,
@@ -158,6 +160,14 @@ pub struct Conn {
     pub generation: i64,
     pub address: String,
     pub owner: String,
+    /// trägt den Auftrag, das Token zu verwerfen
+    pub forgetting: bool,
+}
+
+/// Die Wartezeit nach einem Fehlversuch, wie im Kern: 60 s, je Versuch verdoppelt, höchstens 1 h.
+fn forget_wait(attempts: u64) -> Duration {
+    let doubled = attempts.saturating_sub(1).min(6) as u32;
+    Duration::from_secs((60 << doubled).min(3600))
 }
 
 pub fn conn_of(view: &Value) -> Option<Conn> {
@@ -168,6 +178,7 @@ pub fn conn_of(view: &Value) -> Option<Conn> {
         generation: p.get("generation").and_then(Value::as_i64).unwrap_or(-1),
         address: s(p, "address"),
         owner: s(p, "ownerId"),
+        forgetting: part(view, "postzugang:ForgetToken").is_some(),
     })
 }
 
@@ -373,6 +384,7 @@ impl Tenant {
                 injected: HashMap::new(),
                 injected_addr: Vec::new(),
                 forget_fetch_fails: 0,
+                forget_wait: HashMap::new(),
                 last_use: Instant::now(),
                 last_fetch: Instant::now(),
                 last_inject: None,
@@ -705,18 +717,98 @@ impl Tenant {
 
     // ------------------------------------------------------------------ Trennen
 
-    pub(crate) fn forget_pending(&self, log: &mut Vec<String>) {
-        let ids = match self
-            .k
-            .list("postzugang:Connection", "@postzugang:connectionsToForget")
-        {
+    /// Verwirft die Token, deren Verbindung `ForgetToken` trägt. Die Sperre über die Bedingung lässt
+    /// Verbindungen aus, deren Arbeit endgültig gescheitert ist oder auf den nächsten Versuch wartet.
+    /// Eine pausierte Drohne bekommt vom Kern keine Sperre über eine Bedingung; das Verwerfen geht
+    /// auch dann weiter, darum sperrt sie die Verbindungen einzeln und wartet selbst.
+    pub(crate) fn forget_pending(&self, paused: bool, log: &mut Vec<String>) {
+        const FILTER: &str = "@postzugang:tokensToForget";
+        let mut ids = match self.k.list("postzugang:ForgetToken", FILTER) {
             Ok(x) => x,
             Err(e) => return log.push(format!("Trennen: {e}")),
         };
         if ids.is_empty() {
             return;
         }
+        // erst der Arbeitsprozess, dann die Sperre: eine laufende Anmeldung hielte sie sonst auf
         let mut w = self.w.lock().unwrap_or_else(|p| p.into_inner());
+        let mut body = json!({"mode": "write", "ttl": 600});
+        if paused {
+            let now = Instant::now();
+            w.forget_wait.retain(|_, t| *t > now);
+            ids.retain(|c| !w.forget_wait.contains_key(c));
+            if ids.is_empty() {
+                return;
+            }
+            body["objects"] = json!(ids);
+        } else {
+            w.forget_wait.clear();
+            body["filter"] = json!(FILTER);
+            body["limit"] = json!(50);
+        }
+        let lock = match self.k.call(self.k.req("POST", "/v1/locks"), Some(body)) {
+            Ok(l) => l,
+            Err(e) => return log.push(format!("Trennen: {e}")),
+        };
+        let Some(lk) = lock.get("lock").and_then(Value::as_str) else {
+            return;
+        };
+        let ids: Vec<String> = lock
+            .get("objects")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for (c, step, e) in self.forget(&mut w, &ids, lk, log) {
+            log.push(format!("Trennen: Verbindung {c}: {e}"));
+            // der Kern zählt; nach dem letzten Versuch steht es in seiner Fehlerliste
+            let body = json!({
+                "type": "postzugang:ForgetToken",
+                "message": format!("the token was not dropped: {step}"),
+                "tool": "postzugang",
+                "toolVersion": env!("CARGO_PKG_VERSION"),
+                "log": e.chars().take(2000).collect::<String>(),
+            });
+            let r = self.k.call(
+                self.k
+                    .req("POST", &format!("/v1/objects/{c}/fail"))
+                    .set("I3cm-Lock", lk),
+                Some(body),
+            );
+            // die Wartezeit des Kerns gilt nur für Sperren über die Bedingung
+            let attempts = match &r {
+                Ok(v) if v.get("failed").and_then(Value::as_bool) != Some(true) => {
+                    v.get("attempts").and_then(Value::as_u64).unwrap_or(1)
+                }
+                _ => u64::MAX,
+            };
+            w.forget_wait
+                .insert(c, Instant::now() + forget_wait(attempts));
+            if let Err(e) = r {
+                log.push(format!("Trennen: Fehlversuch melden: {e}"));
+            }
+        }
+        // immer freigeben: eine ablaufende Sperre zählte als Fehlversuch
+        let _ = self
+            .k
+            .call(self.k.req("DELETE", &format!("/v1/locks/{lk}")), None);
+    }
+
+    /// Die Arbeit an den gesperrten Verbindungen. Antwortet mit den gescheiterten: Verbindung,
+    /// Schritt (Englisch, für die Fehlerliste), Einzelheiten.
+    fn forget(
+        &self,
+        w: &mut Work,
+        ids: &[String],
+        lock: &str,
+        log: &mut Vec<String>,
+    ) -> Vec<(String, &'static str, String)> {
+        let all = |step: &'static str, e: String| -> Vec<(String, &'static str, String)> {
+            ids.iter().map(|c| (c.clone(), step, e.clone())).collect()
+        };
         let had = ids.iter().any(|c| {
             self.store
                 .lock()
@@ -731,74 +823,107 @@ impl Tenant {
             // Nach drei vergeblichen Umläufen wird trotzdem angehalten: der Wunsch der Person, ihr
             // Token aus dem Werkzeug zu haben, geht dann vor.
             let force = w.forget_fetch_fails >= 3;
-            match self.stop_work(&mut w, force) {
+            match self.stop_work(w, force) {
                 Ok(()) => w.forget_fetch_fails = 0,
                 Err(e) => {
-                    log.push(format!("Trennen: {e}"));
                     w.forget_fetch_fails += 1;
-                    if !force || self.work.busy().unwrap_or(true) {
-                        return;
+                    if !force {
+                        // noch kein Fehlversuch: der nächste Umlauf versucht es wieder
+                        log.push(format!("Trennen: {e}"));
+                        return Vec::new();
                     }
+                    if self.work.busy().unwrap_or(true) {
+                        return all("the work process does not stop", e);
+                    }
+                    log.push(format!("Trennen: {e}"));
                 }
             }
         }
         // Adressen für den Nachweis aus der Ablage, vor dem Entfernen; dazu die des Kerns
-        let mut addresses: Vec<String> = {
-            let st = self.store.lock().unwrap_or_else(|p| p.into_inner());
-            ids.iter()
-                .filter_map(|c| st.get(c).map(|e| e.address.clone()))
-                .collect()
-        };
-        for c in &ids {
+        let mut failed = Vec::new();
+        let mut addresses: HashMap<String, Vec<String>> = HashMap::new();
+        for c in ids {
+            let stored = {
+                let st = self.store.lock().unwrap_or_else(|p| p.into_inner());
+                st.get(c).map(|e| e.address.clone())
+            };
             match self.k.view(c) {
-                Ok(Some(v)) => addresses.extend(conn_of(&v).map(|c| c.address)),
-                Ok(None) => {}
-                Err(e) => return log.push(format!("Trennen: {e}")),
+                Ok(v) => {
+                    let known = v.as_ref().and_then(conn_of).map(|c| c.address);
+                    let both = stored.into_iter().chain(known);
+                    addresses.insert(c.clone(), both.map(|a| a.to_lowercase()).collect());
+                }
+                Err(e) => failed.push((c.clone(), "the kernel does not answer", e)),
             }
         }
         // 3. Einträge entfernen
         {
             let mut st = self.store.lock().unwrap_or_else(|p| p.into_inner());
             let mut removed = false;
-            for c in &ids {
+            for c in addresses.keys() {
                 removed |= st.remove(c);
             }
             if removed {
                 if let Err(e) = st.save() {
-                    return log.push(format!("Trennen: {e}"));
+                    return all("the store cannot be written", e.to_string());
                 }
             }
         }
         // 5. nachweisen, dass kein Schlüssel mehr im Werkzeug liegt
-        match self.work.file("oauth.properties") {
-            Ok(Some(t))
-                if tool::parse_token_file(&t)
-                    .map(|p| p.iter().any(|(k, _)| addresses.contains(k)))
-                    .unwrap_or(true) =>
-            {
-                return log.push("Trennen: Schlüssel noch im Arbeitsprozess".into());
-            }
-            Err(e) => return log.push(format!("Trennen: {e}")),
-            _ => {}
-        }
+        let left: Vec<String> = match self.work.file("oauth.properties") {
+            Ok(None) => Vec::new(),
+            Ok(Some(t)) => match tool::parse_token_file(&t) {
+                Ok(p) => p.into_iter().map(|(k, _)| k).collect(),
+                Err(e) => return all("the work process cannot be checked", e),
+            },
+            Err(e) => return all("the work process cannot be checked", e),
+        };
         for c in ids {
-            match self.op("forgotten", json!({"id": c})) {
+            let Some(known) = addresses.get(c) else {
+                continue;
+            };
+            if known.iter().any(|a| left.contains(a)) {
+                failed.push((
+                    c.clone(),
+                    "it is still in the work process",
+                    "Schlüssel noch im Arbeitsprozess".into(),
+                ));
+                continue;
+            }
+            match self
+                .k
+                .op_in("postzugang", "forgotten", json!({"id": c}), Some(lock))
+            {
                 Ok(v) if v.get("deleted").and_then(Value::as_bool) == Some(true) => {
                     // entfernt: auch der Stand des Holens geht
                     let p = self
                         .store
                         .lock()
                         .unwrap_or_else(|p| p.into_inner())
-                        .import_state_path(&c);
+                        .import_state_path(c);
                     let _ = std::fs::remove_file(p);
                     log.push(format!("Verbindung {c}: vergessen und entfernt"))
                 }
                 Ok(_) => log.push(format!("Verbindung {c}: vergessen")),
-                Err(e) => log.push(format!("Verbindung {c}: {e}")),
+                Err(e) => failed.push((c.clone(), "the kernel refused the report", e)),
             }
         }
-        // 4. die übrigen starten beim nächsten Auftrag
-        w.dirty = false;
+        // der Eintrag ist schon fort; ohne ihn hielte der nächste Versuch das Werkzeug nicht an
+        if failed.iter().any(|(_, step, _)| step.contains("still in")) {
+            let force = w.forget_fetch_fails >= 3;
+            match self.stop_work(w, force) {
+                Ok(()) => w.forget_fetch_fails = 0,
+                Err(e) => {
+                    w.forget_fetch_fails += 1;
+                    log.push(format!("Trennen: {e}"));
+                }
+            }
+        }
+        // 4. angehalten: die übrigen starten beim nächsten Auftrag
+        if !w.alive.load(Ordering::SeqCst) {
+            w.dirty = false;
+        }
+        failed
     }
 
     // ------------------------------------------------------------------ Holen
@@ -1207,6 +1332,15 @@ impl Tenant {
                         changed = true;
                         continue;
                     }
+                    // getrennt, und kein Auftrag mehr, der den Eintrag noch holte
+                    if c.status == "getrennt" && !c.forgetting && !young {
+                        log.push(format!(
+                            "Abgleich: Verbindung {} ist getrennt, Eintrag entfernt",
+                            e.connection
+                        ));
+                        changed = true;
+                        continue;
+                    }
                     if !e.confirmed && c.generation == e.generation && c.status == "verbunden" {
                         e.confirmed = true;
                         changed = true;
@@ -1608,7 +1742,16 @@ impl Tenant {
                 // Kern lehnt ab (anderes Konto, abgelaufen …): eine Erneuerung lässt die laufende
                 // Verbindung stehen, eine erste Anmeldung hinterlässt nichts
                 let mut w = self.w.lock().unwrap_or_else(|p| p.into_inner());
-                self.undo_entry(&mut w, &connection, before);
+                // inzwischen getrennt und schon als verworfen gemeldet: der alte Eintrag kommt nicht
+                // zurück. Trägt sie den Auftrag noch, verwirft ihn der nächste Umlauf.
+                let ended = match self.k.view(&connection) {
+                    Ok(None) => true,
+                    Ok(Some(v)) => {
+                        conn_of(&v).is_some_and(|c| c.status == "getrennt" && !c.forgetting)
+                    }
+                    Err(_) => false,
+                };
+                self.undo_entry(&mut w, &connection, before.filter(|_| !ended));
                 Err(e("kernel", "pz.done_refused"))
             }
         }
@@ -1726,11 +1869,15 @@ impl Tenant {
         }
         match &c.gate {
             Gate::Ready | Gate::Paused => {}
-            Gate::Halted { forget: true, .. } => return self.forget_pending(log),
+            Gate::Halted {
+                forget: true,
+                paused,
+                ..
+            } => return self.forget_pending(*paused, log),
             Gate::Halted { .. } | Gate::Unknown(_) => return,
         }
         let paused = c.gate == Gate::Paused;
-        self.forget_pending(log);
+        self.forget_pending(paused, log);
         self.start_signin(log);
         if self.deposit && !paused {
             deposit::round(self.as_ref(), &self.k, &mut c.backoff, log);
@@ -1838,6 +1985,7 @@ mod tests {
             generation: 2,
             address: "anna@firma.de".into(),
             owner: "acc-anna".into(),
+            forgetting: false,
         }
     }
 
@@ -1880,6 +2028,7 @@ mod tests {
                     }),
                     "/health" => json!({"ok": true, "busy": false}),
                     "/v1/locks" => json!({"lock": null, "objects": []}),
+                    "/v1/types/postzugang:ForgetToken/objects" => json!([]),
                     p if p.starts_with("/v1/types/") => json!([]),
                     _ => json!({}),
                 };
@@ -1888,6 +2037,165 @@ mod tests {
             }
         });
         (base, calls)
+    }
+
+    #[derive(Default, Clone, Copy)]
+    struct Forget {
+        runner_down: bool,
+        refuse: bool,
+        paused: bool,
+        /// the token of c2 is still in the work process
+        left: bool,
+        cycles: usize,
+    }
+
+    /// A kernel with the connections c1 and c2 to forget; notes its calls and the failed attempts.
+    fn forget_with(f: Forget) -> (Vec<String>, Vec<String>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let calls: Arc<Mutex<(Vec<String>, Vec<String>)>> = Default::default();
+        let seen = calls.clone();
+        std::thread::spawn(move || {
+            for mut r in server.incoming_requests() {
+                let path = r.url().split('?').next().unwrap_or("").to_string();
+                let mut body = String::new();
+                let _ = r.as_reader().read_to_string(&mut body);
+                let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let conn = |a: &str| json!({"parts": [{"type": "postzugang:Connection", "attributes": {"address": a}}]});
+                let (code, answer) = match path.as_str() {
+                    "/v1/types/postzugang:ForgetToken/objects" => {
+                        (200, json!([{"id": "c1"}, {"id": "c2"}]))
+                    }
+                    // the kernel gives a paused drone no lock by filter
+                    "/v1/locks" if f.paused && body.get("filter").is_some() => {
+                        (200, json!({"lock": null, "objects": []}))
+                    }
+                    "/v1/locks" => (200, json!({"lock": "lk_1", "objects": ["c1", "c2"]})),
+                    "/v1/objects/c1" => (200, conn("a@firma.de")),
+                    "/v1/objects/c2" => (200, conn("b@firma.de")),
+                    "/health" => (200, json!({"ok": true, "busy": false})),
+                    "/file" if !f.left => (404, json!({})),
+                    p if p.ends_with("/forgotten") && f.refuse => {
+                        (409, json!({"error_id": "version.changed"}))
+                    }
+                    p if p.ends_with("/fail") => (200, json!({"attempts": 1, "failed": false})),
+                    _ => (200, json!({})),
+                };
+                if path.starts_with("/v1/") {
+                    let held = r
+                        .headers()
+                        .iter()
+                        .any(|h| h.field.equiv("I3cm-Lock") && h.value.as_str() == "lk_1");
+                    let mut s = seen.lock().unwrap();
+                    let mark = if held { " locked" } else { "" };
+                    let of = body.get("id").and_then(Value::as_str).unwrap_or("");
+                    let gap = if of.is_empty() { "" } else { " " };
+                    s.0.push(format!("{} {path}{gap}{of}{mark}", r.method()));
+                    if path.ends_with("/fail") {
+                        assert_eq!(body["type"], json!("postzugang:ForgetToken"));
+                        s.1.push(path.split('/').nth(3).unwrap().to_string());
+                    }
+                }
+                let text = if path == "/file" && f.left {
+                    format!("b@firma.de={}\n", token())
+                } else {
+                    answer.to_string()
+                };
+                let _ = r.respond(tiny_http::Response::from_string(text).with_status_code(code));
+            }
+        });
+        let tool = |name| Tool {
+            name,
+            runner: if f.runner_down {
+                "http://127.0.0.1:1".into()
+            } else {
+                base.clone()
+            },
+            imap: "127.0.0.1:1".into(),
+            workdir: "/work/pz".into(),
+            davmail: "/davmail/entrypoint.sh".into(),
+        };
+        let dir = std::env::temp_dir().join(format!("pz-forget-{}", crate::random_hex(8)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store =
+            Store::open_with(dir.join("store").to_str().unwrap(), &[7u8; 48], None, true).unwrap();
+        let t = Tenant::new(
+            Kern::new(base.clone(), "account".into()),
+            tool("signin"),
+            tool("work"),
+            store,
+            None,
+            "demo".into(),
+            true,
+        );
+        for _ in 0..f.cycles.max(1) {
+            t.forget_pending(f.paused, &mut Vec::new());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+        let c = calls.lock().unwrap();
+        (c.0.clone(), c.1.clone())
+    }
+
+    /// A value of the token file as DavMail writes it.
+    fn token() -> String {
+        format!("{{AES}}{}", "A".repeat(64))
+    }
+
+    #[test]
+    fn a_dropped_token_is_reported_and_a_failed_attempt_as_well() {
+        let forgotten = |c: &str| format!("POST /v1/modules/postzugang/ops/forgotten {c} locked");
+        let has = |calls: &[String], c: &str| calls.iter().any(|x| *x == forgotten(c));
+        let release = "DELETE /v1/locks/lk_1";
+        let (calls, failed) = forget_with(Forget::default());
+        assert!(has(&calls, "c1") && has(&calls, "c2"), "{calls:?}");
+        assert!(failed.is_empty(), "{failed:?}");
+        assert_eq!(calls.last().unwrap(), release);
+        // the runner is away: nothing proves that the token is gone
+        let (calls, failed) = forget_with(Forget {
+            runner_down: true,
+            ..Default::default()
+        });
+        assert!(!has(&calls, "c1") && !has(&calls, "c2"), "{calls:?}");
+        assert_eq!(failed, ["c1", "c2"]);
+        assert_eq!(calls.last().unwrap(), release);
+        // the kernel refuses the report
+        let (calls, failed) = forget_with(Forget {
+            refuse: true,
+            ..Default::default()
+        });
+        assert!(has(&calls, "c1"), "{calls:?}");
+        assert_eq!(failed, ["c1", "c2"]);
+        assert_eq!(calls.last().unwrap(), release);
+        // one token is left: the other connection does not wait for it
+        let (calls, failed) = forget_with(Forget {
+            left: true,
+            ..Default::default()
+        });
+        assert!(has(&calls, "c1") && !has(&calls, "c2"), "{calls:?}");
+        assert_eq!(failed, ["c2"]);
+    }
+
+    #[test]
+    fn a_paused_drone_drops_tokens_and_waits_after_a_failed_attempt() {
+        let paused = Forget {
+            paused: true,
+            cycles: 2,
+            ..Default::default()
+        };
+        let (calls, _) = forget_with(paused);
+        assert!(
+            calls.iter().any(|c| c.contains("/forgotten c1")),
+            "{calls:?}"
+        );
+        let (_, failed) = forget_with(Forget {
+            runner_down: true,
+            ..paused
+        });
+        assert_eq!(failed, ["c1", "c2"]);
+        let secs: Vec<u64> = [1, 2, 6, 7, 20, u64::MAX]
+            .map(|n| forget_wait(n).as_secs())
+            .to_vec();
+        assert_eq!(secs, [60, 120, 1920, 3600, 3600, 3600]);
     }
 
     #[test]
@@ -1930,9 +2238,11 @@ mod tests {
                 .collect();
             kernel
         };
-        let lists = "GET /v1/types/postzugang:Connection/objects";
+        let lists = "GET /v1/types/postzugang:ForgetToken/objects";
+        // no token to drop, so the only lock is that on the deposits
+        let locks = |k: &[String]| k.iter().filter(|p| *p == "POST /v1/locks").count();
 
-        // without the fetcher: the check and the list of connections to forget, nothing else
+        // without the fetcher: the check and the list of the tokens to drop, nothing else
         assert_eq!(cycle(&mut c), ["GET /v1/drones/me", lists]);
         // without the signer not even that
         *profiles.lock().unwrap() = vec![gate::FETCHER, gate::DEPOSITOR];
@@ -1941,7 +2251,7 @@ mod tests {
         // complete: it works
         *profiles.lock().unwrap() = vec![gate::SIGNER, gate::FETCHER, gate::DEPOSITOR];
         let k = cycle(&mut c);
-        assert!(k.iter().any(|p| p == "POST /v1/locks"), "{k:?}");
+        assert_eq!(locks(&k), 1, "{k:?}");
         assert!(
             k.iter()
                 .any(|p| p == "GET /v1/types/postzugang:SignIn/objects"),
@@ -1958,7 +2268,7 @@ mod tests {
         paused.store(true, Ordering::SeqCst);
         let k = cycle(&mut c);
         assert_eq!((c.failed, &c.gate), (0, &Gate::Paused));
-        assert!(!k.iter().any(|p| p == "POST /v1/locks"), "{k:?}");
+        assert_eq!(locks(&k), 0, "{k:?}");
         assert_eq!(turns(), before);
         for list in [lists, "GET /v1/types/postzugang:SignIn/objects"] {
             assert!(k.iter().any(|p| p == list), "{k:?}");
@@ -1966,7 +2276,7 @@ mod tests {
         // switched back: it works again
         paused.store(false, Ordering::SeqCst);
         let k = cycle(&mut c);
-        assert!(k.iter().any(|p| p == "POST /v1/locks"), "{k:?}");
+        assert_eq!(locks(&k), 1, "{k:?}");
         assert_eq!(turns(), before + 1);
         // taken away again: halted
         *profiles.lock().unwrap() = vec![gate::SIGNER, gate::FETCHER];

@@ -1,4 +1,4 @@
-import { ns, indexed, unique, Ref, DateTime, Enum, Int } from "@i3cm/lib";
+import { ns, indexed, unique, requires, noFreeze, retries, failureContext, Ref, DateTime, Enum, Int } from "@i3cm/lib";
 import { Room, PersonAccount, DroneAccount } from "@i3cm/base";
 
 /**
@@ -28,6 +28,7 @@ export class Connection {
   /** Account id of `owner`, a plain string: readable for whoever reads the connection (Mail, the drone), also without the right to read accounts; set only by the module, it does not change. */
   @indexed ownerId!: string;
   @unique @indexed address!: string;
+  /** `trennen` and `entfernen` are no longer set (before 0.5.0); see `ForgetToken`. */
   @indexed status!: Enum<"getrennt" | "anmeldung" | "verbunden" | "abgelaufen" | "fehler" | "trennen" | "entfernen">;
   statusBefore?: Enum<"getrennt" | "verbunden" | "abgelaufen" | "fehler">;
   statusAt!: DateTime;
@@ -48,6 +49,19 @@ export class Connection {
   importAt?: DateTime;
   /** Error of fetching (`class/code`), separate from `lastError` of the sign-in. */
   importError?: string;
+}
+
+/**
+ * Work for the drone on a connection: drop its token. Attached by `disconnect`, `remove` and by the
+ * drone itself when the account is gone; `forgotten` takes it off (`then` = `keep`) or deletes the
+ * connection (`delete`). The kernel counts failed attempts; after the last one the failure stands in
+ * the failure list under "forget". Twenty attempts take about 14 hours, so a short outage of the
+ * drone needs nobody.
+ */
+@ns("postzugang") @requires(Connection) @noFreeze @retries(20) @failureContext("forget")
+export class ForgetToken {
+  requestedAt!: DateTime;
+  then!: Enum<"keep" | "delete">;
 }
 
 /**

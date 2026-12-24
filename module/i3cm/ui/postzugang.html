@@ -20,7 +20,8 @@
     <dt data-label="importAt">Fetching reported</dt><dd data-attr="importAt"></dd>
     <dt data-label="importError">Fetching error</dt><dd data-attr="importError"></dd>
   </dl>
-  <postzugang-refresh status="anmeldung trennen entfernen"></postzugang-refresh>
+  <postzugang-refresh status="anmeldung"></postzugang-refresh>
+  <postzugang-forgetting hidden><p data-label="forgettingHint">The drone is still deleting the token. Until then no new sign-in is possible; a connection to be removed goes afterwards.</p></postzugang-forgetting>
   <p data-label="signInHint">A running sign-in with its code is in the tree below this connection.</p>
   <p data-label="revokeHintText">After disconnecting, also remove the app "DavMail" at Microsoft (My Account, Apps), so that old copies of the sign-in no longer hold.</p>
   <base-action op="postzugang/signIn" params='{"id": "{id}"}' confirm="Start a new sign-in for this mailbox? / Für dieses Postfach neu anmelden?" data-label="actionSignIn">Sign in again</base-action>

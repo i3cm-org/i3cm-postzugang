@@ -711,20 +711,22 @@ fn disconnect_and_remove_wait_for_the_drone() {
         "pz.not_found"
     );
     disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
-    assert_eq!(m.a(&c, CONNECTION, "status"), json!("trennen"));
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("getrennt"));
+    assert_eq!(m.a(&c, FORGET, "then"), json!("keep"));
     assert_eq!(
         eid(&sign_in(m.as_("anna"), &json!({ "id": c })).unwrap_err()),
         "pz.busy"
     );
     forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
     assert_eq!(m.a(&c, CONNECTION, "status"), json!("getrennt"));
+    assert_eq!(m.count(FORGET), 0);
     assert_eq!(m.a(&c, CONNECTION, "revokeHint"), json!(true));
     assert_eq!(
         eid(&forgotten(m.as_("drone"), &json!({ "id": c })).unwrap_err()),
         "pz.wrong_state"
     );
     remove(m.as_("admin"), &json!({ "id": c })).unwrap();
-    assert_eq!(m.a(&c, CONNECTION, "status"), json!("entfernen"));
+    assert_eq!(m.a(&c, FORGET, "then"), json!("delete"));
     forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
     assert_eq!(m.count(CONNECTION), 0);
     assert_eq!(m.count(SIGNIN), 0);
@@ -825,6 +827,114 @@ fn the_task_goes_when_nobody_wants_the_connection() {
     let (c, _) = connected(&m);
     connection_state(m.as_("drone"), &json!({ "id": c, "status": "trennen" })).unwrap();
     assert!(task(&m, &c).is_none());
+}
+
+#[test]
+fn a_token_not_dropped_for_a_day_is_a_task_until_the_drone_reports() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
+    // the page shows by this that the token is still there
+    assert_eq!(m.a(&c, CONNECTION, "revokeHint"), json!(false));
+    m.later(23 * 60);
+    check_tasks(m.as_("system"), &json!({})).unwrap();
+    assert!(task(&m, &c).is_none());
+    m.later(60);
+    check_tasks(m.as_("system"), &json!({})).unwrap();
+    let (t, who) = task(&m, &c).unwrap();
+    assert_eq!(
+        t["subject"],
+        json!("Postfach anna@firma.de: Zugriff bei Microsoft entziehen")
+    );
+    assert_eq!(who, ["anna"]);
+    // the person revoked it: the task stays closed
+    m.objs
+        .borrow_mut()
+        .get_mut(&c)
+        .unwrap()
+        .parts
+        .get_mut(TASK)
+        .unwrap()
+        .insert("status".into(), json!("done"));
+    let r = check_tasks(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(r["changed"], json!([]));
+    // to be removed as well: the task stays until the token is gone
+    remove(m.as_("anna"), &json!({ "id": c })).unwrap();
+    assert!(task(&m, &c).is_some());
+    let r = forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
+    assert_eq!(r["deleted"], json!(true));
+    assert_eq!(m.count(CONNECTION), 0);
+}
+
+#[test]
+fn the_token_is_dropped_before_the_address_is_free() {
+    let m = Mock::new();
+    m.person("anna", "anna@firma.de");
+    m.allow("anna", "r1");
+    let r = connect(m.as_("anna"), &cp("anna@firma.de")).unwrap();
+    let c = r["connection"].as_str().unwrap().to_string();
+    disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
+    // never signed in, but the drone may hold a token of a sign-in it could not report
+    assert_eq!(
+        eid(&connect(m.as_("anna"), &cp("anna@firma.de")).unwrap_err()),
+        "pz.mailbox_connected"
+    );
+    forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
+    connect(m.as_("anna"), &cp("anna@firma.de")).unwrap();
+}
+
+#[test]
+fn setup_turns_the_old_states_into_work() {
+    for (old, then) in [("trennen", "keep"), ("entfernen", "delete")] {
+        let m = Mock::new();
+        let (c, _) = connected(&m);
+        m.objs
+            .borrow_mut()
+            .get_mut(&c)
+            .unwrap()
+            .parts
+            .get_mut(CONNECTION)
+            .unwrap()
+            .insert("status".into(), json!(old));
+        let since = m.a(&c, CONNECTION, "statusAt");
+        m.later(60);
+        run_setup(&m);
+        run_setup(&m);
+        assert_eq!(m.a(&c, CONNECTION, "status"), json!("getrennt"));
+        assert_eq!(m.a(&c, FORGET, "then"), json!(then));
+        assert_eq!(m.a(&c, FORGET, "requestedAt"), since);
+    }
+}
+
+#[test]
+fn nobody_discards_the_work_of_dropping_a_token() {
+    let m = Mock::new();
+    let p = json!({ "type": CONNECTION, "on": "detach", "typeName": FORGET });
+    assert_eq!(
+        eid(&check_write(m.as_("admin"), &p).unwrap_err()),
+        "pz.token_not_dropped"
+    );
+    check_write(m.as_("system"), &p).unwrap();
+}
+
+/// The hooks also run when the kernel writes a failure, and the kernel is not the carrier.
+#[test]
+fn the_kernel_writes_failures_and_retries_them() {
+    let m = Mock::new();
+    let kernel = m.as_("kernel");
+    for on in ["attach", "detach"] {
+        let p = json!({ "type": CONNECTION, "on": on, "typeName": FORGET_FAILURE });
+        check_write(kernel, &p).unwrap();
+    }
+    let update =
+        |types: Value| json!({ "type": CONNECTION, "on": "update", "op": { "types": types } });
+    let noted = json!({ "resolution": "retried" });
+    check_write(kernel, &update(json!({ FORGET_FAILURE: noted }))).unwrap();
+    let both = update(json!({ FORGET_FAILURE: noted, CONNECTION: { "status": "verbunden" } }));
+    assert_eq!(
+        eid(&check_write(kernel, &both).unwrap_err()),
+        "pz.write_via_operations"
+    );
 }
 
 #[test]
@@ -1314,9 +1424,9 @@ fn owner_can_end_without_room_right() {
         "pz.not_found"
     );
     disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
-    assert_eq!(m.a(&c, CONNECTION, "status"), json!("trennen"));
+    assert_eq!(m.a(&c, FORGET, "then"), json!("keep"));
     remove(m.as_("anna"), &json!({ "id": c })).unwrap();
-    assert_eq!(m.a(&c, CONNECTION, "status"), json!("entfernen"));
+    assert_eq!(m.a(&c, FORGET, "then"), json!("delete"));
 }
 
 /// Runs `setup` as the kernel does: again with the state it handed on, until it is through.

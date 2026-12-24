@@ -120,7 +120,7 @@ Caller: a person with `may(id, "write@postzugang:Connection")`. Otherwise `pz.no
 | Status of the connection | Result |
 |---|---|
 | `anmeldung` | `pz.sign_in_running` (409), params `{connection}` |
-| `trennen`, `entfernen` | `pz.busy` (409), params `{connection}` |
+| any, with `ForgetToken` | `pz.busy` (409), params `{connection}` |
 | `getrennt`, `verbunden`, `abgelaufen`, `fehler` | New sign-in |
 
 Then the limit of 5 sign-ins per hour (`pz.too_many_signins`) and the named drone (`pz.no_drone`)
@@ -157,14 +157,15 @@ Answer: `{"signIn": "<id>", "status": "abgebrochen"}`.
 Caller: a person with `write` on the connection, or the person whose account id is `ownerId`, also
 without the write right. Anyone else gets `pz.not_found`.
 
-- In `trennen` or `entfernen` nothing changes. Answer `{"connection": "<id>", "status": "<current>"}`.
+- While the connection carries [`ForgetToken`](types.md#forgettoken), nothing changes.
 - Otherwise every open sign-in of the connection becomes `abgebrochen` with `result`
-  `{"class":"user","code":"pz.disconnected"}`, and the connection becomes `trennen`.
+  `{"class":"user","code":"pz.disconnected"}`, and the connection becomes `getrennt`
+  and carries `ForgetToken` with `then = keep`. The task ["sign in again"](types.md#task-sign-in-again) is taken off.
 
-The drone then drops the token and reports [`forgotten`](#forgotten); the connection becomes
-`getrennt`.
+The drone then drops the token and reports [`forgotten`](#forgotten). Until then `signIn` answers
+`pz.busy`.
 
-Answer: `{"connection": "<id>", "status": "trennen"}`.
+Answer: `{"connection": "<id>", "status": "getrennt"}`.
 
 ### `remove`
 
@@ -174,13 +175,16 @@ Answer: `{"connection": "<id>", "status": "trennen"}`.
 
 Caller: as for `disconnect`, or an administrator.
 
-- In `entfernen` nothing changes. Answer `{"connection": "<id>", "status": "entfernen"}`.
-- Otherwise, in every other status including `trennen`, every open sign-in becomes `abgebrochen`
-  with `result` `{"class":"user","code":"pz.removed"}`, and the connection becomes `entfernen`.
+- While it carries `ForgetToken` with `then = delete`, nothing changes.
+- With `then = keep`, `then` becomes `delete`; `requestedAt` stays.
+- Otherwise every open sign-in becomes `abgebrochen` with `result`
+  `{"class":"user","code":"pz.removed"}`, and the connection becomes `getrennt` and carries
+  `ForgetToken` with `then = delete`.
+- While the drone holds its lock on the connection: `pz.busy` (409); try again in a moment.
 
 The drone drops the token and reports `forgotten`; the module then deletes the connection.
 
-Answer: `{"connection": "<id>", "status": "entfernen"}`.
+Answer: `{"connection": "<id>", "status": "getrennt", "removing": true}`.
 
 ### `forceRemove`
 
@@ -190,7 +194,8 @@ Answer: `{"connection": "<id>", "status": "entfernen"}`.
 
 Caller: an administrator. Anyone else gets `pz.not_found`.
 
-The connection must be in `trennen` or `entfernen` with `statusAt` at least 7 days ago. Otherwise
+The connection must carry `ForgetToken` with `requestedAt` at least 7 days ago, also when the drone
+has given up and the failure is in the failure list. Otherwise
 `pz.not_stuck` (409), params `{status}`.
 
 State changes: the sign-ins of the connection are deleted, `address` becomes `entfernt:<id>`, the
@@ -320,10 +325,10 @@ The codes the drone sends are listed in the
 | `status` | Effect |
 |---|---|
 | missing | `checkedAt = now`, in every status. |
-| `abgelaufen`, `fehler`, `trennen` | Only from `verbunden`: `status`, `statusAt`, `lastError` = the error value. In any other status nothing changes. `abgelaufen` and `fehler` attach the task ["sign in again"](types.md#task-sign-in-again) in the same order. |
+| `abgelaufen`, `fehler`, `trennen` | Only from `verbunden`: `status`, `statusAt`, `lastError` = the error value. `trennen` sets `getrennt` and attaches `ForgetToken` (`then = keep`). In any other status nothing changes. `abgelaufen` and `fehler` attach the task ["sign in again"](types.md#task-sign-in-again) in the same order. |
 | other | `pz.bad_params` |
 
-Answer: `{"connection": "<id>", "status": "<reported status, or current status>"}`.
+Answer: `{"connection": "<id>", "status": "<status now>"}`.
 
 ### `forgotten`
 
@@ -331,11 +336,15 @@ Answer: `{"connection": "<id>", "status": "<reported status, or current status>"
 {"id": "<connection id>"}
 ```
 
-| Status of the connection | Effect | Answer |
+The caller presents its lock on the connection (header `I3cm-Lock`). While a failure is open, `keep`
+is refused by the kernel (`integrity.violated`): the failure needs `ForgetToken`. A retry in the failure
+list clears that.
+
+| `ForgetToken` on the connection | Effect | Answer |
 |---|---|---|
-| `trennen` | `status = getrennt`, `statusAt`, `revokeHint = true` | `{"connection": "<id>", "status": "getrennt"}` |
-| `entfernen` | Sign-ins deleted, `address = entfernt:<id>`, connection deleted | `{"connection": "<id>", "deleted": true}` |
-| other | `pz.wrong_state` (409), hint to keep the token | — |
+| `then = keep` | `ForgetToken` and a task taken off, `revokeHint = true` | `{"connection": "<id>", "status": "getrennt"}` |
+| `then = delete` | Sign-ins deleted, `address = entfernt:<id>`, connection deleted | `{"connection": "<id>", "deleted": true}` |
+| none | `pz.wrong_state` (409), hint to keep the token | — |
 
 ### `mailboxCreated`
 
@@ -379,7 +388,8 @@ The task on a connection is the exception. An `update` passes that writes only `
 only `status`, `description`, `waitingFor`, `due`, `dueDate`, `deferredTo`, `followUpAt`, `plannedAt`,
 `doneAt`, `advancedAt` and `escalatedAt`; the kernel then checks the right to write `tasks:Task`. The
 hook also runs on `attach` and `detach` at a connection and refuses types of `tasks` (also
-`tasks:Deadline`) and `postzugang` there. It does not see links between tasks.
+`tasks:Deadline`) and `postzugang` there. It does not see links between tasks. Taking `ForgetToken` off,
+which is what "discard" in the failure list does, answers `pz.token_not_dropped` (409).
 
 A `move` of an object triggers no hook.
 
@@ -393,7 +403,9 @@ and the kernel calls it again with this `state`. A section that runs twice does 
 1. Every connection without `importSince` gets `importSince = now` and `importState = aus`: an
    update fetches only mails from the update on. A connection in `abgelaufen` or `fehler`, also one
    with a new sign-in running, gets the task ["sign in again"](types.md#task-sign-in-again); one it
-   already carries is put in order as [`checkTasks`](#schedule-checktasks) does.
+   already carries is put in order as [`checkTasks`](#schedule-checktasks) does. A connection in
+   `trennen` or `entfernen` (before 0.5.0) becomes `getrennt` with [`ForgetToken`](types.md#forgettoken);
+   `requestedAt` is the time it got that status.
 2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
    there. A space without a person or a room, or of a deactivated account, is counted as skipped.
 3. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
@@ -429,7 +441,9 @@ Answer: `{"deleted": [<ids>]}`.
 
 ## Schedule `checkTasks`
 
-Runs every hour (`FREQ=HOURLY;INTERVAL=1`), only as the carrier (`pz.system_only`). It looks at the
+Runs every hour (`FREQ=HOURLY;INTERVAL=1`), only as the carrier (`pz.system_only`). It first looks at
+the connections whose `ForgetToken` is older than 24 hours and attaches the task
+["revoke the access"](types.md#task-revoke-the-access) where there is none. A closed one stays closed. Then it looks at the
 connections in `abgelaufen` and `fehler`, and at those in `anmeldung` that come from there, and puts
 their task ["sign in again"](types.md#task-sign-in-again) in order:
 
@@ -439,7 +453,7 @@ their task ["sign in again"](types.md#task-sign-in-again) in order:
   the mailbox. If that account is not active either, it gets the role `postzugang:processOwner`,
   unless it has subtasks or belongs to a series: `tasks` refuses a role there.
 
-One run looks at the first 500 of these connections and changes at most 20, in one order. If one of
+One run looks at the first 500 of each kind and changes at most 20. If one of
 them cannot be written, for example because somebody holds a lock on it, the whole run fails and the
 next one starts from the beginning. Frozen connections stay.
 
@@ -461,22 +475,12 @@ stateDiagram-v2
     fehler --> anmeldung: signIn
     verbunden --> abgelaufen: connectionState
     verbunden --> fehler: connectionState
-    verbunden --> trennen: connectionState
-    getrennt --> trennen: disconnect
-    anmeldung --> trennen: disconnect
-    verbunden --> trennen: disconnect
-    abgelaufen --> trennen: disconnect
-    fehler --> trennen: disconnect
-    trennen --> getrennt: forgotten
-    getrennt --> entfernen: remove
-    anmeldung --> entfernen: remove
-    verbunden --> entfernen: remove
-    abgelaufen --> entfernen: remove
-    fehler --> entfernen: remove
-    trennen --> entfernen: remove
-    entfernen --> [*]: forgotten (deleted)
-    trennen --> [*]: forceRemove after 7 days
-    entfernen --> [*]: forceRemove after 7 days
+    verbunden --> getrennt: connectionState, disconnect, remove
+    anmeldung --> getrennt: disconnect, remove
+    abgelaufen --> getrennt: disconnect, remove
+    fehler --> getrennt: disconnect, remove
+    getrennt --> [*]: forgotten after remove
+    getrennt --> [*]: forceRemove after 7 days
     getrennt --> [*]: connect with the same address, when generation = 0
 ```
 
@@ -486,13 +490,12 @@ stateDiagram-v2
 | `getrennt`, `verbunden`, `abgelaufen`, `fehler` | `anmeldung` | `signIn` | `statusBefore` = the status left |
 | `anmeldung` | `verbunden` | `signInDone` | `generation + 1` |
 | `anmeldung` | `statusBefore` (default `getrennt`) | `cancelSignIn`, `signInFailed`, `expireSignIns` | |
-| `verbunden` | `abgelaufen`, `fehler`, `trennen` | `connectionState` | |
-| every status except `trennen`, `entfernen` | `trennen` | `disconnect` | open sign-ins end as `abgebrochen`; the task is taken off |
-| every status except `entfernen` | `entfernen` | `remove` | open sign-ins end as `abgebrochen`; the task is taken off |
-| `trennen` | `getrennt` | `forgotten` | `revokeHint = true` |
-| `entfernen` | deleted | `forgotten` | |
-| `trennen`, `entfernen` | deleted | `forceRemove` | `statusAt` at least 7 days ago |
-| `getrennt` with `generation = 0` | deleted | `connect` with the same address | by anyone who may connect |
+| `verbunden` | `abgelaufen`, `fehler` | `connectionState` | |
+| `verbunden` | `getrennt` | `connectionState` with `trennen` | attaches `ForgetToken` |
+| every status | `getrennt` | `disconnect`, `remove` | attaches `ForgetToken`; open sign-ins end as `abgebrochen` |
+| `getrennt` with `ForgetToken` | `getrennt` without it, or deleted | `forgotten` | as `then` says |
+| `getrennt` with `ForgetToken` | deleted | `forceRemove` | `requestedAt` at least 7 days ago |
+| `getrennt` with `generation = 0`, without `ForgetToken` | deleted | `connect` with the same address | by anyone who may connect |
 
 ## State machine of a sign-in
 
@@ -552,6 +555,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.sign_in_running` | 409 | `signIn` |
 | `pz.busy` | 409 | `signIn` |
 | `pz.not_stuck` | 409 | `forceRemove` |
+| `pz.token_not_dropped` | 409 | hook `checkWrite` ("discard" in the failure list) |
 | `pz.admin_required` | 403 | `setDrone` |
 | `pz.not_a_drone` | 422 | `setDrone` |
 | `pz.not_the_drone` | 403 | drone operations |

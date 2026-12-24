@@ -43,7 +43,7 @@ that room decide who sees and operates it.
 | `lastError` | `string` | no | Last error of a sign-in or of the token, as compact JSON `{"class":"…","code":"…"}`. Cleared by `signInDone`. |
 | `connectedAt` | `DateTime` | no | Time of the last successful sign-in. |
 | `checkedAt` | `DateTime` | no | Set by `signInDone`, and by `connectionState` without `status`. |
-| `revokeHint` | `boolean` | no | `true` after a disconnect completed: the view reminds to revoke the app at Microsoft. `false` after `signInDone`. |
+| `revokeHint` | `boolean` | no | `false` after `signInDone` and while the drone still has to drop the token of a `getrennt` connection (the page then says so). `true` once it has: the view reminds to revoke the app at Microsoft. |
 | `label` | `string` | no | Display name, at most 200 characters, control characters removed. |
 | `mailbox` | `string` | no | Id of the `mail:Mailbox` the drone fetches into and deposits into. A plain string: `mail` does not depend on this module. Set once by `mailboxCreated`. |
 | `importSince` | `DateTime` | no | Mails from this time on are fetched. Only the date counts for the search in the mailbox. Set at `connect`, never changed. |
@@ -61,15 +61,34 @@ Display texts: name `{ $address }`, description "Connection to a Microsoft 365 m
 
 | Stored value | Display | Meaning |
 |---|---|---|
-| `getrennt` | Disconnected | No token at the drone. After a disconnect, or after a first sign-in that did not succeed. |
+| `getrennt` | Disconnected | After a disconnect, or after a first sign-in that did not succeed. While the connection carries [`ForgetToken`](#forgettoken), the drone still has to drop the token; `mail` refuses the connection already. |
 | `anmeldung` | Signing in | A sign-in is running. |
 | `verbunden` | Connected | The drone holds a valid token for the current `generation`. Fetching and deposits are possible. |
 | `abgelaufen` | Expired | The token is no longer valid, or the drone has no entry for it. |
 | `fehler` | Error | Renewing the token failed repeatedly for another reason than expiry. |
-| `trennen` | Disconnecting | The drone is dropping the token. |
-| `entfernen` | Removing | The drone is dropping the token; afterwards the module deletes the connection. |
+| `trennen`, `entfernen` | Disconnecting, Removing | No longer set since 0.5.0. The update turns them into `getrennt` with `ForgetToken`. |
 
 Transitions: [operations.md](operations.md#state-machine-of-a-connection).
+
+### `ForgetToken`
+
+Work for the drone, attached to a connection by `disconnect`, `remove` and `connectionState`: drop
+its token. `forgotten` takes it off.
+
+| Field | Value |
+|---|---|
+| `requestedAt` | when it was asked for |
+| `then` | `keep` the connection, or `delete` it |
+
+It is a processing type of the kernel (`@retries(20)`, failure context `postzugang:forget`). The
+kernel counts the attempts the drone reports, waits longer after each one, and after the twentieth,
+about 14 hours, attaches `postzugang:ForgetTokenFailure`: the connection then stands in the failure
+list of the administrators, and the drone leaves it alone until somebody retries it. Discarding is
+refused (`pz.token_not_dropped`), because the token would stay in the drone unnoticed;
+[`forceRemove`](operations.md#forceremove) is the way out when the drone is gone for good.
+
+Only the drone and the carrier may read this type. Whoever could read it and write the connection could
+lock the work by its filter, and an expired lock counts as a failed attempt.
 
 ### Fetch state
 
@@ -140,8 +159,8 @@ rooms, each with the sign-ins they may read (their own; administrators and the d
 | `postzugang:SignIn` | — | `status`, `codeKind`, `userCode`, `expiresAt`, `result` | — |
 
 The UI templates (`ui/postzugang.html`) show buttons for `signIn`, `disconnect` and `remove` on a
-connection and `cancelSignIn` on an open sign-in. While a connection is in `anmeldung`, `trennen`
-or `entfernen`, or a sign-in is open, the node is shown again every 5 seconds, for at most 20
+connection and `cancelSignIn` on an open sign-in. While a connection is in `anmeldung` or
+carries `ForgetToken` (which the page then says), or a sign-in is open, the node is shown again every 5 seconds, for at most 20
 minutes. The page `postzugang` holds the form for `connect`.
 
 ## Filters
@@ -149,7 +168,7 @@ minutes. The page `postzugang` holds the form for `connect`.
 | Name | Type | Expression | Used by |
 |---|---|---|---|
 | `signInsOpen` | `postzugang:SignIn` | `status in ('wartet', 'angefordert', 'code')` | Sign-ins the drone has to work on. |
-| `connectionsToForget` | `postzugang:Connection` | `status in ('trennen', 'entfernen')` | The drone, as `@postzugang:connectionsToForget`: connections whose token it has to drop. |
+| `tokensToForget` | `postzugang:ForgetToken` | `requestedAt.exists()` | The drone, as `@postzugang:tokensToForget` in a lock by filter: connections whose token it has to drop. The lock leaves out failed work and work waiting for its next attempt. |
 
 ## Rooms
 
@@ -185,16 +204,23 @@ When a connection becomes `abgelaufen` or `fehler`, only a person can help. The 
   its assignees, the person sees it only through a profile that reads `tasks:Task` in the room of
   the connection. The module gives none to `connector`, because it would show every task of the room.
 
+## Task "revoke the access"
+
+A token the drone has not dropped within 24 hours may still be valid. The person can end it at
+Microsoft. The schedule `checkTasks` then attaches a task with the subject
+`Postfach <address>: Zugriff bei Microsoft entziehen`, for the same people as "sign in again". It
+also comes when the drone does not run at all. Once it is closed it stays closed. `forgotten` takes it off.
+
 ## Profiles
 
 | Profile | For | Rights | Room |
 |---|---|---|---|
 | `owner` | People, assigned by the module (`assign: "data"`) | `read` on `Space`, `Connection`, `SignIn` | that of the assignment: the person's own room |
 | `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `base:Room` | that of the assignment and below |
-| `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang` | `postzugang`, `root` |
+| `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang`; `read` and `delete` on `ForgetTokenFailure` in `root` (the failure list and its retry) | `postzugang`, `root` |
 | `processOwner` | People who look after connections without an active person | `read` on `Connection` and on `tasks:Task` (every task of the tenant, also those people made for themselves) | `postzugang`, `root` |
-| `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `create` on `mail:Mailbox` and `read` on `base:Room` in both | `postzugang`, `root` |
-| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read`, `create`, `write`, `delete` on `tasks:Task` in both; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
+| `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `read` and `write` on `ForgetToken` in both (to lock the work and to report failed attempts); `create` on `mail:Mailbox` and `read` on `base:Room` in both | `postzugang`, `root` |
+| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read`, `create`, `write`, `delete` on `ForgetToken` and `tasks:Task` in both; `delete` on `ForgetTokenFailure` in both; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
 | `granter` | The carrier `postzugang:assigner` (`selfService`) | `grant` on `base:Assignment`; `read` on `Space`, `Connection`, `SignIn` | `postzugang` |
 
 Short names stand for `postzugang:<Type>`.
