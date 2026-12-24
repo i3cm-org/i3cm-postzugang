@@ -378,7 +378,7 @@ Only the drone sees these codes. They are not on the connection, and only partly
 
 If the drone reports an error without a code, the module stores `pz.unknown`.
 
-Any caller can also receive `pz.unknown_operation` (no such operation) and `pz.system_only` (the operations `setup` and `expireSignIns` run only by the module itself, on activation, upgrade and schedule).
+Any caller can also receive `pz.unknown_operation` (no such operation) and `pz.system_only` (the operations `setup`, `expireSignIns` and `deleteEndedSignIns` run only by the module itself, on activation, upgrade and schedule).
 
 ### Deposit (report to the `mail` module)
 

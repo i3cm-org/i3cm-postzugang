@@ -50,6 +50,7 @@ and answers a JSON object. Parameters that are not JSON count as none. Every ope
 | [`checkWrite`](#hook-checkwrite) | The kernel (hook) | Refuse direct writes. |
 | [`setup`](#lifecycle-setup) | The kernel (activate, upgrade) | Create the settings. |
 | [`expireSignIns`](#schedule-expiresignins) | The kernel (schedule) | End sign-ins that ran out. |
+| [`deleteEndedSignIns`](#schedule-deleteendedsignins) | The kernel (schedule) | Delete sign-ins that ended long ago. |
 
 "Administrator" means: a person who holds `write` on `postzugang:Config` (profile `admin`;
 tenant administrators count as well). See [types.md](types.md#profiles).
@@ -399,6 +400,16 @@ Answer: `{"expired": [<ids>], "skipped": [<ids>]}`. A sign-in whose order failed
 `skipped`. Under the kernel's module contract a failed order still aborts the whole run at its
 end; the next run tries again.
 
+## Schedule `deleteEndedSignIns`
+
+Runs every hour (`FREQ=HOURLY;INTERVAL=1`), only as the carrier (`pz.system_only`). It deletes
+sign-ins in `fertig`, `abgelaufen`, `abgelehnt` or `abgebrochen` more than 30 days after
+`requestedAt`, at most 50 per run, in one order. Connections do not change. Frozen sign-ins stay.
+If one of them cannot be deleted, for example because somebody holds a lock on it, the whole run
+fails and the next one tries again.
+
+Answer: `{"deleted": [<ids>]}`.
+
 ## State machine of a connection
 
 ```mermaid
@@ -485,7 +496,8 @@ stateDiagram-v2
 | open | `abgebrochen` | `remove` | `user/pz.removed` |
 
 `userCode` is cleared in every transition to a closed status. Sign-ins are deleted together with
-their connection.
+their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 days after
+`requestedAt`.
 
 ## Error codes of the module
 
@@ -515,5 +527,5 @@ their connection.
 | `pz.other_account` | 422 | `signInDone` |
 | `pz.mailbox_differs` | 409 | `mailboxCreated` |
 | `pz.write_via_operations` | 403 | hook `checkWrite` |
-| `pz.system_only` | 403 | `setup`, `expireSignIns` |
+| `pz.system_only` | 403 | `setup`, `expireSignIns`, `deleteEndedSignIns` |
 | `pz.unknown_operation` | 422 | any unknown name |

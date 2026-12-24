@@ -70,6 +70,7 @@ export const operations: OperationDef[] = [
   { name: "checkWrite", impersonates: ["system"] },
   { name: "setup", impersonates: ["system"] },
   { name: "expireSignIns", impersonates: ["system"] },
+  { name: "deleteEndedSignIns", impersonates: ["system"] },
 ];
 
 /** Only the carrier writes the objects of the module: every other write, link and unlink is refused, for every identity. */
@@ -102,7 +103,9 @@ export const hooks: HookDef[] = [
   { on: "upgrade", op: "setup" },
 ];
 
-/** Sign-ins whose code ran out (also when the drone is gone) end as `abgelaufen`. */
 export const schedules: ScheduleDef[] = [
-  { op: "expireSignIns", rrule: "FREQ=MINUTELY;INTERVAL=5" }
+  /** Sign-ins whose code ran out (also when the drone is gone) end as `abgelaufen`. */
+  { op: "expireSignIns", rrule: "FREQ=MINUTELY;INTERVAL=5" },
+  /** Ended sign-ins are deleted 30 days after they were asked for. */
+  { op: "deleteEndedSignIns", rrule: "FREQ=HOURLY;INTERVAL=1" },
 ];
