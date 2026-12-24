@@ -429,7 +429,9 @@ impl Host for Mock {
         let o = objs.get_mut(id).ok_or("object.not_found")?;
         assert!(o.parts.contains_key(t), "failure.not_attached");
         let failure = format!("{t}Failure");
-        assert!(!o.parts.contains_key(&failure), "failure.open");
+        if o.parts.contains_key(&failure) {
+            return Err(error_status("failure.open", "open", json!({}), 409));
+        }
         o.parts.insert(failure, Default::default());
         self.failed
             .borrow_mut()
@@ -989,6 +991,60 @@ fn a_silent_drone_is_one_failure_for_all_connections() {
     m.later(60);
     beat(&m, json!([]));
     assert_eq!(still(&m), json!([c]));
+}
+
+#[test]
+fn a_drone_that_dies_after_its_last_word_leaves_no_failures_of_connections() {
+    let m = Mock::new();
+    run_setup(&m);
+    let (c, _) = connected(&m);
+    m.later(7 * 60);
+    beat(&m, json!([c]));
+    for _ in 0..7 {
+        m.later(60);
+        beat(&m, json!([c]));
+    }
+    assert_eq!(still(&m), json!([]));
+    // its last word names no connection, then it is gone
+    m.later(50);
+    beat(&m, json!([]));
+    for _ in 0..11 {
+        m.later(30);
+        assert_eq!(still(&m), json!([]));
+    }
+    m.later(30);
+    assert_eq!(still(&m), json!(["cfg"]));
+    m.later(30);
+    assert_eq!(still(&m), json!([]));
+    assert_eq!(m.failed.borrow().len(), 1);
+}
+
+#[test]
+fn a_kernel_that_was_away_does_not_blame_the_drone() {
+    let m = Mock::new();
+    run_setup(&m);
+    let (c, _) = connected(&m);
+    beat(&m, json!([c]));
+    assert_eq!(still(&m), json!([]));
+    m.later(8 * 60);
+    assert_eq!(still(&m), json!([]));
+    beat(&m, json!([]));
+    m.later(30);
+    assert_eq!(still(&m), json!([]));
+    // away again, and this time the drone stays away
+    m.later(8 * 60);
+    assert_eq!(still(&m), json!([]));
+    m.later(30);
+    assert_eq!(still(&m), json!(["cfg"]));
+}
+
+#[test]
+fn a_failure_that_is_open_already_is_no_error() {
+    let m = Mock::new();
+    run_setup(&m);
+    let one = || report(m.as_("system"), "cfg", DRONE_CHECK, "x", None);
+    assert_eq!(one(), Ok(true));
+    assert_eq!(one(), Ok(false));
 }
 
 #[test]

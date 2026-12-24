@@ -103,9 +103,10 @@ six hours as a failure.
 | `DroneCheck` | the settings | `contactAt` | the last word of the drone |
 | | | `backAt` | when it came back after a silence of at least three hours, or was named with `setDrone` |
 | | | `checkedAfter` | where the next run of `checkFetching` goes on, when the last one did not get through |
+| | | `checkedAt` | about when `checkFetching` last ran, noted once an hour |
 
 A silent drone is one failure, on the settings, not one per connection. After its return the
-connections get six hours before they count again. The failure stays in the list until somebody retries
+connections get six hours before they count again. A connection that carries `FetchCheck` cannot be frozen. The failure stays in the list until somebody retries
 it, also when fetching has recovered by itself; if it has not, the next run reports it again. Discarding
 is refused (`pz.still_watched`): the watch would end unnoticed. Only the carrier reads these types.
 

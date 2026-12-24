@@ -1234,11 +1234,11 @@ impl Tenant {
             ("fertig", None, FETCH_IDLE)
         };
         // eine abgewiesene Mail hält die übrigen nicht auf: das ist kein Stillstand
-        self.note_fetch(
-            c,
-            state != "fehler"
-                || error.as_deref() == Some("pz.import_refused") && p.folder_errors == 0,
-        );
+        let fine = state != "fehler"
+            || error.as_deref() == Some("pz.import_refused") && p.folder_errors == 0;
+        if !fine || p.moved() {
+            self.note_fetch(c, fine);
+        }
         self.report_import(c, state, error.as_deref(), log);
         next
     }
@@ -2420,6 +2420,21 @@ mod tests {
         // taken away again: halted
         *profiles.lock().unwrap() = vec![gate::SIGNER, gate::FETCHER];
         assert_eq!(cycle(&mut c), ["GET /v1/drones/me", lists]);
+        // a success soon after the last word is not told, one after an error at once
+        let alive_calls = || {
+            calls.lock().unwrap().clear();
+            t.tell_alive(false, &mut Vec::new());
+            let k = calls.lock().unwrap();
+            k.iter().filter(|p| *p == alive).count()
+        };
+        t.fetch.lock().unwrap().alive_after = None;
+        t.note_fetch("c1", true);
+        assert_eq!(alive_calls(), 0);
+        t.note_fetch("c1", false);
+        assert_eq!(alive_calls(), 0);
+        t.note_fetch("c1", true);
+        assert_eq!(alive_calls(), 2);
+        assert!(told());
         let _ = std::fs::remove_dir_all(dir);
     }
 

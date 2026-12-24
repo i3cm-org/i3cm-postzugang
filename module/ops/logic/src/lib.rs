@@ -68,6 +68,8 @@ pub const TASK_PAGES: usize = 5;
 pub const FORGET_TASK_HOURS: i64 = 24;
 /// Hours without fetching (or without a word of the drone) after which the failure list shows it.
 pub const STILL_HOURS: i64 = 6;
+/// Hours without a run of `checkFetching` after which it takes the kernel to have been away.
+pub const GAP_HOURS: i64 = 3;
 /// Minutes between two notes of the drone's contact; each one is a version of the settings.
 pub const CONTACT_MINUTES: i64 = 10;
 /// Connections the drone may name in one `alive`.
@@ -1419,7 +1421,7 @@ pub fn import_state(host: &dyn Host, params: &Value) -> Result<Value, String> {
 /// `alive {connections}`: the drone is there, and the fetching of these connections is in order (or
 /// paused on purpose). It says so about once an hour; `checkFetching` notices when it stops.
 pub fn alive(host: &dyn Host, params: &Value) -> Result<Value, String> {
-    drone(host)?;
+    let cfg = drone(host)?;
     let named: Vec<&str> = params
         .get("connections")
         .and_then(Value::as_array)
@@ -1433,7 +1435,7 @@ pub fn alive(host: &dyn Host, params: &Value) -> Result<Value, String> {
         ));
     }
     let now = host.now();
-    let mut ops: Vec<Value> = contact_op(&config(host)?, now).into_iter().collect();
+    let mut ops: Vec<Value> = contact_op(&cfg, now).into_iter().collect();
     let mut noted: Vec<&str> = Vec::new();
     for id in named {
         // removed or disconnected meanwhile: nothing to note
@@ -1543,8 +1545,8 @@ pub fn check_write(host: &dyn Host, params: &Value) -> Result<Value, String> {
     {
         return Err(error_status(
             "pz.still_watched",
-            "fetching stays under watch while the mailbox is connected",
-            json!({ "hint": "repair the cause and retry; disconnect a mailbox nobody needs" }),
+            "the watch over fetching does not end by discarding",
+            json!({ "hint": "repair the cause and retry; a mailbox nobody needs is disconnected first, then retried" }),
             409,
         ));
     }
@@ -1747,23 +1749,41 @@ pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String>
     let Some(contact) = since(&cfg, DRONE_CHECK, "contactAt") else {
         return Ok(json!({ "failed": [] }));
     };
+    // the kernel itself was away: the drone gets one interval to say that it is there
+    let checked = since(&cfg, DRONE_CHECK, "checkedAt");
+    let gap = checked.is_some_and(|t| now - t >= Duration::hours(GAP_HOURS));
+    let mut notes = serde_json::Map::new();
+    if checked.is_none_or(|t| now - t >= Duration::hours(1)) {
+        notes.insert("checkedAt".into(), json!(ts(now)));
+    }
+    let note = |notes: serde_json::Map<String, Value>| -> Result<(), String> {
+        if !notes.is_empty() {
+            let op = facet_op(&cfg, cfg_id, DRONE_CHECK, Value::Object(notes));
+            host.order_as_system(&json!([op]))?;
+        }
+        Ok(())
+    };
+    let mut failed: Vec<String> = Vec::new();
+    if gap {
+        note(notes)?;
+        return Ok(json!({ "failed": failed }));
+    }
     if now - contact >= limit {
-        let new = part(&cfg, DRONE_FAILURE).is_none()
-            && report(
-                host,
-                cfg_id,
-                DRONE_CHECK,
-                "the drone has not reported",
-                None,
-            )?;
-        let failed: Vec<&str> = new.then_some(cfg_id).into_iter().collect();
+        if part(&cfg, DRONE_FAILURE).is_some() {
+            note(notes)?;
+        } else if report(
+            host,
+            cfg_id,
+            DRONE_CHECK,
+            "the drone has not reported",
+            None,
+        )? {
+            // the failure lies on the settings: this run does not write them as well
+            failed.push(cfg_id.to_string());
+        }
         return Ok(json!({ "failed": failed }));
     }
     let back = since(&cfg, DRONE_CHECK, "backAt").unwrap_or(contact);
-    let mut failed: Vec<String> = Vec::new();
-    if now - back < limit {
-        return Ok(json!({ "failed": failed }));
-    }
     // entries of disconnected mailboxes and known failures stay old: a run that does not get through
     // leaves its place to the next one, so nobody is hidden behind them
     let place = attr(&cfg, DRONE_CHECK, "checkedAfter");
@@ -1777,7 +1797,10 @@ pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String>
         let page = host.query_as_system(FETCH_CHECK, &filter)?;
         for id in ids(&page) {
             let v = host.get_as_system(&id)?;
-            let still = since(&v, FETCH_CHECK, "okAt").is_some_and(|t| now - t >= limit);
+            // measured at the drone's last word, not now: when the drone falls silent, that is one
+            // failure and not one per connection
+            let still =
+                since(&v, FETCH_CHECK, "okAt").is_some_and(|t| contact - t.max(back) >= limit);
             if !still
                 || status(&v, CONNECTION) != "verbunden"
                 || part(&v, FETCH_FAILURE).is_some()
@@ -1799,9 +1822,9 @@ pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String>
         }
     }
     if after != place {
-        let op = facet_op(&cfg, cfg_id, DRONE_CHECK, json!({ "checkedAfter": after }));
-        host.order_as_system(&json!([op]))?;
+        notes.insert("checkedAfter".into(), json!(after));
     }
+    note(notes)?;
     Ok(json!({ "failed": failed }))
 }
 

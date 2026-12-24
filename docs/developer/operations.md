@@ -486,9 +486,12 @@ Answer: `{"changed": [<ids>]}`.
 Runs every 30 minutes (`FREQ=MINUTELY;INTERVAL=30`), only as the carrier (`pz.system_only`). Without a
 connection in `verbunden` it does nothing. It reports with the kernel's `fail` and `final`:
 
-1. The drone has not called `alive` for six hours: one failure on the settings, and nothing else.
-2. Otherwise, when the drone has been back for six hours: every connection in `verbunden` whose `okAt`
-   is six hours old. `importError` goes into the log of the failure.
+1. The last run is three hours ago or more: the kernel itself was away. It only notes the time, so the
+   drone has until the next run to call `alive`.
+2. The drone has not called `alive` for six hours: one failure on the settings, and nothing else.
+3. Otherwise every connection in `verbunden` whose `okAt` lies six hours before the last word of the
+   drone, counted from `backAt` when that is later. So a drone that falls silent is never reported as
+   a standstill of its connections. `importError` goes into the log of the failure.
 
 A connection in another status waits for a person and has a [task](types.md#task-sign-in-again)
 instead. What is in the list already, frozen, or locked by somebody is left out. One run looks at the
