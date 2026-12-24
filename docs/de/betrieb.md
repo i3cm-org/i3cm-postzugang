@@ -1,6 +1,6 @@
 # Postzugang für Betreiber
 
-Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.3.1) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.3.0.
+Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.3.2) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.3.0.
 
 ## Begriffe
 
@@ -274,7 +274,9 @@ Die Drohne spricht `work` beim Holen nur mit diesen Befehlen an: `LIST`, `EXAMIN
 - **Übergabe.** Je Nachricht ein Upload an den Kern, mit einem eigenen Upload-Token, das die Drohne holt und erneuert, dann die Operation `import` von `mail` mit Postfach, Ordner, Eingangszeit und Markierungen.
 - **Schlüssel.** Der Import trägt einen Idempotenzschlüssel aus Verbindung, Postfach, Ordner, UIDVALIDITY und UID. Eine Wiederholung erzeugt kein zweites Objekt.
 - **Dubletten.** Weist `mail` eine Nachricht als Dublette ab, gilt sie als erledigt.
-- **Große Nachrichten.** Nachrichten über 16 MiB holt die Drohne nicht. Ebenso überspringt sie, was `mail` mit `mail.too_large`, `mail.bad_params` oder `module.content_too_large` abweist. Im Log stehen Ordner, UID und Grund, kein Betreff.
+- **Große Nachrichten.** Eine Nachricht über 16 MiB geht beim Lesen in Teilen von 8 MiB an den Kern; die Drohne hält sie nie ganz im Speicher. Es gilt die Grenze des Kerns. `mail` speichert eine solche Nachricht ungeschnitten; damit Betreff, Texte und Anlagen erscheinen, muss die Schneide-Drohne von `mail` laufen.
+- **Früher ausgelassene große Nachrichten.** Bis Fassung 0.3.0 ließ die Drohne Nachrichten über 16 MiB aus. Nach dem Update sucht sie diese je Ordner einmal heraus und holt sie. Dafür fragt sie die Größen aller Nachrichten seit dem gewählten Beginn ab, in den üblichen Zeitscheiben; bei einem großen Postfach sind es mehrere. Das Log nennt ihre Zahl. Nachrichten zwischen 10 und 16 MiB können dabei noch einmal gelesen werden und zählen als schon vorhanden. Andere Ordner der Verbindung warten, solange ein Ordner nachholt.
+- **Abgewiesene Nachrichten.** Was `mail` oder der Kern abweist, wird gemeldet (`import/pz.import_refused`) und nach 1 Stunde, 4 Stunden, dann täglich erneut versucht. Im Log stehen Ordner, UID und Grund, kein Betreff.
 - **Voraussetzung.** Geholt wird nur, wenn die Verbindung `verbunden` ist, der Zähler der Anmeldung zum Eintrag passt und das Postfach bei `mail` bekannt ist.
 
 ### Zeitscheiben
@@ -491,7 +493,8 @@ Den Stack für den Betrieb beschreibt `deploy/mandant/README.md`.
 - **Anmeldung bei Microsoft im Laufzeittest.** Die Schritte ohne Microsoft sind getestet, das Holen gegen einen IMAP-Nachbau. Die Anmeldung mit einem echten Konto, das Erneuern und das Zurückholen echter Token sind in dieser Fassung noch nicht im Laufzeittest belegt.
 - **`UIDNEXT` wird nicht genutzt.** Die Drohne sucht in jedem Durchgang jeden Ordner ab der nächsten UID ab.
 - **Abgelehntes Konto bei erneuter Anmeldung.** Lehnt das Modul den Abschluss einer erneuten Anmeldung ab, stellt die Drohne den vorigen Eintrag wieder her; der frühere Zugang bleibt. Die Hinweis-Mail der abgelehnten Anmeldung liegt schon im Postfach.
-- **Speicher von `work`.** Die JVM bekommt 512 MiB Heap bei einer Grenze des Containers von 768 MiB.
+- **Speicher von `work`.** Die JVM bekommt 512 MiB Heap bei einer Grenze des Containers von 768 MiB. DavMail lädt eine Nachricht ganz, bevor es das erste Byte schickt. Sehr große Nachrichten (Exchange erlaubt bis 150 MB) sind mit DavMail noch nicht erprobt. Die Drohne wartet auf eine solche Nachricht bis zu 5 Minuten; bricht die Leitung dreimal ab, gilt die Nachricht als abgewiesen.
+- **Eine große Nachricht hält den Umlauf auf.** Während sie übertragen wird, warten Anmeldungen, Ablagen und andere Verbindungen.
 - **Zurückholen nur alle 30 Minuten.** Stürzt `work` zwischen zwei Rückholungen ab, kann ein erneuertes Token verloren gehen. Die Verbindung kann dann `abgelaufen` werden.
 - **Trennen bei gescheitertem Zurückholen.** Kann die Drohne beim Trennen die Token nicht aus `work` zurückholen, wartet sie bis zu drei Umläufe. Danach hält sie `work` trotzdem an: Der Wunsch der Person geht vor. Das Trennen dauert dann länger, und die letzte Erneuerung der Token anderer Personen kann verloren gehen.
 - **Hängender Runner.** Ein Runner, der nicht antwortet, hält jeden Umlauf 60 bis 70 Sekunden auf.

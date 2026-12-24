@@ -53,9 +53,9 @@ impl Kern {
     }
 
     /// A request to the upload address: with its own token, never with the one of the account.
-    pub(crate) fn upload_req(&self, path: &str, token: &str) -> ureq::Request {
+    pub(crate) fn upload_req(&self, method: &str, path: &str, token: &str) -> ureq::Request {
         self.agent
-            .request("POST", &format!("{}{}", self.base, path))
+            .request(method, &format!("{}{}", self.base, path))
             .set("Authorization", &format!("Upload {token}"))
     }
 

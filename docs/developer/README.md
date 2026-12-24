@@ -1,7 +1,7 @@
 # Postzugang developer reference
 
 This reference describes the interfaces of Postzugang as they are built: the module `postzugang`
-in version 0.3.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.3.1. It is for developers of modules
+in version 0.3.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.3.2. It is for developers of modules
 and drones that work with Postzugang, and for reviewers.
 
 How the parts fit together is explained in [architecture.md](../architecture.md). Setup, rights

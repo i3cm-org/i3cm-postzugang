@@ -10,6 +10,8 @@ pub struct Session {
     r: BufReader<TcpStream>,
     w: TcpStream,
     tag: u32,
+    /// Given up in the middle of an answer: nothing more is read.
+    broken: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -50,6 +52,7 @@ impl Session {
             r: BufReader::new(s),
             w,
             tag: 0,
+            broken: false,
         };
         let greet = sess.line()?;
         if !greet.starts_with("* OK") {
@@ -61,7 +64,15 @@ impl Session {
         Ok(sess)
     }
 
+    /// How long a read may wait. DavMail loads a message as a whole before its first byte comes.
+    pub fn set_read_timeout(&self, t: Duration) {
+        self.w.set_read_timeout(Some(t)).ok();
+    }
+
     fn line(&mut self) -> Result<String, String> {
+        if self.broken {
+            return Err("IMAP-Verbindung aufgegeben".into());
+        }
         let mut l = String::new();
         let n = self
             .r
@@ -333,9 +344,17 @@ impl Session {
 
     /// Eine Nachricht ganz holen, ohne sie zu verändern (`BODY.PEEK[]` setzt kein `\Seen`).
     /// Antwortet Rohbytes, INTERNALDATE und Flags; `None`, wenn der Server zu der UID nichts
-    /// sagt (gelöscht). Fehler der Nachricht (`NO`/`BAD`, kein Inhalt, zu groß) sind `Msg`, die
+    /// sagt (gelöscht). Fehler der Nachricht (`NO`/`BAD`, kein Inhalt) sind `Msg`, die
     /// Leitung bleibt dann brauchbar; Fehler der Leitung `Line`.
-    pub fn uid_fetch_peek(&mut self, uid: u64) -> Result<Option<Fetched>, FetchError> {
+    ///
+    /// A content over `MAX_IN_MEMORY` goes to `sink` in chunks of `CHUNK` bytes (the last one is
+    /// shorter) instead of `raw`; `streamed` then says so. When `sink` answers false, the rest is not
+    /// read: the answer is `Line`, and the session is of no more use.
+    pub fn uid_fetch_peek(
+        &mut self,
+        uid: u64,
+        sink: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<Option<Fetched>, FetchError> {
         self.tag += 1;
         let tag = format!("p{}", self.tag);
         self.w
@@ -346,18 +365,20 @@ impl Session {
             .map_err(|e| FetchError::Line(format!("IMAP schreiben: {e}")))?;
         let mut found: Option<Fetched> = None;
         let mut answered = false;
-        let mut oversize = false;
+        let mut large = false;
         loop {
-            let (text, lits, over) = self.raw_line().map_err(FetchError::Line)?;
+            let (text, lits, streamed) = self.raw_line(sink).map_err(FetchError::Line)?;
+            if streamed.is_some() && std::mem::replace(&mut large, true) {
+                // the sink holds one message; two of them in one answer would be mixed up
+                self.broken = true;
+                return Err(FetchError::Line("zweiter großer Inhalt".into()));
+            }
             if let Some(rest) = text.strip_prefix(&format!("{tag} ")) {
                 if !rest.starts_with("OK") {
                     return Err(FetchError::Msg(format!(
                         "FETCH: {}",
                         rest.chars().take(200).collect::<String>()
                     )));
-                }
-                if oversize {
-                    return Err(FetchError::TooLarge);
                 }
                 if found.is_none() && answered {
                     return Err(FetchError::Msg("FETCH ohne Inhalt".into()));
@@ -371,10 +392,6 @@ impl Session {
                 continue;
             }
             answered = true;
-            if over {
-                oversize = true;
-                continue;
-            }
             // Der Inhalt ist das Literal nach `BODY[]`; andere Literale (selten) zählen nicht.
             let Some(pos) = text.find("BODY[] \u{0}") else {
                 continue;
@@ -393,6 +410,7 @@ impl Session {
                 .unwrap_or_default();
             found = Some(Fetched {
                 raw: body,
+                streamed: streamed == Some(idx),
                 internal_date: date,
                 flags,
             });
@@ -400,12 +418,16 @@ impl Session {
     }
 
     /// Eine Antwortzeile mit Literalen als Bytes: Text mit `\0` an der Stelle jedes Literals.
-    /// Ein Literal über `MAX_LITERAL` wird gelesen und verworfen (leer, dritter Wert `true`),
-    /// damit die Leitung im Takt bleibt.
-    fn raw_line(&mut self) -> Result<(String, Vec<Vec<u8>>, bool), String> {
+    /// A literal over `MAX_IN_MEMORY` goes to `sink` and stays empty here; the third value is its
+    /// index. More than one of them in a line is not an answer to a fetch of one message.
+    #[allow(clippy::type_complexity)]
+    fn raw_line(
+        &mut self,
+        sink: &mut dyn FnMut(&[u8]) -> bool,
+    ) -> Result<(String, Vec<Vec<u8>>, Option<usize>), String> {
         let mut text = String::new();
         let mut lits = Vec::new();
-        let mut over = false;
+        let mut streamed = None;
         loop {
             let mut buf = Vec::new();
             let n = self
@@ -431,16 +453,25 @@ impl Session {
                 });
             match lit {
                 Some((o, len)) => {
-                    let b = if len > MAX_LITERAL {
-                        let n = std::io::copy(
-                            &mut (&mut self.r).take(len as u64),
-                            &mut std::io::sink(),
-                        )
-                        .map_err(|e| format!("IMAP-Literal: {e}"))?;
-                        if n != len as u64 {
-                            return Err("IMAP-Literal: Verbindung geschlossen".into());
+                    let b = if len > MAX_IN_MEMORY {
+                        if streamed.is_some() {
+                            self.broken = true;
+                            return Err("IMAP-Literal: zweiter großer Inhalt".into());
                         }
-                        over = true;
+                        streamed = Some(lits.len());
+                        let mut buf = vec![0u8; CHUNK];
+                        let mut left = len;
+                        while left > 0 {
+                            let part = &mut buf[..left.min(CHUNK)];
+                            self.r
+                                .read_exact(part)
+                                .map_err(|e| format!("IMAP-Literal: {e}"))?;
+                            if !sink(part) {
+                                self.broken = true;
+                                return Err("Inhalt nicht weiter gelesen".into());
+                            }
+                            left -= part.len();
+                        }
                         Vec::new()
                     } else {
                         let mut b = vec![0u8; len];
@@ -455,7 +486,7 @@ impl Session {
                 }
                 None => {
                     text.push_str(&part);
-                    return Ok((text, lits, over));
+                    return Ok((text, lits, streamed));
                 }
             }
         }
@@ -467,11 +498,10 @@ impl Session {
 }
 
 /// Fehler beim Holen: `Msg` betrifft nur diese Nachricht (die Leitung bleibt brauchbar),
-/// `TooLarge` ebenso, `Line` die Leitung.
+/// `Line` die Leitung.
 #[derive(Debug, PartialEq)]
 pub enum FetchError {
     Msg(String),
-    TooLarge,
     Line(String),
 }
 
@@ -479,17 +509,20 @@ impl std::fmt::Display for FetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             FetchError::Msg(e) | FetchError::Line(e) => f.write_str(e),
-            FetchError::TooLarge => f.write_str("zu groß"),
         }
     }
 }
 
-/// Höchstens so viele Bytes nimmt ein Literal an (eine Nachricht, die die Drohne holt).
-pub const MAX_LITERAL: usize = 64 << 20;
+/// A content up to this size is held in memory; a larger one passes through in chunks.
+pub const MAX_IN_MEMORY: usize = 16 << 20;
+/// Size of the chunks, and of the parts of an upload session.
+pub const CHUNK: usize = 8 << 20;
 
 /// Eine geholte Nachricht.
 pub struct Fetched {
     pub raw: Vec<u8>,
+    /// The content went to the sink, `raw` is empty.
+    pub streamed: bool,
     pub internal_date: Option<String>,
     pub flags: Vec<String>,
 }
