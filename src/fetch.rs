@@ -299,7 +299,12 @@ impl Importer for crate::deposit::Kern {
                 .call(),
         )?;
         let id = v.get("id").and_then(Value::as_str).unwrap_or_default();
-        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        // base64url: letters, digits, `-` and `_`
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
             return Err(KernError::Infra("answer without an upload session".into()));
         }
         Ok(format!("{path}/sessions/{id}"))
@@ -1795,7 +1800,7 @@ mod tests {
                 } else if auth == "Upload T1" {
                     (401, json!({"error_id": "upload.token_expired"}))
                 } else if url.ends_with("/sessions") {
-                    (200, json!({"id": "5e-55"}))
+                    (200, json!({"id": "5e-5_5"}))
                 } else if r.method() == &tiny_http::Method::Put {
                     (200, json!({"part": 1}))
                 } else if body == b"full" {
@@ -1868,9 +1873,9 @@ mod tests {
             [
                 "POST /v1/upload-tokens Bearer account ",
                 "POST /upload/0a-1b/sessions Upload T3 ",
-                "PUT /upload/0a-1b/sessions/5e-55/parts/1 Upload T3 ab",
-                r#"POST /upload/0a-1b/sessions/5e-55/complete Upload T3 {"mediaType":"message/rfc822","parts":1,"sha256":"00"}"#,
-                "DELETE /upload/0a-1b/sessions/5e-55 Upload T3 ",
+                "PUT /upload/0a-1b/sessions/5e-5_5/parts/1 Upload T3 ab",
+                r#"POST /upload/0a-1b/sessions/5e-5_5/complete Upload T3 {"mediaType":"message/rfc822","parts":1,"sha256":"00"}"#,
+                "DELETE /upload/0a-1b/sessions/5e-5_5 Upload T3 ",
             ]
         );
     }
