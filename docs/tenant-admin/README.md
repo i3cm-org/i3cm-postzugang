@@ -64,9 +64,9 @@ A pause is no lock-out: the account keeps its rights and its token. To shut the 
 
 ### Upgrading to version 0.8.0
 
-Update the module; the drone stays at 0.5.0. Connections, sign-ins and the own rooms of persons name their person only by the account id from now on. The update converts the stock, except frozen objects. These references then no longer keep the account of a person from being deleted. A task "sign in again" or "revoke the access" that is assigned to the person still names the account; deactivate the account first, then the hourly check hands the task to `processOwner`. A task that belongs to a task tree or a series, or that is closed, is reassigned by hand.
+Update the module; the drone stays at 0.5.0. Connections, sign-ins and the own rooms of persons name their person only by the account id from now on. The update converts the stock, except frozen objects. These references then no longer keep the account of a person from being deleted. A task "sign in again" or "revoke the access" that is assigned to the person still names the account; deactivate the account first, then the hourly check hands the task to `processOwner`, at most 20 tasks per run. Reassign by hand: a task that belongs to a task tree or a series, one that was given further assignees by hand, and a closed task "revoke the access".
 
-The update writes every connection once. If it stops with `lock.held` or `order.retry`, because something else was writing a connection at that moment, the module stays locked with `module.upgrade_pending`; the operator repeats the module sync, and nothing is lost or done twice.
+The update writes every connection once. If it stops with `lock.held` or `order.retry`, because something else was writing a connection or the account of a person at that moment, the module stays locked with `module.upgrade_pending`; the operator repeats the module sync, and nothing is lost or done twice.
 
 A connection stays when the account of its person is deleted: it goes on fetching, and when it needs a new sign-in, the task goes to `processOwner`.
 

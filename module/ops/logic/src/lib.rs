@@ -141,7 +141,11 @@ fn or_at_once(e: String) -> String {
         return error_status(
             "pz.busy",
             "another call did the same at this moment",
-            json!({ "hint": "try again" }),
+            // the kernel names the value: one that stays taken is no race
+            json!({
+                "hint": "try again; if it stays, tell an administrator",
+                "cause": serde_json::from_str::<Value>(&e).ok().and_then(|v| v.get("params").cloned())
+            }),
             409,
         );
     }

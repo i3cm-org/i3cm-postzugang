@@ -346,7 +346,12 @@ impl Host for Mock {
                             .values()
                             .any(|x| x.parts.get(SPACE).and_then(|p| p.get("ownerId")) == Some(who))
                     {
-                        return Err(error_status("value.not_unique", "ownerId", json!({}), 409));
+                        return Err(error_status(
+                            "value.not_unique",
+                            "ownerId",
+                            json!({ "attribute": "ownerId" }),
+                            409,
+                        ));
                     }
                     self.objs.borrow_mut().insert(id.clone(), o);
                     local.insert(op["ref"].as_str().unwrap().into(), id);
@@ -1905,6 +1910,7 @@ fn two_first_calls_at_once_make_one_space() {
     }));
     let e = connect(m.as_("anna"), &cp("eins@firma.de")).unwrap_err();
     assert_eq!(eid(&e), "pz.busy");
+    assert!(e.contains("\"attribute\":\"ownerId\""), "{e}");
     assert_eq!(m.count(SPACE), 1);
 }
 
