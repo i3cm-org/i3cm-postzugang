@@ -10,7 +10,6 @@ Die Oberfläche von Postzugang gibt es deutsch und englisch. Diese Anleitung nen
 
 - Ein i3cm-Konto als Person.
 - Das Recht, im gewünschten Raum Verbindungen anzulegen (Profil `postzugang:connector`). Die Verwaltung ordnet es zu.
-- Das Profil `postzugang:owner`. Damit lesen Sie Ihre eigenen Anmeldungen und den Gerätecode.
 - Die Anmeldedaten des Postfachs bei Microsoft. Das Postfach gehört zu einem Konto einer Organisation. Private Microsoft-Konten gehen nicht.
 
 Die Adresse des Postfachs muss nicht die Adresse Ihres i3cm-Kontos sein. Sie können mehrere Postfächer verbinden, auch aus verschiedenen Microsoft-Verzeichnissen.
@@ -48,7 +47,7 @@ Danach:
 
 Den Link zu Microsoft zeigt i3cm fest an. Er kommt nie von außen. Geben Sie den Code nur auf der Seite von Microsoft ein.
 
-Die Sicht **Verbindungen** zeigt jede Verbindung, die Sie lesen dürfen. Mit dem Profil `connector` sind das vor Kern 0.12 alle Verbindungen des Mandanten, ab Kern 0.12 (geplant) die in den Räumen, an denen Sie es haben. Anmeldungen sehen Sie nur Ihre eigenen; die Verwaltung sieht alle. Beendete Anmeldungen verschwinden nach 30 Tagen.
+Die Sicht **Verbindungen** zeigt jede Verbindung, die Sie lesen dürfen. Mit dem Profil `connector` sind das die in den Räumen, an denen Sie es haben, und darunter. Anmeldungen sehen Sie nur Ihre eigenen; die Verwaltung sieht alle. Beendete Anmeldungen verschwinden nach 30 Tagen.
 
 ### Wo Anmeldung und Code liegen
 

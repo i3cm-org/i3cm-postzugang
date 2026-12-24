@@ -17,7 +17,7 @@ New records start from [the template](0000-template.md).
 | [0007](0007-network-protects-the-runner.md) | The network protects the runner | accepted |
 | [0008](0008-connections-live-in-rooms.md) | Connections live in rooms; the rights of the room decide | accepted |
 | [0009](0009-confirmed-drafts-only.md) | Only confirmed drafts, only into the connection's mailbox | accepted |
-| [0010](0010-deposit-through-a-path-module.md) | Deposits through a separate path module, without silent fallback | planned |
+| [0010](0010-deposit-through-a-path-module.md) | Deposits through a separate path module, without silent fallback | accepted |
 | [0011](0011-davmail-registration-at-microsoft.md) | Use DavMail's registration at Microsoft, with the narrowest scope | accepted |
 | [0012](0012-mail-does-not-know-postzugang.md) | `mail` does not know Postzugang | accepted |
 | [0013](0013-any-mailbox-the-person-can-sign-in-to.md) | Any mailbox the person can sign in to; a notice mail instead of proof or approval | accepted |

@@ -20,4 +20,4 @@ Shared mailboxes, team mailboxes and personal ones are read by different circles
 
 ## Consequences
 
-Whoever can change the rights of a room widens the circle of readers of its mailboxes. Assigning profiles at a single room needs kernel 0.12; before that the right to connect holds in the whole tenant.
+Whoever can change the rights of a room widens the circle of readers of its mailboxes. The right to connect is assigned at a room and holds there and below.

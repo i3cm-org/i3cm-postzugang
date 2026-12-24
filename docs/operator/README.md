@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.1.0) with its two tools, matching the module `postzugang` 0.2.0.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.3.0) with its two tools, matching the module `postzugang` 0.3.0.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 
@@ -23,7 +23,7 @@ The drone writes its log lines and start messages in German. This document quote
 
 1. **Create the networks.** A separate network for the tenant and the path of the drone to the kernel (see [Networks](#networks)).
 2. **Generate the secret** (see [The secret](#the-secret)).
-3. **Store the token of the drone account.** The tenant administrators create the drone account and give you the token. The account carries the profiles `postzugang:signer`, `mail:depositor` and `mail:importer`. Store the token as a file that only the drone reads.
+3. **Store the token of the drone account.** The tenant administrators create the drone account and give you the token. The account carries the profiles `postzugang:signer`, `mail:fetcher` and `mail-imap-proposal:depositor`, each without a room; the last one is not needed with `PZ_DEPOSIT=off`. Store the token as a file that only the drone reads.
 4. **Set the variables** (see [Environment variables](configuration.md#environment-variables-of-the-drone)).
 5. **Start the tools,** then the drone. The program of the drone is built without the test kit.
 6. **Check the start line.** It names the version and the name of the tenant. It does not contain "TESTBAUSATZ" (test kit).
@@ -162,6 +162,20 @@ The reconciliation brings kernel and store together:
 - Entries younger than one hour never count as missing.
 - If the kernel reports no connections at all although entries exist, the reconciliation aborts and deletes nothing.
 
+## The check of the profiles
+
+Before the first cycle and then every 10 minutes the drone asks the kernel which profiles its account holds (`GET /v1/drones/me`). A missing profile would otherwise go unnoticed: the drone would simply find nothing to do.
+
+| Line in the log | What it means | What to do |
+|---|---|---|
+| `all profiles are there, working` | The check passed for the first time, or again after a halt. | – |
+| `halted: pz.profile_missing: …` | The account lacks the named profiles. The drone signs in, fetches and deposits nothing. As long as it still holds `postzugang:signer`, it goes on dropping the tokens of connections that end. | The tenant administrators assign the profile without a room. The drone goes on without a restart, after 10 minutes at most. |
+| `halted: pz.auth: …` | The kernel refuses the token of the drone. | Store a new token and restart the drone. |
+| `halted: pz.check_failed: …` | The account is not a drone account, or the kernel does not name its profiles. | Check the account and the version of the kernel (0.12.7 or later). |
+| `check of the profiles: …` | The kernel did not answer. What held before goes on. | – |
+
+When it halts, the drone retrieves the tokens from `work` and stops the tools. The process keeps running, so the state is visible in the log and not in a restart loop. The check sees the names of the profiles, not the rooms at which they are assigned.
+
 ## What the drone does regularly
 
 | Activity | Interval |
@@ -214,10 +228,10 @@ When fetching, the drone talks to `work` only with these commands: `LIST`, `EXAM
 
 - **Folders.** All except non-selectable folders, trash, junk, drafts and outbox including subfolders. The drone recognises them by the special-use flags and by fixed names, German and English.
 - **From when.** `UID SEARCH` with `SINCE` from `importSince` of the connection. Only the date counts.
-- **Handover.** Per message one upload to the kernel, then the operation `import` of `mail` with mailbox, folder, time of receipt and flags.
-- **Key.** Upload and import carry an idempotency key made of connection, mailbox, folder, UIDVALIDITY and UID. A repetition creates no second object.
+- **Handover.** Per message one upload to the kernel, with an upload token of its own that the drone fetches and renews, then the operation `import` of `mail` with mailbox, folder, time of receipt and flags.
+- **Key.** The import carries an idempotency key made of connection, mailbox, folder, UIDVALIDITY and UID. A repetition creates no second object.
 - **Duplicates.** If `mail` rejects a message as a duplicate, it counts as done.
-- **Large messages.** The drone does not fetch messages over 16 MiB. Likewise it skips what `mail` rejects with `mail.too_large` or `mail.too_many_parts`. The log contains folder, UID and reason, no subject.
+- **Large messages.** The drone does not fetch messages over 16 MiB. Likewise it skips what `mail` rejects with `mail.too_large`, `mail.bad_params` or `module.content_too_large`. The log contains folder, UID and reason, no subject.
 - **Precondition.** The drone fetches only if the connection is `verbunden`, the sign-in counter matches the entry and the mailbox at `mail` is known.
 
 ### Time slices
@@ -235,8 +249,8 @@ When fetching, the drone talks to `work` only with these commands: `LIST`, `EXAM
 - **New messages first.** Per folder new UIDs come first, then due retries. A permanently refused message does not hold up new ones.
 - **Refused message.** It stays in the progress and is retried at growing intervals: after 1 hour, after 4 hours, then daily. It is never given up automatically. The same holds if the mail server refuses a single message (`NO`/`BAD`, no content). If the line breaks three times while fetching the same message, it likewise counts as refused (`imap.line`). As long as one is open, the drone reports `importState = fehler` with `import/pz.import_refused`. The code is in the log once ("abgewiesen, später erneut", refused, again later). A retry uploads the message anew, with new keys.
 - **Five identical errors in a row** with new messages end the pass: the cause is then not the message. The drone reports `importState = fehler`. The next attempt comes after 60 minutes.
-- **Missing rights or a missing mailbox** (`rights.denied`, `object.not_found`, answer 401 or 403 of the kernel) likewise pause the fetching of the connection for 60 minutes.
-- **Network or kernel briefly gone** (timeout, answers 429 and 5xx, IMAP errors): the slice ends, nothing is recorded. It continues after 5 minutes. The reported state does not change.
+- **Missing rights, a missing mailbox or one that takes no mails** (`rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_paused`, `dms.channel_retired`, answer 401 or 403 of the kernel) likewise pause the fetching of the connection for 60 minutes.
+- **Network or kernel briefly gone** (timeout, answers 429 and 5xx, no room for uploads such as `upload.staging_full` or `ticket.too_many`, IMAP errors): the slice ends, nothing is recorded. It continues after 5 minutes. The reported state does not change.
 - **A folder cannot be opened or searched:** the drone leaves it out in this pass and writes a line to the log.
 - **Deleted message.** A message that disappears between search and retrieval counts as done.
 
@@ -353,7 +367,8 @@ The values have the form `{"class":…,"code":…}`. The sign-in ends as `abgele
 | `import/pz.import_folder` | stays `verbunden` | A folder could not be opened or searched. The log names it. |
 | `import/pz.no_import_since` | stays `verbunden` | The connection has no valid `importSince`; nothing is fetched. |
 | `import/pz.mailbox_differs` | stays `verbunden` | The mailbox in the kernel is another one than that of the drone. Nothing is fetched. |
-| `import/rights.denied`, `import/object.not_found`, `import/pz.import_stopped` | stays `verbunden` | The drone account lacks the right at `mail`, or the mailbox is missing. The fetching rests for 60 minutes. Check the profile `mail:importer` and the mailbox. |
+| `import/rights.denied`, `import/object.not_found`, `import/pz.import_stopped` | stays `verbunden` | The drone account lacks the right at `mail`, or the mailbox is missing. The fetching rests for 60 minutes. Check the profile `mail:fetcher` (without a room) and the mailbox. |
+| `import/dms.channel_paused`, `import/dms.channel_retired`, `import/mail.…` | stays `verbunden` | The mailbox takes no mails at the moment. The fetching rests for 60 minutes; no message is skipped. |
 | `import/pz.import` | stays `verbunden` | Stands in for a code from `mail` that was empty or unusable; the drone shows the code from `mail` itself otherwise. |
 | `import/pz.import_same_failure` | stays `verbunden` | Five new messages in a row failed with the same code. The fetching rests for 60 minutes. The code is in the log. |
 

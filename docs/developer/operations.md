@@ -48,7 +48,7 @@ and answers a JSON object. Parameters that are not JSON count as none. Every ope
 | [`mailboxCreated`](#mailboxcreated) | The drone | Record the mailbox at `mail`. |
 | [`importState`](#importstate) | The drone | Report the state of fetching. |
 | [`checkWrite`](#hook-checkwrite) | The kernel (hook) | Refuse direct writes. |
-| [`setup`](#lifecycle-setup) | The kernel (activate, upgrade) | Create the settings. |
+| [`setup`](#lifecycle-setup) | The kernel (activate, upgrade) | Bring the stock up to date, create the settings. |
 | [`expireSignIns`](#schedule-expiresignins) | The kernel (schedule) | End sign-ins that ran out. |
 | [`deleteEndedSignIns`](#schedule-deleteendedsignins) | The kernel (schedule) | Delete sign-ins that ended long ago. |
 
@@ -84,7 +84,8 @@ Checks, in this order:
 2. `room` given, else `pz.bad_params`.
 3. Address valid, else `pz.bad_address` (422).
 4. `importSince` readable and not in the future, else `pz.bad_params`.
-5. Right on the room, else `pz.not_allowed` (403), params `{room}`.
+5. Right on the room, else `pz.not_allowed` (403), params `{room}`; then the room is neither one that a
+   module declares (`base:Registered`) nor the own room of another person, else `pz.bad_room` (422).
 6. Fewer than 5 sign-ins requested by the caller in the last hour, else `pz.too_many_signins`
    (409), params `{limit: 5}`.
 7. A drone named in the settings, else `pz.no_drone` (409).
@@ -94,14 +95,16 @@ Checks, in this order:
 
 State changes, in one order:
 
-- On the caller's first call: a `base:Room` named `Postzugang` in the room `postzugang` (with
-  `parent` linked), a `postzugang:Space` in it with `owner` = caller and `room` = the new room. If
+- On the caller's first call: a `base:Room` named `Postzugang` in the room `postzugang`, a `postzugang:Space` in it with `owner` = caller and `room` = the new room. If
   the space exists but has no room: `pz.broken_space` (409).
 - A connection in `room`: `status = anmeldung`, `statusBefore = getrennt`, `statusAt = now`,
   `generation = 0`, `importState = aus`, `address`, `ownerId`, `importSince`, `label`; `owner`
   linked to the caller.
 - A sign-in in the caller's own room: `status = wartet`, `requestedAt = now`; `connection` and
   `requestedBy` linked.
+
+After that, in an order of its own as `postzugang:assigner`: the assignment of `owner` to the caller at
+the own room, unless it is there.
 
 Answer: `{"connection": "<id>", "signIn": "<id>"}`.
 
@@ -376,12 +379,16 @@ A `move` of an object triggers no hook.
 
 Runs on `activate` and `upgrade`, only as the carrier (`pz.system_only`, 403, for anyone else).
 
-1. Every connection without `importSince` gets `importSince = now` and `importState = aus`: an
-   update fetches only mails from the update on. It pages through at most 100 pages of 200
-   connections.
-2. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
+It works in sections of at most 50 objects. Until it is through it answers `{"more": true, "state": …}`,
+and the kernel calls it again with this `state`. A section that runs twice does no harm.
 
-Answer: `{"config": "<id>"}`.
+1. Every connection without `importSince` gets `importSince = now` and `importState = aus`: an
+   update fetches only mails from the update on.
+2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
+   there. A space without a person or a room is counted as skipped.
+3. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
+
+Answer: `{"config": "<id>", "created": <assignments>, "skipped": <spaces>}`.
 
 ## Schedule `expireSignIns`
 
@@ -509,6 +516,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.person_required` | 403 | operations for people |
 | `pz.not_set_up` | 409 | all that read the settings or the module room |
 | `pz.not_allowed` | 403 | `connect` |
+| `pz.bad_room` | 422 | `connect` |
 | `pz.too_many_signins` | 409 | `connect`, `signIn` |
 | `pz.no_drone` | 409 | `connect`, `signIn` |
 | `pz.mailbox_connected` | 409 | `connect` |

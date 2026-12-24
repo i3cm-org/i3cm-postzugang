@@ -10,7 +10,6 @@ In the user interface the page is called **Mail access**; Postzugang is the name
 
 - An i3cm account as a person.
 - The right to create connections in the room you want (profile `postzugang:connector`). The administrators assign it.
-- The profile `postzugang:owner`. With it you read your own sign-ins and the device code.
 - The sign-in data of the mailbox at Microsoft. The mailbox belongs to an account of an organisation. Personal Microsoft accounts do not work.
 
 The address of the mailbox need not be the address of your i3cm account. You can connect several mailboxes, also from different Microsoft directories.
@@ -48,7 +47,7 @@ After that:
 
 i3cm shows the link to Microsoft as a fixed text. It never comes from outside. Enter the code only on the Microsoft page.
 
-The view **Connections** shows every connection you may read. With the profile `connector` these are, before kernel 0.12, all connections of the tenant, and from kernel 0.12 on (planned) the ones in the rooms where you hold it. You see only your own sign-ins; administrators see all of them. Sign-ins that have ended disappear after 30 days.
+The view **Connections** shows every connection you may read. With the profile `connector` these are the ones in the rooms where you hold it, and below. You see only your own sign-ins; administrators see all of them. Sign-ins that have ended disappear after 30 days.
 
 ### Where the sign-in and the code are stored
 

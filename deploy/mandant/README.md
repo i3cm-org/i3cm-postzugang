@@ -27,7 +27,7 @@ Some names in this stack are German: `mandant` (tenant), `geheim` (secret), `ein
    - `PZ_RUNNER` (path of the runner on the host).
 
    Optionally `PZ_WERKZEUG_NETZ`, `PZ_WERKZEUG_BEREICH`, `PZ_AUSGANG_IP`, if the networks of several tenants on one host must not overlap.
-3. `sh einrichten.sh PATH_TO_THE_TOKEN_OF_THE_DRONE` (account with `postzugang:signer`, `mail:depositor` and `mail:importer`; the drone needs `mail:importer` to fetch mails).
+3. `sh einrichten.sh PATH_TO_THE_TOKEN_OF_THE_DRONE` (account with `postzugang:signer`, `mail:fetcher` and `mail-imap-proposal:depositor`, each assigned without a room).
 4. `docker compose build && docker compose up -d`.
 5. `sh pruefen.sh <project>`: every line `OK`.
 

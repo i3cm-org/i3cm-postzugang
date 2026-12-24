@@ -43,6 +43,7 @@ The drone reads its configuration from the environment at start. If a required v
 | `PZ_IDLE_MINUTES` | no | `20` | Idle time in minutes after which `work` ends. `0` means never. Fetching uses `work` about every 5 minutes; with one connected connection the idle time is therefore never reached. |
 | `PZ_IDLE_MAX` | no | `240` | Upper limit for `PZ_IDLE_MINUTES`. The drone caps larger values. |
 | `PZ_POLL` | no | `15` | Interval of the cycles in seconds. |
+| `PZ_DEPOSIT` | no | – | `off`: the drone deposits no drafts, does not look for drafts folders and does not need the profile `mail-imap-proposal:depositor`. It says so at start. Any value other than empty or `off` is an error, and the drone does not start. |
 
 Notes:
 

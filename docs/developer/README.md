@@ -1,8 +1,8 @@
 # Postzugang developer reference
 
 This reference describes the interfaces of Postzugang as they are built: the module `postzugang`
-in version 0.2.0 and the drone `i3cm-postzugang` in version 0.1.0. It is for developers of modules
-and drones that work with Postzugang, and for reviewers. Work for kernel 0.12 is marked *planned*.
+in version 0.3.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.3.0. It is for developers of modules
+and drones that work with Postzugang, and for reviewers.
 
 How the parts fit together is explained in [architecture.md](../architecture.md). Setup, rights
 and risks are in the [tenant administrator guide](../tenant-admin/README.md). Containers, networks
@@ -38,16 +38,13 @@ holds the tokens and reports every change of state through operations of the mod
 | Module | Why |
 |---|---|
 | `base` | Rooms, accounts (`base:PersonAccount`, `base:DroneAccount`), the kernel. |
-| `mail` | Holds one mailbox (`mail:Mailbox`) per connection with the fetched mails, and the deposit orders. The drone calls its operations `createConnectionMailbox`, `import`, `depositJob`, `deposited` and `draftsFolderFound`, and reads its filters `mailboxesWithoutDraftsFolder` and `readyToDepositImap`. |
+| `mail` | Holds one mailbox (`mail:Mailbox`) per connection with the fetched mails, and the deposit orders. The drone calls its operations `createConnectionMailbox`, `import`, `depositJob`, `deposited` and `draftsFolderFound`, and reads the mailboxes. |
+| `dms` | `mail` keeps mails as documents; the profile `signer` names `dms:Channel`. |
+| `mail-imap-proposal` (not required) | The way module of the drone that deposits: the profile `depositor` and the lists `readyToDeposit` and `mailboxesWithoutDraftsFolder`. See [its README](../../ways/mail-imap-proposal/README.md). |
 
-`module.ts` declares `requires: ["base", "mail"]`. `mail` does not depend on `postzugang`: it reads
+`module.ts` declares `requires: ["base", "dms", "mail"]` and `minKernel: "0.12.7"`. `mail` does not depend on `postzugang`: it reads
 a connection as a plain object by its id, and the connection stores the id of the mailbox as a
 plain string.
-
-*Planned:* with kernel 0.12 the deposit path moves out of `mail` into a separate module
-for the IMAP path. It brings the profile and the filter for deposit orders that go through
-Postzugang. The drone will check at start that this module is active and its profile is enough,
-and will not fall back silently to the current path.
 
 ## Pages
 
@@ -72,16 +69,18 @@ product/
       i18n/en.ftl, de.ftl
       ui/postzugang.html, postzugang.ts
     ops/
-      wit/module.wit    the kernel's WIT world i3cm:module@0.6.6
+      wit/module.wit    the kernel's WIT world i3cm:module@0.12.0
       logic/            crate postzugang-logic: the operations against a small Host trait, with tests
       component/        crate postzugang-ops: the WebAssembly component, Host on the kernel's connection
+  ways/
+    mail-imap-proposal/ the way module for deposits: declarations and texts, no code
   deploy/               container definitions for the drone and its tools
 ```
 
 The logic is written against a `Host` trait (`me`, `is_system`, `may`, `rooms`, `get_as_system`,
-`query_as_system`, `ends_as_system`, `order_as_system`, `now`). The tests run it without a kernel.
+`query_as_system`, `ends_as_system`, `order_as_system`, `order_as_assigner`, `now`). The tests run it without a kernel.
 The component implements `Host` on the kernel's connection; reads and writes of objects go through the
-carrier `postzugang:system`; `me`, `may` and `rooms` use the caller's connection.
+carrier `postzugang:system`, assignments through `postzugang:assigner`; `me`, `may` and `rooms` use the caller's connection.
 
 ## Building and checking
 
@@ -116,7 +115,7 @@ in `$KERNEL/tools/typecat` and a signing key (`node $KERNEL/tools/typecat/pack.m
 ```sh
 node $KERNEL/tools/typecat/pack.mjs $KERNEL/types module \
      --wasm module/ops/target/wasm32-wasip2/release/postzugang_ops.wasm \
-     --version 0.2.0 --out dist \
+     --version 0.3.0 --out dist \
      --module $KERNEL/deploy/modules/src/dms \
      --module <mail repo, package or registry entry> \
      --key keys/signing.pem
@@ -127,5 +126,5 @@ with the same `--module` options (see "Building against the kernel" in the kerne
 documentation; it also runs `i3cm-server catalog check` unless `--server none` is given). This call follows the kernel's tool and has not been run as part of this
 documentation.
 
-The component is built against `i3cm:module@0.6.6`. It uses `may`, `rooms`, `ends`,
+The component is built against `i3cm:module@0.12.0`. It uses `may`, `rooms`, `ends`,
 `impersonate` and `order` with `expectVersions`.
