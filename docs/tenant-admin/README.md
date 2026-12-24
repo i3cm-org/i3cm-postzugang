@@ -31,7 +31,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
    - `mail:fetcher` for fetching the mails;
    - `mail-imap-proposal:depositor` for depositing drafts (not needed with `PZ_DEPOSIT=off`).
 
-   The drone checks at start and every 10 minutes whether its account holds these profiles. If one is missing, it does no work and names it in its log. Only profiles assigned to the account itself count, not those of a group. Assigned at a single room instead, a profile passes this check but the drone finds nothing.
+   The drone checks at start and every minute whether its account holds these profiles. If one is missing, it does no work and names it in its log. Only profiles assigned to the account itself count, not those of a group. Assigned at a single room instead, a profile passes this check but the drone finds nothing.
 
    Give the token of the account only to the operator of the drone.
 3. **Name the drone.** As an administrator, call the operation `setDrone` with the ID of the drone account: `setDrone {"account": "<ID>"}`. Only reports of this one account count. A second account with `signer` reports nothing.
@@ -55,6 +55,12 @@ There is exactly one settings object per tenant.
 
 Nobody writes the object directly. You can repeat `setDrone`, for example after replacing the drone account.
 
+### Pausing the drone
+
+From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has the switch `paused`. With `paused: true` the drone fetches no mails and deposits no drafts, at the latest a minute after its current cycle. Sign-ins, new mailboxes and the dropping of tokens after a disconnect go on. With `paused: false` it goes on where it stopped. A confirmation of a draft is valid for 7 days, also during a pause; after that the draft has to be confirmed again.
+
+A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
+
 ### Upgrading to version 0.3.0
 
 Profiles no longer carry conditions. Rights act at the room of the assignment. Do these steps together with the operator, in this order. If the kernel is upgraded from a version before 0.12 at the same time, it does not load the old version of the module (`module.conditions_unsupported`); nothing is lost, and the module works again after step 3. Install `mail` 0.14 before the two modules of this repository, otherwise the kernel refuses them (`profile.unknown_type`).
@@ -65,7 +71,7 @@ Profiles no longer carry conditions. Rights act at the room of the assignment. D
 4. Assign the drone account `mail:fetcher` and `mail-imap-proposal:depositor` without a room, and end its assignments of `mail:importer` and `mail:depositor`.
 5. Assign `connector` at a room to everyone who has held it without one. **Until then these people can neither connect mailboxes nor sign in again.**
 6. End assignments of `postzugang:owner` made by hand without a room. They no longer give anything.
-7. Have the operator start the drone in version 0.3.0. Drone 0.1.0 does not work with this version.
+7. Have the operator start the drone in version 0.3.0 or later. Drone 0.1.0 does not work with this version.
 
 From version 0.1.0 of the module the following holds as well:
 

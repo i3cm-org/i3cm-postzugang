@@ -18,7 +18,7 @@ the runners. Errors of the kernel reach the drone's log only as status and `erro
 | `GET /v1/types/{type}/objects?where=…&limit=…&after=…` | Lists of ids: open sign-ins, connections to forget, all connections, mailboxes without drafts folder. |
 | `POST /v1/modules/postzugang/ops/{op}` | Reports to the module. |
 | `POST /v1/modules/mail/ops/{op}` | Calls to `mail`. Deposit calls carry the header `I3cm-Lock`. |
-| `GET /v1/drones/me` | The profiles of the account, before the first cycle and every 10 minutes. |
+| `GET /v1/drones/me` | The profiles of the account and `config.paused`, before the first cycle and every minute. |
 | `POST /v1/upload-tokens` | A token for uploads and the upload address. Of the address only the path is used; the host stays `PZ_KERN`. |
 | `POST /upload/{tenant}?single=1` | Upload of a fetched message, with `Authorization: Upload <token>`; answers a ticket. |
 | `POST /v1/tickets/release` | Gives up a ticket that no import took. |
@@ -34,11 +34,12 @@ At start the drone runs `startup` once:
 3. It lists sign-ins with `status in ('angefordert', 'code')` (at most 50) and ends each with
    `signInFailed {status: "abgelaufen", error: {class: "drone", code: "pz.drone_restarted"}}`.
 
-Before the first cycle and then every 10 minutes it checks its profiles (`postzugang:signer`,
+Before the first cycle and then every minute it checks its profiles (`postzugang:signer`,
 `mail:fetcher`, and `mail-imap-proposal:depositor` unless `PZ_DEPOSIT=off`). If one is missing, it does
 only step 1, and not even that without `signer`; see the
 [operator guide](../operator/README.md#the-check-of-the-profiles). It checks again after 1, 2, 5 and
-then every 10 minutes.
+then every 10 minutes. With `config.paused: true` (kernel 0.13) it leaves out the deposits and the
+fetching; every other step goes on.
 
 Then it repeats a cycle every `PZ_POLL` seconds (default 15):
 

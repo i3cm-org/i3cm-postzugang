@@ -31,7 +31,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
    - `mail:fetcher` für das Holen der Mails;
    - `mail-imap-proposal:depositor` für die Ablage von Entwürfen (entfällt mit `PZ_DEPOSIT=off`).
 
-   Die Drohne prüft beim Start und alle 10 Minuten, ob ihr Konto diese Profile hat. Fehlt eines, arbeitet sie nicht und nennt es im Log. Es zählen nur Profile, die dem Konto selbst zugeordnet sind, nicht die einer Gruppe. Ist ein Profil stattdessen an einem einzelnen Raum zugeordnet, besteht es diese Prüfung, aber die Drohne findet nichts.
+   Die Drohne prüft beim Start und jede Minute, ob ihr Konto diese Profile hat. Fehlt eines, arbeitet sie nicht und nennt es im Log. Es zählen nur Profile, die dem Konto selbst zugeordnet sind, nicht die einer Gruppe. Ist ein Profil stattdessen an einem einzelnen Raum zugeordnet, besteht es diese Prüfung, aber die Drohne findet nichts.
 
    Geben Sie das Token des Kontos nur dem Betreiber der Drohne.
 3. **Drohne benennen.** Rufen Sie als Verwaltung die Operation `setDrone` mit der ID des Drohnenkontos auf: `setDrone {"account": "<ID>"}`. Nur Meldungen dieses einen Kontos zählen. Ein zweites Konto mit `signer` meldet nichts.
@@ -55,6 +55,12 @@ Es gibt genau ein Einstellungsobjekt je Mandant.
 
 Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nach einem Tausch des Drohnenkontos.
 
+### Die Drohne pausieren
+
+Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Schalter `paused`. Mit `paused: true` holt die Drohne keine Mails und legt keine Entwürfe ab, spätestens eine Minute nach ihrem laufenden Umlauf. Anmeldungen, neue Postfächer und das Vergessen der Token nach einem Trennen laufen weiter. Mit `paused: false` macht sie dort weiter, wo sie aufgehört hat. Die Bestätigung eines Entwurfs gilt 7 Tage, auch während einer Pause; danach muss der Entwurf neu bestätigt werden.
+
+Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
+
 ### Update auf die Fassung 0.3.0
 
 Profile tragen keine Bedingungen mehr. Rechte wirken am Raum der Zuordnung. Gehen Sie diese Schritte gemeinsam mit dem Betreiber, in dieser Reihenfolge. Wird zugleich der Kern von einer Version vor 0.12 aktualisiert, lädt er die alte Fassung des Moduls nicht (`module.conditions_unsupported`); es geht nichts verloren, und nach Schritt 3 arbeitet das Modul wieder. Installieren Sie `mail` 0.14 vor den beiden Modulen aus diesem Repository, sonst lehnt der Kern sie ab (`profile.unknown_type`).
@@ -65,7 +71,7 @@ Profile tragen keine Bedingungen mehr. Rechte wirken am Raum der Zuordnung. Gehe
 4. Dem Drohnenkonto `mail:fetcher` und `mail-imap-proposal:depositor` ohne Raum zuordnen und seine Zuordnungen von `mail:importer` und `mail:depositor` beenden.
 5. `connector` allen, die es bisher ohne Raum hatten, an einem Raum zuordnen. **Bis dahin können diese Personen weder Postfächer verbinden noch sich neu anmelden.**
 6. Von Hand angelegte Zuordnungen von `postzugang:owner` ohne Raum beenden. Sie geben nichts mehr.
-7. Den Betreiber die Drohne in der Fassung 0.3.0 starten lassen. Die Drohne 0.1.0 arbeitet nicht mit dieser Fassung.
+7. Den Betreiber die Drohne in der Fassung 0.3.0 oder neuer starten lassen. Die Drohne 0.1.0 arbeitet nicht mit dieser Fassung.
 
 Von der Fassung 0.1.0 des Moduls gilt außerdem:
 
