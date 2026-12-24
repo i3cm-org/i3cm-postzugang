@@ -135,6 +135,7 @@ Die Adresse einer Verbindung ist im Mandanten eindeutig und unveränderlich.
 ### Was das Modul selbst prüft
 
 - **Zeitablauf.** Alle 5 Minuten beendet das Modul Anmeldungen, deren Code seit mehr als 5 Minuten abgelaufen ist. Ebenso Anmeldungen, die länger als 30 Minuten ohne Code warten.
+- **Aufräumen.** Jede Stunde löscht das Modul beendete Anmeldungen, 30 Tage nachdem sie angefordert wurden. Verbindungen bleiben.
 
 Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht nichts von selbst:**
 

@@ -48,7 +48,7 @@ Danach:
 
 Den Link zu Microsoft zeigt i3cm fest an. Er kommt nie von außen. Geben Sie den Code nur auf der Seite von Microsoft ein.
 
-Die Sicht **Verbindungen** zeigt jede Verbindung, die Sie lesen dürfen. Mit dem Profil `connector` sind das vor Kern 0.12 alle Verbindungen des Mandanten, ab Kern 0.12 (geplant) die in den Räumen, an denen Sie es haben. Anmeldungen sehen Sie nur Ihre eigenen; die Verwaltung sieht alle.
+Die Sicht **Verbindungen** zeigt jede Verbindung, die Sie lesen dürfen. Mit dem Profil `connector` sind das vor Kern 0.12 alle Verbindungen des Mandanten, ab Kern 0.12 (geplant) die in den Räumen, an denen Sie es haben. Anmeldungen sehen Sie nur Ihre eigenen; die Verwaltung sieht alle. Beendete Anmeldungen verschwinden nach 30 Tagen.
 
 ### Wo Anmeldung und Code liegen
 

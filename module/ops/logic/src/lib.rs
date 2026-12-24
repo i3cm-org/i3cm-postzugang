@@ -34,6 +34,10 @@ pub const MAX_CODE_MINUTES: i64 = 15;
 pub const EXPIRE_GRACE_MINUTES: i64 = 5;
 /// A sign-in waiting or asking for its code longer than this ends as `abgelaufen`.
 pub const MAX_PENDING_MINUTES: i64 = 30;
+/// Days after `requestedAt` until the schedule deletes a sign-in that has ended.
+pub const KEEP_ENDED_DAYS: i64 = 30;
+/// Sign-ins deleted per run; the whole run has to fit the time limit of an operation.
+pub const DELETE_PER_RUN: usize = 50;
 /// Days a connection must have been `trennen` or `entfernen` before `forceRemove`.
 pub const FORCE_REMOVE_DAYS: i64 = 7;
 /// Code kinds and the link the view shows for them; nothing else is accepted.
@@ -1204,6 +1208,45 @@ pub fn expire_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String
     Ok(json!({ "expired": ended, "skipped": skipped }))
 }
 
+/// Schedule `deleteEndedSignIns`: deletes sign-ins that ended, 30 days after they were asked for;
+/// at most `DELETE_PER_RUN` per run, in one order. It is a schedule of its own because a failed order
+/// aborts the whole run: a sign-in that cannot be deleted (say, somebody holds a lock on it) holds up
+/// the other deletions until it is free, but must not keep sign-ins from expiring.
+pub fn delete_ended_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String> {
+    system_only(host)?;
+    let filter = json!({
+        "where": format!("status in ('fertig', 'abgelaufen', 'abgelehnt', 'abgebrochen') and requestedAt < now() - {KEEP_ENDED_DAYS} days"),
+        "limit": DELETE_PER_RUN,
+    });
+    let mut views = Vec::new();
+    for id in ids(&host.query_as_system(SIGNIN, &filter)?) {
+        let si = host.get_as_system(&id)?;
+        if may_be_deleted(&si, host.now()) {
+            views.push((id, si));
+        }
+    }
+    let deleted: Vec<&String> = views.iter().map(|(id, _)| id).collect();
+    if !deleted.is_empty() {
+        let ops = deleted
+            .iter()
+            .map(|id| json!({ "op": "delete", "id": id }))
+            .collect();
+        host.order_as_system(&guarded(
+            ops,
+            &views.iter().map(|(_, v)| v).collect::<Vec<_>>(),
+        ))?;
+    }
+    Ok(json!({ "deleted": deleted }))
+}
+
+/// Old enough and not frozen (the kernel refuses to delete a frozen object).
+pub fn may_be_deleted(sign_in: &Value, now: DateTime<Utc>) -> bool {
+    sign_in.get("frozen") != Some(&json!(true))
+        && attr(sign_in, SIGNIN, "requestedAt")
+            .and_then(|t| parse_ts(&t))
+            .is_some_and(|t| now - t > Duration::days(KEEP_ENDED_DAYS))
+}
+
 /// Dispatch by operation name.
 pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
     match op {
@@ -1225,6 +1268,7 @@ pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
         "checkWrite" => check_write(host, params),
         "setup" => setup(host, params),
         "expireSignIns" => expire_sign_ins(host, params),
+        "deleteEndedSignIns" => delete_ended_sign_ins(host, params),
         other => Err(error(
             "pz.unknown_operation",
             "no such operation",

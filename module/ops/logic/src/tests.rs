@@ -727,6 +727,75 @@ fn expire_ends_old_sign_ins() {
 }
 
 #[test]
+fn ended_sign_ins_are_deleted_after_30_days() {
+    let m = Mock::new();
+    let (c, old) = started(&m);
+    cancel_sign_in(m.as_("anna"), &json!({ "id": old })).unwrap();
+    let run =
+        |m: &Mock| delete_ended_sign_ins(m.as_("system"), &json!({})).unwrap()["deleted"].clone();
+    // to the minute: at 30 days it stays, after them it goes
+    m.later(KEEP_ENDED_DAYS * 24 * 60);
+    assert_eq!(run(&m), json!([]));
+    let open = sign_in(m.as_("anna"), &json!({ "id": c })).unwrap()["signIn"].clone();
+    m.later(1);
+    assert_eq!(run(&m), json!([old]));
+    // an open sign-in stays, however old; the connection is untouched
+    m.later(KEEP_ENDED_DAYS * 24 * 60 + 1);
+    assert_eq!(run(&m), json!([]));
+    assert_eq!(
+        m.a(open.as_str().unwrap(), SIGNIN, "status"),
+        json!("wartet")
+    );
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("anmeldung"));
+    assert_eq!(
+        eid(&delete_ended_sign_ins(m.as_("anna"), &json!({})).unwrap_err()),
+        "pz.system_only"
+    );
+}
+
+#[test]
+fn every_ended_status_is_deleted() {
+    let m = Mock::new();
+    let (c, done) = connected(&m);
+    let next = |m: &Mock| {
+        let r = sign_in(m.as_("anna"), &json!({ "id": c })).unwrap();
+        r["signIn"].as_str().unwrap().to_string()
+    };
+    let expired = next(&m);
+    m.later(MAX_PENDING_MINUTES + 1);
+    expire_sign_ins(m.as_("system"), &json!({})).unwrap();
+    let refused = next(&m);
+    sign_in_start(m.as_("drone"), &json!({ "id": refused })).unwrap();
+    sign_in_failed(m.as_("drone"), &json!({ "id": refused, "status": "abgelehnt", "error": { "class": "target", "code": "pz.account_mismatch" } })).unwrap();
+    let cancelled = next(&m);
+    cancel_sign_in(m.as_("anna"), &json!({ "id": cancelled })).unwrap();
+    let mut all = vec![done, expired, refused, cancelled];
+    let states: Vec<Value> = all.iter().map(|s| m.a(s, SIGNIN, "status")).collect();
+    assert_eq!(
+        json!(states),
+        json!(["fertig", "abgelaufen", "abgelehnt", "abgebrochen"])
+    );
+    m.later(KEEP_ENDED_DAYS * 24 * 60 + 1);
+    let r = delete_ended_sign_ins(m.as_("system"), &json!({})).unwrap();
+    let mut deleted: Vec<String> = serde_json::from_value(r["deleted"].clone()).unwrap();
+    all.sort();
+    deleted.sort();
+    assert_eq!(deleted, all);
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("verbunden"));
+}
+
+#[test]
+fn a_frozen_sign_in_is_left_out() {
+    let m = Mock::new();
+    let (_, si) = started(&m);
+    m.later(KEEP_ENDED_DAYS * 24 * 60 + 1);
+    let mut view = m.view(&si).unwrap();
+    assert!(may_be_deleted(&view, m.now()));
+    view["frozen"] = json!(true);
+    assert!(!may_be_deleted(&view, m.now()));
+}
+
+#[test]
 fn rate_limit_per_hour() {
     let m = Mock::new();
     let (c, si) = started(&m);

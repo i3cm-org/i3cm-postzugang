@@ -135,6 +135,7 @@ The address of a connection is unique in the tenant and cannot be changed.
 ### What the module checks itself
 
 - **Timeout.** Every 5 minutes the module ends sign-ins whose code expired more than 5 minutes ago. Likewise sign-ins that wait longer than 30 minutes without a code.
+- **Cleanup.** Every hour the module deletes sign-ins that have ended, 30 days after they were asked for. Connections stay.
 
 There is no account check any more. **When a person leaves, nothing happens by itself:**
 

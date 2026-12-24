@@ -419,7 +419,7 @@ Diese Kennungen sieht nur die Drohne. An der Verbindung stehen sie nicht, im Log
 
 Meldet die Drohne einen Fehler ohne Kennung, speichert das Modul `pz.unknown`.
 
-Jeder Aufrufer kann außerdem `pz.unknown_operation` (Operation gibt es nicht) und `pz.system_only` erhalten (die Operationen `setup` und `expireSignIns` führt nur das Modul selbst aus, bei Aktivierung, Update und nach Zeitplan).
+Jeder Aufrufer kann außerdem `pz.unknown_operation` (Operation gibt es nicht) und `pz.system_only` erhalten (die Operationen `setup`, `expireSignIns` und `deleteEndedSignIns` führt nur das Modul selbst aus, bei Aktivierung, Update und nach Zeitplan).
 
 ### Ablage (Meldung an das Modul `mail`)
 
