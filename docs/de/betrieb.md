@@ -213,7 +213,7 @@ Vor dem ersten Umlauf und danach alle 10 Minuten fragt die Drohne den Kern, welc
 | `all profiles are there, working` | Die Prüfung ist zum ersten Mal bestanden, oder wieder nach einem Halt. | – |
 | `halted: pz.profile_missing: …` | Dem Konto fehlen die genannten Profile. Die Drohne meldet nichts an, holt nichts und legt nichts ab. Solange sie noch `postzugang:signer` hat, vergisst sie weiter die Token endender Verbindungen. | Die Verwaltung des Mandanten ordnet das Profil ohne Raum zu. Die Drohne macht ohne Neustart weiter, nach höchstens 10 Minuten. |
 | `halted: pz.auth: …` | Der Kern lehnt das Token der Drohne ab. | Neues Token ablegen und die Drohne neu starten. |
-| `halted: pz.check_failed: …` | Das Konto ist kein Drohnenkonto, oder der Kern nennt dessen Profile nicht. | Konto und Version des Kerns prüfen (0.12.7 oder neuer). |
+| `halted: pz.check_failed: …` | Das Konto ist kein Drohnenkonto, oder der Kern nennt dessen Profile nicht. | Konto und Version des Kerns prüfen (0.12.8 oder neuer). |
 | `check of the profiles: …` | Der Kern hat nicht geantwortet. Es gilt weiter, was vorher galt. | – |
 
 Beim Anhalten holt die Drohne die Token aus `work` zurück und hält die Werkzeuge an. Der Prozess läuft weiter, damit der Zustand im Log steht und nicht in einer Neustartschleife. Die Prüfung sieht die Namen der Profile, nicht die Räume, an denen sie zugeordnet sind.

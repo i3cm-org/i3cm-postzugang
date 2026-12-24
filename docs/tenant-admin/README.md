@@ -14,7 +14,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 ## Prerequisites
 
-- **Kernel 0.12.7 or later.**
+- **Kernel 0.12.8 or later.**
 - **Module `mail` 0.14.** The module `postzugang` requires `base` and `mail`. From 0.15 on `mail` asks for one more right of the drone before it creates the mailbox of a connection; a later version of `postzugang` brings it. `mail` also runs without `postzugang`.
 - **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
 - **Accounts of organisations.** Every mailbox belongs to a Microsoft 365 account of an organisation. Any directory works; renewing tokens of accounts from two directories in the same tool is not yet proven. The drone refuses personal Microsoft accounts.

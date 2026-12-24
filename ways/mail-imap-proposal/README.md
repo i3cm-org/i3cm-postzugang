@@ -2,7 +2,7 @@
 
 The way module for depositing drafts over IMAP. It gives a drone what it needs to put confirmed drafts into the drafts folder of a mailbox: a profile and two lists. It has no types and no code. The deposit itself stays in the module `mail`.
 
-Requires kernel 0.12.7 or later and the modules `base`, `dms` and `mail`. The drone of Postzugang uses it; Postzugang itself does not require it.
+Requires kernel 0.12.8 or later and the modules `base`, `dms` and `mail`. The drone of Postzugang uses it; Postzugang itself does not require it.
 
 | Name | What it is |
 |---|---|

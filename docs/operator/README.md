@@ -171,7 +171,7 @@ Before the first cycle and then every 10 minutes the drone asks the kernel which
 | `all profiles are there, working` | The check passed for the first time, or again after a halt. | – |
 | `halted: pz.profile_missing: …` | The account lacks the named profiles. The drone signs in, fetches and deposits nothing. As long as it still holds `postzugang:signer`, it goes on dropping the tokens of connections that end. | The tenant administrators assign the profile without a room. The drone goes on without a restart, after 10 minutes at most. |
 | `halted: pz.auth: …` | The kernel refuses the token of the drone. | Store a new token and restart the drone. |
-| `halted: pz.check_failed: …` | The account is not a drone account, or the kernel does not name its profiles. | Check the account and the version of the kernel (0.12.7 or later). |
+| `halted: pz.check_failed: …` | The account is not a drone account, or the kernel does not name its profiles. | Check the account and the version of the kernel (0.12.8 or later). |
 | `check of the profiles: …` | The kernel did not answer. What held before goes on. | – |
 
 When it halts, the drone retrieves the tokens from `work` and stops the tools. The process keeps running, so the state is visible in the log and not in a restart loop. The check sees the names of the profiles, not the rooms at which they are assigned.

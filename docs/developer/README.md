@@ -41,7 +41,7 @@ holds the tokens and reports every change of state through operations of the mod
 | `mail` | Holds one mailbox (`mail:Mailbox`) per connection with the fetched mails, and the deposit orders. The drone calls its operations `createConnectionMailbox`, `import`, `depositJob`, `deposited` and `draftsFolderFound`, and reads the mailboxes. |
 | `mail-imap-proposal` (not required) | The way module of the drone that deposits: the profile `depositor` and the lists `readyToDeposit` and `mailboxesWithoutDraftsFolder`. See [its README](../../ways/mail-imap-proposal/README.md). |
 
-`module.ts` declares `requires: ["base", "mail"]` and `minKernel: "0.12.7"`. `mail` does not depend on `postzugang`: it reads
+`module.ts` declares `requires: ["base", "mail"]` and `minKernel: "0.12.8"`. `mail` does not depend on `postzugang`: it reads
 a connection as a plain object by its id, and the connection stores the id of the mailbox as a
 plain string.
 

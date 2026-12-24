@@ -7,7 +7,7 @@ import type { FilterDef, ProfileDef } from "@i3cm/lib";
  * work room `mail-work/imap-proposal`, where `mail` puts every queued deposit of this way and every
  * mailbox the drone reaches.
  */
-export const module = { name: "mail-imap-proposal", requires: ["base", "dms", "mail"], version: "0.1.0", minKernel: "0.12.7" };
+export const module = { name: "mail-imap-proposal", requires: ["base", "dms", "mail"], version: "0.1.0", minKernel: "0.12.8" };
 export const rooms: string[] = [];
 
 export const profiles: ProfileDef[] = [
