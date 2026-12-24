@@ -368,6 +368,10 @@ fn needs_sign_in(status: &str) -> bool {
     matches!(status, "abgelaufen" | "fehler")
 }
 
+fn is_frozen(view: &Value) -> bool {
+    view.get("frozen") == Some(&json!(true))
+}
+
 /// Attaches a facet with these values, or writes them when it is there.
 fn facet_op(view: &Value, id: &str, t: &str, values: Value) -> Value {
     if part(view, t).is_some() {
@@ -1436,7 +1440,7 @@ pub fn alive(host: &dyn Host, params: &Value) -> Result<Value, String> {
         let Ok(v) = get_typed(host, id, CONNECTION) else {
             continue;
         };
-        if status(&v, CONNECTION) != "verbunden" || noted.contains(&id) {
+        if status(&v, CONNECTION) != "verbunden" || is_frozen(&v) || noted.contains(&id) {
             continue;
         }
         ops.push(facet_op(&v, id, FETCH_CHECK, json!({ "okAt": ts(now) })));
@@ -1593,7 +1597,11 @@ fn take_over(host: &dyn Host, id: &str, now: &str) -> Result<(), String> {
             ops.extend(forget_ops(&v, id, then, &since));
         }
         _ if expired(&v) => ops.extend(task_ops(host, &v, id)?),
-        "verbunden" if part(&v, FETCH_CHECK).is_none() => {
+        // also while a new sign-in runs: it may be cancelled
+        st if (st == "verbunden" || st == "anmeldung" && back_to_before(&v) == "verbunden")
+            && part(&v, FETCH_CHECK).is_none()
+            && !is_frozen(&v) =>
+        {
             ops.push(facet_op(&v, id, FETCH_CHECK, json!({ "okAt": now })));
         }
         _ => {}
@@ -1756,7 +1764,10 @@ pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String>
     if now - back < limit {
         return Ok(json!({ "failed": failed }));
     }
-    let mut after: Option<String> = None;
+    // entries of disconnected mailboxes and known failures stay old: a run that does not get through
+    // leaves its place to the next one, so nobody is hidden behind them
+    let place = attr(&cfg, DRONE_CHECK, "checkedAfter");
+    let mut after = place.clone();
     'pages: for _ in 0..TASK_PAGES {
         let mut filter =
             json!({ "where": format!("okAt <= now() - {STILL_HOURS} hours"), "limit": 100 });
@@ -1770,7 +1781,7 @@ pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String>
             if !still
                 || status(&v, CONNECTION) != "verbunden"
                 || part(&v, FETCH_FAILURE).is_some()
-                || v.get("frozen") == Some(&json!(true))
+                || is_frozen(&v)
             {
                 continue;
             }
@@ -1786,6 +1797,10 @@ pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String>
         if after.is_none() {
             break;
         }
+    }
+    if after != place {
+        let op = facet_op(&cfg, cfg_id, DRONE_CHECK, json!({ "checkedAfter": after }));
+        host.order_as_system(&json!([op]))?;
     }
     Ok(json!({ "failed": failed }))
 }

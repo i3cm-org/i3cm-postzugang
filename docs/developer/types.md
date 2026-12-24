@@ -102,6 +102,7 @@ six hours as a failure.
 | `FetchCheck` | a connection, from its first sign-in on | `okAt` | when the drone last said that fetching is in order, or the last sign-in |
 | `DroneCheck` | the settings | `contactAt` | the last word of the drone |
 | | | `backAt` | when it came back after a silence of at least three hours, or was named with `setDrone` |
+| | | `checkedAfter` | where the next run of `checkFetching` goes on, when the last one did not get through |
 
 A silent drone is one failure, on the settings, not one per connection. After its return the
 connections get six hours before they count again. The failure stays in the list until somebody retries

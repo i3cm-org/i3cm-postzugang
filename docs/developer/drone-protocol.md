@@ -51,7 +51,7 @@ Then it repeats a cycle every `PZ_POLL` seconds (default 15):
 | 3. Deposit | Find drafts folders, then work one deposit order. | [Deposit](#deposit-orders) |
 | 4. Mailboxes | Confirmed entries without mailbox: have `mail` create it. | `mail:createConnectionMailbox`, `mailboxCreated` |
 | 5. Fetch | A slice of at most 30 seconds across all connections. | `mail:import`, `importState` |
-| 6. Sign of life | About once an hour, and as soon as a connection recovers: name the connections whose fetching is in order. A refused message is no trouble here. While paused, every connection counts as in order. After an error it waits 5 minutes. | `alive` |
+| 6. Sign of life | About once an hour, and as soon as a connection recovers after a reported error: first a call without connections, then those with a successful fetch since the last word. If the kernel refuses a call (4xx), each connection of it is named alone. A refused message is no trouble here. While paused, every connection counts as in order. After an error it waits 5 minutes. | `alive` |
 | 7. Housekeeping | Retrieve renewed tokens every 30 minutes; stop `work` when idle (`PZ_IDLE_MINUTES`, default 20); inject collected entries at most every 5 minutes; stop orphaned runs in both tools. | runner only |
 | 8. Reconcile | At the first cycle and then hourly. | [Reconciliation](#reconciliation) |
 

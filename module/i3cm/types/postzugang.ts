@@ -106,10 +106,12 @@ export class Config {
 /**
  * Watches the drone as a whole, on the settings: a drone that is silent for six hours is one failure
  * and not one per connection. `contactAt`: its last word; `backAt`: when it came back after a
- * silence, from then on the connections are watched again.
+ * silence, from then on the connections are watched again. `checkedAfter`: where the next run of
+ * `checkFetching` goes on, when the last one did not get through.
  */
 @ns("postzugang") @requires(Config) @noFreeze @retries(1) @failureContext("fetch")
 export class DroneCheck {
   contactAt!: DateTime;
   backAt?: DateTime;
+  checkedAfter?: string;
 }

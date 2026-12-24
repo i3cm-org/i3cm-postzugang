@@ -388,7 +388,7 @@ The drone calls it about once an hour, also without connections. It names at mos
 
 State change: `contactAt = now` on the settings, unless that was less than 10 minutes ago; with
 `backAt = now` after a silence of at least three hours. `okAt = now` on every connection named that is
-`verbunden`; others are left out without an error. See
+`verbunden` and not frozen; others are left out without an error. See
 [`FetchCheck` and `DroneCheck`](types.md#fetchcheck-and-dronecheck).
 
 Answer: `{"connections": [<ids noted>]}`.
@@ -405,7 +405,7 @@ The carrier `postzugang:system` passes. Every other identity, administrators inc
 The task on a connection is the exception. An `update` passes that writes only `tasks:Task`, and of it
 only `status`, `description`, `waitingFor`, `due`, `dueDate`, `deferredTo`, `followUpAt`, `plannedAt`,
 `doneAt`, `advancedAt` and `escalatedAt`; the kernel then checks the right to write `tasks:Task`. The
-hook also runs on `attach` and `detach` at a connection and refuses types of `tasks` (also
+hook also runs on `attach` and `detach` at a connection and at the settings and refuses types of `tasks` (also
 `tasks:Deadline`) and `postzugang` there. It does not see links between tasks. Taking `ForgetToken` off,
 which is what "discard" in the failure list does, answers `pz.token_not_dropped` (409); taking
 `FetchCheck` or `DroneCheck` off answers `pz.still_watched` (409). The failure types of the module pass:
@@ -425,8 +425,8 @@ and the kernel calls it again with this `state`. A section that runs twice does 
    with a new sign-in running, gets the task ["sign in again"](types.md#task-sign-in-again); one it
    already carries is put in order as [`checkTasks`](#schedule-checktasks) does. A connection in
    `trennen` or `entfernen` (before 0.5.0) becomes `getrennt` with [`ForgetToken`](types.md#forgettoken);
-   `requestedAt` is the time it got that status. A connection in `verbunden` without `FetchCheck` gets
-   one, with `okAt = now`.
+   `requestedAt` is the time it got that status. A connection in `verbunden`, also
+   one with a new sign-in running, that is not frozen and has no `FetchCheck` gets one, with `okAt = now`.
 2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
    there. A space without a person or a room, or of a deactivated account, is counted as skipped.
 3. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
@@ -492,7 +492,8 @@ connection in `verbunden` it does nothing. It reports with the kernel's `fail` a
 
 A connection in another status waits for a person and has a [task](types.md#task-sign-in-again)
 instead. What is in the list already, frozen, or locked by somebody is left out. One run looks at the
-first 500 and reports at most 50. A failure counts at once, also when the run fails afterwards.
+next 500 with an old `okAt` and reports at most 50; where it stops, the next one goes on
+(`checkedAfter`). A failure counts at once, also when the run fails afterwards.
 
 Answer: `{"failed": [<ids>]}`.
 

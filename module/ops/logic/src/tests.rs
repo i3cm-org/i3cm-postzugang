@@ -31,6 +31,8 @@ struct Mock {
     assigned: RefCell<Vec<Value>>,
     /// failed attempts reported, as (object, request)
     failed: RefCell<Vec<(String, Value)>>,
+    /// objects somebody else holds a lock on, for `fail`
+    held: RefCell<Vec<String>>,
 }
 
 /// Reverse end names of the references the module uses.
@@ -70,6 +72,7 @@ impl Mock {
             connectors: RefCell::new(Vec::new()),
             assigned: RefCell::new(Vec::new()),
             failed: RefCell::new(Vec::new()),
+            held: RefCell::new(Vec::new()),
         };
         m.put("r1", "root", ROOM, json!({ "name": "Buchhaltung" }));
         m.put("r2", "root", ROOM, json!({ "name": "Verein" }));
@@ -223,6 +226,15 @@ impl Host for Mock {
                 if w.starts_with("status in")
                     && !allowed.contains(&p.get("status").and_then(Value::as_str).unwrap_or(""))
                 {
+                    continue;
+                }
+            }
+            if let Some(w) = filter.get("where").and_then(Value::as_str)
+                && w.starts_with("okAt")
+            {
+                assert_eq!(w, "okAt <= now() - 6 hours");
+                let at = p.get("okAt").and_then(Value::as_str).and_then(parse_ts);
+                if at.is_none_or(|t| *self.now.borrow() - t < Duration::hours(6)) {
                     continue;
                 }
             }
@@ -410,6 +422,9 @@ impl Host for Mock {
     /// Every type checked here has one attempt or reports `final`: the failure is there at once.
     fn fail_as_system(&self, id: &str, request: &Value) -> Result<Value, String> {
         let t = request["type"].as_str().unwrap();
+        if self.held.borrow().iter().any(|h| h == id) {
+            return Err(error_status("lock.held", "held", json!({}), 409));
+        }
         let mut objs = self.objs.borrow_mut();
         let o = objs.get_mut(id).ok_or("object.not_found")?;
         assert!(o.parts.contains_key(t), "failure.not_attached");
@@ -1015,6 +1030,53 @@ fn a_connection_waiting_for_a_person_is_no_standstill() {
         beat(&m, json!([]));
     }
     assert_eq!(still(&m), json!([]));
+}
+
+#[test]
+fn old_entries_hide_nobody_and_a_lock_is_waited_for() {
+    let m = Mock::new();
+    run_setup(&m);
+    let (c, _) = connected(&m);
+    beat(&m, json!([c]));
+    // more disconnected mailboxes than one run looks at, all before `c`
+    let old = json!({ "okAt": "2026-01-01T00:00:00Z" });
+    for i in 0..520 {
+        let id = format!("a{i:03}");
+        assert!(id < c);
+        m.put(&id, "r1", CONNECTION, json!({ "status": "getrennt" }));
+        let mut objs = m.objs.borrow_mut();
+        let parts = &mut objs.get_mut(&id).unwrap().parts;
+        parts.insert(FETCH_CHECK.into(), old.as_object().unwrap().clone());
+    }
+    for _ in 0..6 {
+        m.later(60);
+        beat(&m, json!([]));
+    }
+    assert_eq!(still(&m), json!([]));
+    assert_ne!(m.a("cfg", DRONE_CHECK, "checkedAfter"), Value::Null);
+    // the second run gets to `c`, which somebody holds just now
+    m.held.borrow_mut().push(c.clone());
+    assert_eq!(still(&m), json!([]));
+    assert_eq!(m.a("cfg", DRONE_CHECK, "checkedAfter"), Value::Null);
+    m.held.borrow_mut().clear();
+    assert_eq!(still(&m), json!([]));
+    assert_eq!(still(&m), json!([c]));
+}
+
+#[test]
+fn an_update_during_a_sign_in_starts_the_watch() {
+    let m = Mock::new();
+    run_setup(&m);
+    let (c, _) = connected(&m);
+    sign_in(m.as_("anna"), &json!({ "id": c })).unwrap();
+    m.objs
+        .borrow_mut()
+        .get_mut(&c)
+        .unwrap()
+        .parts
+        .remove(FETCH_CHECK);
+    run_setup(&m);
+    assert_ne!(m.a(&c, FETCH_CHECK, "okAt"), Value::Null);
 }
 
 #[test]

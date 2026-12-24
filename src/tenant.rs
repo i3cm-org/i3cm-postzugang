@@ -78,8 +78,8 @@ pub struct FetchCtl {
     reported: HashMap<String, String>,
     /// seit wann das Holen einer Verbindung an Netz oder Kern scheitert
     infra_since: HashMap<String, Instant>,
-    /// Verbindungen, deren Holen zuletzt in Ordnung war
-    fine: std::collections::HashSet<String>,
+    /// wann das Holen einer Verbindung zuletzt in Ordnung war
+    fine: HashMap<String, Instant>,
     /// wann der Kern das zuletzt erfuhr
     told: HashMap<String, Instant>,
     /// letztes Lebenszeichen, das ankam; und frühestens das nächste nach einem Fehlschlag
@@ -96,6 +96,16 @@ const FETCH_IDLE: Duration = Duration::from_secs(5 * 60);
 const ALIVE_EVERY: Duration = Duration::from_secs(60 * 60);
 /// So viele Verbindungen nennt sie je Aufruf.
 const ALIVE_MAX: usize = 50;
+/// Ist eine Meldung fällig? Nur nach einem Erfolg seit der letzten: Bleibt das Holen an
+/// irgendeiner Stelle stecken, hört die Meldung von selbst auf.
+fn word_due(fine: Option<Instant>, told: Option<Instant>, now: Instant) -> bool {
+    match (fine, told) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(f), Some(t)) => f > t && now.duration_since(t) >= ALIVE_EVERY,
+    }
+}
+
 /// Nach einem Fehler, der den Durchgang beendet.
 const FETCH_AFTER_ERROR: Duration = Duration::from_secs(60 * 60);
 
@@ -1226,7 +1236,8 @@ impl Tenant {
         // eine abgewiesene Mail hält die übrigen nicht auf: das ist kein Stillstand
         self.note_fetch(
             c,
-            state != "fehler" || error.as_deref() == Some("pz.import_refused"),
+            state != "fehler"
+                || error.as_deref() == Some("pz.import_refused") && p.folder_errors == 0,
         );
         self.report_import(c, state, error.as_deref(), log);
         next
@@ -1237,7 +1248,7 @@ impl Tenant {
     fn note_fetch(&self, c: &str, fine: bool) {
         let mut f = self.fetch.lock().unwrap_or_else(|p| p.into_inner());
         if fine {
-            f.fine.insert(c.to_string());
+            f.fine.insert(c.to_string(), Instant::now());
         } else {
             f.fine.remove(c);
             f.told.remove(c);
@@ -1257,44 +1268,60 @@ impl Tenant {
             .filter(|e| e.confirmed)
             .map(|e| e.connection.clone())
             .collect();
-        let old = |t: Option<&Instant>| t.is_none_or(|t| t.elapsed() >= ALIVE_EVERY);
+        let now = Instant::now();
         let due: Vec<String> = {
             let mut f = self.fetch.lock().unwrap_or_else(|p| p.into_inner());
-            if f.alive_after.is_some_and(|t| Instant::now() < t) {
+            if f.alive_after.is_some_and(|t| now < t) {
                 return;
             }
             f.told.retain(|c, _| entries.contains(c));
-            f.fine.retain(|c| entries.contains(c));
+            f.fine.retain(|c, _| entries.contains(c));
             let due: Vec<String> = entries
                 .into_iter()
-                .filter(|c| (paused || f.fine.contains(c)) && old(f.told.get(c)))
+                .filter(|c| {
+                    let fine = if paused {
+                        Some(now)
+                    } else {
+                        f.fine.get(c).copied()
+                    };
+                    word_due(fine, f.told.get(c).copied(), now)
+                })
                 .collect();
-            if due.is_empty() && !old(f.contact.as_ref()) {
+            if due.is_empty() && !word_due(Some(now), f.contact, now) {
                 return;
             }
             due
         };
-        let mut calls: Vec<Vec<String>> = due.chunks(ALIVE_MAX).map(<[String]>::to_vec).collect();
-        if calls.is_empty() {
-            calls.push(Vec::new());
+        // zuerst nur „ich bin da“: das darf an keiner Verbindung scheitern
+        let first = self.op("alive", json!({"connections": []}));
+        {
+            let mut f = self.fetch.lock().unwrap_or_else(|p| p.into_inner());
+            match first {
+                Ok(_) => f.contact = Some(Instant::now()),
+                Err(e) => {
+                    f.alive_after = Some(Instant::now() + FETCH_IDLE);
+                    log.push(format!("Lebenszeichen: {e}"));
+                    return;
+                }
+            }
         }
+        let mut calls: Vec<Vec<String>> = due.chunks(ALIVE_MAX).map(<[String]>::to_vec).collect();
         while let Some(some) = calls.pop() {
             let r = self.op("alive", json!({"connections": some}));
             let mut f = self.fetch.lock().unwrap_or_else(|p| p.into_inner());
             match r {
-                Ok(_) => {
-                    f.contact = Some(Instant::now());
-                    f.told.extend(some.into_iter().map(|c| (c, Instant::now())));
-                }
-                // eine gesperrte Verbindung hält die anderen nicht auf
-                Err(e) if some.len() > 1 && e.contains("lock.held") => {
-                    calls.extend(some.into_iter().map(|c| vec![c]));
-                }
+                Ok(_) => f.told.extend(some.into_iter().map(|c| (c, Instant::now()))),
                 Err(e) => {
+                    // 4xx: der Kern lehnt eine der Verbindungen ab (gesperrt, eingefroren); sie hält
+                    // die anderen nicht auf. Alles andere gilt auch für die übrigen Aufrufe.
+                    let refused = e.starts_with("Kern 4") && !e.starts_with("Kern 429");
+                    if refused && some.len() > 1 {
+                        calls.extend(some.into_iter().map(|c| vec![c]));
+                        continue;
+                    }
                     f.alive_after = Some(Instant::now() + FETCH_IDLE);
-                    log.push(format!("Lebenszeichen: {e}"));
-                    // ein Fehler des Kerns gilt auch für die übrigen Aufrufe
-                    if !e.contains("lock.held") {
+                    log.push(format!("Lebenszeichen {}: {e}", some.join(", ")));
+                    if !refused {
                         return;
                     }
                 }
@@ -2108,8 +2135,17 @@ mod tests {
         let calls: Arc<Mutex<Vec<String>>> = Default::default();
         let seen = calls.clone();
         std::thread::spawn(move || {
-            for r in server.incoming_requests() {
+            for mut r in server.incoming_requests() {
                 let path = r.url().split('?').next().unwrap_or("").to_string();
+                let mut body = String::new();
+                let _ = r.as_reader().read_to_string(&mut body);
+                // one connection the kernel refuses to write
+                if path.ends_with("/ops/alive") && body.contains("c-frozen") {
+                    seen.lock().unwrap().push(format!("refused {path}"));
+                    let no = json!({"error_id": "object.frozen"}).to_string();
+                    let _ = r.respond(tiny_http::Response::from_string(no).with_status_code(409));
+                    continue;
+                }
                 let answer = match path.as_str() {
                     "/v1/drones/me" => json!({
                         "profiles": *profiles.lock().unwrap(),
@@ -2352,7 +2388,9 @@ mod tests {
         let mut mail = entry();
         mail.confirmed = true;
         mail.mailbox = Some("mb1".into());
-        t.store.lock().unwrap().entries.push(mail);
+        let mut frozen = mail.clone();
+        frozen.connection = "c-frozen".into();
+        t.store.lock().unwrap().entries.extend([mail, frozen]);
         let before = turns();
         let told = || t.fetch.lock().unwrap().told.contains_key("c1");
         assert!(!told());
@@ -2361,6 +2399,9 @@ mod tests {
         // the kernel learns that this rest is on purpose
         let alive = "POST /v1/modules/postzugang/ops/alive";
         assert!(k.iter().any(|p| p == alive) && told(), "{k:?}");
+        // one that is refused holds up neither the others nor the sign of life
+        assert!(!t.fetch.lock().unwrap().told.contains_key("c-frozen"));
+        assert!(t.fetch.lock().unwrap().contact.is_some());
         // and not in every cycle
         assert!(!cycle(&mut c).iter().any(|p| p == alive));
         assert_eq!((c.failed, &c.gate), (0, &Gate::Paused));
@@ -2374,10 +2415,25 @@ mod tests {
         let k = cycle(&mut c);
         assert_eq!(locks(&k), 1, "{k:?}");
         assert_eq!(turns(), before + 1);
+        // the fetch did not get anywhere: that is no success to tell the kernel
+        assert!(t.fetch.lock().unwrap().fine.is_empty());
         // taken away again: halted
         *profiles.lock().unwrap() = vec![gate::SIGNER, gate::FETCHER];
         assert_eq!(cycle(&mut c), ["GET /v1/drones/me", lists]);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn only_a_new_success_is_told() {
+        let t0 = Instant::now();
+        let at = |minutes: u64| t0 + Duration::from_secs(minutes * 60);
+        assert!(!word_due(None, None, at(0)));
+        assert!(word_due(Some(at(0)), None, at(0)));
+        // about once an hour
+        assert!(!word_due(Some(at(55)), Some(at(0)), at(59)));
+        assert!(word_due(Some(at(55)), Some(at(0)), at(60)));
+        // stuck since the last word, however long: nothing more is said
+        assert!(!word_due(Some(at(0)), Some(at(1)), at(600)));
     }
 
     #[test]
