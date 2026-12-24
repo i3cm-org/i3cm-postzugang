@@ -368,7 +368,7 @@ fn forget_ops(view: &Value, id: &str, then: &str, now: &str) -> Vec<Value> {
         return vec![json!({ "op": "update", "id": id, "types": { FORGET: { "then": then } } })];
     }
     vec![
-        json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "getrennt", "statusAt": now } } }),
+        json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "getrennt", "statusAt": now, "revokeHint": false } } }),
         json!({ "op": "attach", "id": id, "type": FORGET, "values": { "requestedAt": now, "then": then } }),
     ]
 }
@@ -1506,7 +1506,7 @@ fn take_over(host: &dyn Host, id: &str, now: &str) -> Result<(), String> {
 }
 
 /// Schedule `checkTasks`: puts the tasks of connections in order, at most `TASKS_PER_RUN` per run.
-/// Each has an order of its own; one that somebody else is writing waits for the next run. First those whose token the drone has not dropped for a day, then the expired ones:
+/// One that cannot be written fails the whole run, and the next one starts again. First those whose token the drone has not dropped for a day, then the expired ones:
 /// people leave and tasks are closed by hand after the connection expired.
 pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     system_only(host)?;
@@ -1543,13 +1543,8 @@ pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
                 if ops.is_empty() {
                     continue;
                 }
-                match host.order_as_system(&guarded(ops, &[&v])) {
-                    Ok(_) => changed.push(id),
-                    Err(e) if is_error(&e, "lock.held") || is_error(&e, "version.changed") => {
-                        continue;
-                    }
-                    Err(e) => return Err(e),
-                }
+                host.order_as_system(&guarded(ops, &[&v]))?;
+                changed.push(id);
                 if changed.len() == TASKS_PER_RUN {
                     break 'sources;
                 }

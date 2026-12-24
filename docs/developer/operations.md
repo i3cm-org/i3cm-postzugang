@@ -453,8 +453,9 @@ their task ["sign in again"](types.md#task-sign-in-again) in order:
   the mailbox. If that account is not active either, it gets the role `postzugang:processOwner`,
   unless it has subtasks or belongs to a series: `tasks` refuses a role there.
 
-One run looks at the first 500 of each kind and changes at most 20, each in an order of its own. One
-that somebody else is writing or has locked waits for the next run. Frozen connections stay.
+One run looks at the first 500 of each kind and changes at most 20. If one of
+them cannot be written, for example because somebody holds a lock on it, the whole run fails and the
+next one starts from the beginning. Frozen connections stay.
 
 Answer: `{"changed": [<ids>]}`.
 

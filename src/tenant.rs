@@ -910,12 +910,19 @@ impl Tenant {
         }
         // der Eintrag ist schon fort; ohne ihn hielte der nächste Versuch das Werkzeug nicht an
         if failed.iter().any(|(_, step, _)| step.contains("still in")) {
-            if let Err(e) = self.stop_work(w, false) {
-                log.push(format!("Trennen: {e}"));
+            let force = w.forget_fetch_fails >= 3;
+            match self.stop_work(w, force) {
+                Ok(()) => w.forget_fetch_fails = 0,
+                Err(e) => {
+                    w.forget_fetch_fails += 1;
+                    log.push(format!("Trennen: {e}"));
+                }
             }
         }
-        // 4. die übrigen starten beim nächsten Auftrag
-        w.dirty = false;
+        // 4. angehalten: die übrigen starten beim nächsten Auftrag
+        if !w.alive.load(Ordering::SeqCst) {
+            w.dirty = false;
+        }
         failed
     }
 
@@ -1862,7 +1869,11 @@ impl Tenant {
         }
         match &c.gate {
             Gate::Ready | Gate::Paused => {}
-            Gate::Halted { forget: true, .. } => return self.forget_pending(false, log),
+            Gate::Halted {
+                forget: true,
+                paused,
+                ..
+            } => return self.forget_pending(*paused, log),
             Gate::Halted { .. } | Gate::Unknown(_) => return,
         }
         let paused = c.gate == Gate::Paused;

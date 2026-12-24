@@ -834,6 +834,8 @@ fn a_token_not_dropped_for_a_day_is_a_task_until_the_drone_reports() {
     let m = Mock::new();
     let (c, _) = connected(&m);
     disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
+    // the page shows by this that the token is still there
+    assert_eq!(m.a(&c, CONNECTION, "revokeHint"), json!(false));
     m.later(23 * 60);
     check_tasks(m.as_("system"), &json!({})).unwrap();
     assert!(task(&m, &c).is_none());

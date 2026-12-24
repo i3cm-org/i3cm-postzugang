@@ -203,9 +203,9 @@ class Refresh extends I3cmElement {
     if (id && wanted.includes(attr(this, "status"))) this.again(id);
   }
 
-  protected again(id: string): void {
-    const first = Refresh.started.get(id) ?? Date.now();
-    Refresh.started.set(id, first);
+  protected again(id: string, key = id): void {
+    const first = Refresh.started.get(key) ?? Date.now();
+    Refresh.started.set(key, first);
     if (Date.now() - first > 20 * 60 * 1000) return;
     this.timer = setTimeout(() => {
       this.timer = null;
@@ -227,25 +227,17 @@ class Refresh extends I3cmElement {
 customElements.define("postzugang-refresh", Refresh);
 
 /**
- * <postzugang-forgetting>…</postzugang-forgetting>: shows its content while the shown connection
- * carries `postzugang:ForgetToken` (an aspect has no path to it), and shows the node again until
- * the drone has dropped the token, with the limits of <postzugang-refresh>.
+ * <postzugang-forgetting>…</postzugang-forgetting>: shows its content while the drone still has to
+ * drop the token of the shown connection (`revokeHint` is false until then and true afterwards), and
+ * shows the node again meanwhile, with the limits of <postzugang-refresh>.
  */
 class Forgetting extends Refresh {
   override update(): void {
     this.stop();
-    this.hidden = true;
     const id = String(this.context?.id ?? "");
-    if (!id || !this.api || attr(this, "status") !== "getrennt") return;
-    void this.api(`/v1/objects/${encodeURIComponent(id)}`)
-      .then((r) => r.json())
-      .then((v: { parts?: { type: string }[] }) => {
-        if (!this.isConnected || String(this.context?.id ?? "") !== id) return;
-        if (!v.parts?.some((p) => p.type === "postzugang:ForgetToken")) return;
-        this.hidden = false;
-        this.again(id);
-      })
-      .catch(() => undefined);
+    this.hidden = !id || attr(this, "status") !== "getrennt" || attr(this, "revokeHint") !== "false";
+    // counted apart from a sign-in shown before
+    if (!this.hidden) this.again(id, `forget ${id}`);
   }
 }
 

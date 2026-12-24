@@ -166,7 +166,8 @@ sign-in.
 The drone lists `@postzugang:tokensToForget`. If there is work, it takes a lock by this filter (at most
 50 connections per cycle, 10 minutes). The kernel gives a paused drone no lock by filter; during a pause
 it therefore locks the listed connections by id and keeps the waiting time after a failed attempt itself
-(60 s, doubled, at most 1 hour). For the connections it gets:
+(60 s, doubled, at most 1 hour). Such a lock also takes connections with an open failure, so during a
+pause it tries those once an hour. For the connections it gets:
 
 1. If one of them has an entry and `work` runs, the drone retrieves renewed tokens and stops
    `work`. If retrieving fails, it waits for the next cycle; after three failed cycles it stops
