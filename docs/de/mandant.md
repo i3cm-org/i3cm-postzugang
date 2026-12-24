@@ -15,7 +15,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 ## Voraussetzungen
 
 - **Kern 0.12.7 oder neuer.**
-- **Modul `mail` 0.14 oder 0.15.** Das Modul `postzugang` verlangt `base` und `mail`. `mail` 0.16 fragt nach einem weiteren Recht der Drohne, bevor es das Postfach einer Verbindung anlegt; eine spätere Fassung von `postzugang` bringt es mit. `mail` läuft auch ohne `postzugang`.
+- **Modul `mail` 0.14.** Das Modul `postzugang` verlangt `base` und `mail`. Ab 0.15 fragt `mail` nach einem weiteren Recht der Drohne, bevor es das Postfach einer Verbindung anlegt; eine spätere Fassung von `postzugang` bringt es mit. `mail` läuft auch ohne `postzugang`.
 - **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
 - **Konten von Organisationen.** Jedes Postfach gehört zu einem Microsoft-365-Konto einer Organisation. Das Verzeichnis ist beliebig. Private Microsoft-Konten lehnt die Drohne ab.
 - **Unterstützte Adressen.** Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen).

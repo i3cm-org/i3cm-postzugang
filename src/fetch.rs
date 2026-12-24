@@ -504,7 +504,19 @@ fn import_one(imp: &dyn Importer, key: &str, mailbox: &str, folder: &str, m: &Fe
     if let Some(r) = m.internal_date.as_deref().and_then(internaldate_rfc3339) {
         body["receivedAt"] = json!(r);
     }
-    match imp.import(&body, key) {
+    let answer = match imp.import(&body, key) {
+        // The key was used before with another ticket: progress or ticket got lost. That does not say
+        // the import succeeded; a key also stays behind when the kernel broke off. The ticket is
+        // still good: ask once more under a key of its own and let mail decide. The key comes from
+        // the ticket, so a repetition with the same ticket is the same call.
+        Err(KernError::Refused(id, _)) if id == "idempotency.conflict" => {
+            let sum = Sha256::digest(ticket.as_bytes());
+            let own: String = sum[..8].iter().map(|b| format!("{b:02x}")).collect();
+            imp.import(&body, &format!("{key}-t{own}"))
+        }
+        other => other,
+    };
+    match answer {
         Ok(v) => {
             let v = v.get("result").unwrap_or(&v);
             if v.get("duplicateOf").is_some_and(|d| !d.is_null())
@@ -519,10 +531,7 @@ fn import_one(imp: &dyn Importer, key: &str, mailbox: &str, folder: &str, m: &Fe
         Err(KernError::Auth(e)) => Outcome::Stop(e),
         Err(KernError::Refused(id, params)) => {
             imp.release(&ticket);
-            // the kernel keeps a key only after a success, and the key names this very message: a conflict
-            // says that it was taken before and that the drone no longer knew (progress lost)
             if id == "mail.duplicate"
-                || id == "idempotency.conflict"
                 || (id == "integrity.not_unique"
                     && params.get("attribute").and_then(Value::as_str) == Some("contentHash"))
             {
@@ -1278,9 +1287,7 @@ mod tests {
         assert_eq!(kind(PAUSED), "infra");
         // an uncut mail is stored; the cutting drone goes on with it
         assert_eq!(kind(""), "imported");
-        for id in ["mail.duplicate", "idempotency.conflict"] {
-            assert_eq!(kind(id), "duplicate", "{id}");
-        }
+        assert_eq!(kind("mail.duplicate"), "duplicate");
         for id in [
             "mail.bad_params",
             "mail.too_large",
@@ -1301,6 +1308,52 @@ mod tests {
         for id in ["ticket.invalid", "module.timeout", "x.y"] {
             assert_eq!(kind(id), "failed", "{id}");
         }
+    }
+
+    /// The first key was used before; what the import under another key answers is up to mail.
+    struct UsedKey(std::cell::RefCell<Vec<String>>, Option<&'static str>);
+    impl Importer for UsedKey {
+        fn upload(&self, _: &[u8], _: &str) -> Result<String, KernError> {
+            Ok("tk_9".into())
+        }
+        fn import(&self, _: &Value, key: &str) -> Result<Value, KernError> {
+            self.0.borrow_mut().push(key.into());
+            match (key, self.1) {
+                ("k", _) => Err(KernError::Refused(
+                    "idempotency.conflict".into(),
+                    Value::Null,
+                )),
+                (_, Some(id)) => Err(KernError::Refused(id.into(), Value::Null)),
+                _ => Ok(json!({"mail": "x"})),
+            }
+        }
+        fn release(&self, _: &str) {}
+    }
+
+    #[test]
+    fn a_used_key_is_no_proof_that_the_mail_is_there() {
+        let m = Fetched {
+            raw: b"Subject: x".to_vec(),
+            internal_date: None,
+            flags: vec![],
+        };
+        // not there: it is stored now
+        let k = UsedKey(Default::default(), None);
+        assert!(matches!(
+            import_one(&k, "k", "mb", "INBOX", &m),
+            Outcome::Imported
+        ));
+        let _ = import_one(&k, "k", "mb", "INBOX", &m);
+        let keys = k.0.borrow();
+        assert_eq!(keys.len(), 4);
+        // the same ticket gives the same key, and the key does not show the ticket
+        assert!(keys[1].starts_with("k-t") && keys[1] == keys[3] && !keys[1].contains("tk_9"));
+        // there already: mail says so
+        let k = UsedKey(Default::default(), Some("mail.duplicate"));
+        assert!(matches!(
+            import_one(&k, "k", "mb", "INBOX", &m),
+            Outcome::Duplicate
+        ));
     }
 
     #[test]
@@ -1401,6 +1454,10 @@ mod tests {
         assert_eq!(seen.lock().unwrap()[5].2, r#"{"ticket":"tk_2"}"#);
         assert_eq!(k.upload(b"def", "k2").unwrap(), "tk_3");
         // no room at the kernel: later, not refused
-        assert!(matches!(k.upload(b"full", "k3"), Err(KernError::Infra(_))));
+        let Err(KernError::Infra(e)) = k.upload(b"full", "k3") else {
+            panic!("full")
+        };
+        // errors go to the log: no token in them
+        assert!(!e.contains("T2") && !e.contains("account"), "{e}");
     }
 }

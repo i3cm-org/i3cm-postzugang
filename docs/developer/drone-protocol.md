@@ -254,11 +254,13 @@ Per message:
 The key is the first 16 bytes, as hex, of
 `SHA-256("pz-import" \0 "v1" \0 connection \0 mailbox \0 folder \0 UIDVALIDITY \0 UID)`. A retry
 of a refused message appends `-r<tries>`: the earlier ticket is given up, and nothing was created on
-the failed attempt.
+the failed attempt. On `idempotency.conflict` (the key was used with another ticket: the drone lost its
+progress or its ticket) the drone asks once more at once, with the same ticket and the key
+`<key>-t<hash of the ticket>`; `mail` then says whether the message is there.
 
 | Answer of `mail` or the kernel | Counted as |
 |---|---|
-| success with `duplicateOf` set or `duplicate: true`; `mail.duplicate`; `integrity.not_unique` on `contentHash`; `idempotency.conflict` (the message was taken before, the progress got lost) | duplicate (done) |
+| success with `duplicateOf` set or `duplicate: true`; `mail.duplicate`; `integrity.not_unique` on `contentHash` | duplicate (done) |
 | success otherwise, also with `cut: "pending"` | imported |
 | `mail.too_large`, `mail.bad_params`, `module.content_too_large` | skipped (done) |
 | on the call `import`: `rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`; on upload or `import`: `401`/`403` without a code or with `auth.*` | stop fetching this connection for 60 minutes |

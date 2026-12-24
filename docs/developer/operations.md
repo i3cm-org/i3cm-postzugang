@@ -103,7 +103,7 @@ State changes, in one order:
 - A sign-in in the caller's own room: `status = wartet`, `requestedAt = now`; `connection` and
   `requestedBy` linked.
 
-After that, in an order of its own as `postzugang:assigner`: the assignment of `owner` to the caller at
+After that, in the same transaction, as `postzugang:assigner`: the assignment of `owner` to the caller at
 the own room, unless it is there.
 
 Answer: `{"connection": "<id>", "signIn": "<id>"}`.
@@ -385,7 +385,7 @@ and the kernel calls it again with this `state`. A section that runs twice does 
 1. Every connection without `importSince` gets `importSince = now` and `importState = aus`: an
    update fetches only mails from the update on.
 2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
-   there. A space without a person or a room is counted as skipped.
+   there. A space without a person or a room, or of a deactivated account, is counted as skipped.
 3. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
 
 Answer: `{"config": "<id>", "created": <assignments>, "skipped": <spaces>}`.
