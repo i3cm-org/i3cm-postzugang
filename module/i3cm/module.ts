@@ -6,7 +6,7 @@ import type { CarrierDef, FilterDef, HookDef, OperationDef, ProfileDef, Schedule
  * The token never lies in the kernel; the module holds the state, the drone holds the token. `mail` does not know this module: it reads a
  * connection as a plain object by id. Not mandatory.
  */
-export const module = { name: "postzugang", requires: ["base", "mail", "tasks"], version: "0.6.0", minKernel: "0.13.0" };
+export const module = { name: "postzugang", requires: ["base", "dms", "mail", "tasks"], version: "0.7.0", minKernel: "0.13.0" };
 export const rooms: string[] = ["postzugang"];
 
 export const profiles: ProfileDef[] = [
@@ -40,9 +40,9 @@ export const profiles: ProfileDef[] = [
     /** write to lock the work and to report failed attempts; direct writes are still refused by the hook */
     { sign: "+", art: ["read", "write"], types: ["postzugang:ForgetToken"], room: "postzugang" },
     { sign: "+", art: ["read", "write"], types: ["postzugang:ForgetToken"], room: "root" },
-    /** `mail:createConnectionMailbox` asks for this beside the connection. It is a real right: the token of the drone could make empty mailboxes too */
-    { sign: "+", art: ["create"], types: ["mail:Mailbox"], room: "postzugang" },
-    { sign: "+", art: ["create"], types: ["mail:Mailbox"], room: "root" },
+    /** a mailbox is created with its channel part; `mail:createConnectionMailbox` asks for both beside the connection. It is a real right: the token of the drone could make empty mailboxes too */
+    { sign: "+", art: ["create"], types: ["mail:Mailbox", "dms:Channel"], room: "postzugang" },
+    { sign: "+", art: ["create"], types: ["mail:Mailbox", "dms:Channel"], room: "root" },
     /** a view names only rooms whose object the reader reads, and mail takes the room of the connection from the view of the drone */
     { sign: "+", art: ["read"], types: ["base:Room"], room: "postzugang" },
     { sign: "+", art: ["read"], types: ["base:Room"], room: "root" } ] },
