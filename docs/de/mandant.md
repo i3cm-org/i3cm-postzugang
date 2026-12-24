@@ -62,6 +62,10 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Update auf die Fassung 0.5.0
+
+Aktualisieren Sie Modul und Drohne (0.4.0) zusammen: Drohne anhalten, Modul aktualisieren, neue Drohne starten. Eine ältere Drohne findet die zu löschenden Token nicht, und die neue braucht diese Fassung des Moduls. Verbindungen, die gerade getrennt oder entfernt wurden, laufen von selbst weiter. Kommt die Drohne verspätet, erhalten die betroffenen Personen nach einem Tag die Aufgabe, den Zugriff zu widerrufen.
+
 ### Update auf die Fassung 0.4.0
 
 1. Zuerst den Kern auf 0.13 und `tasks` auf 0.7 bringen. Ein älterer Kern lehnt das Modul ab. Die Fassung von `tasks` prüft er nicht: Mit einer älteren kann die Drohne eine abgelaufene Anmeldung nicht melden, und das Update scheitert, wenn schon eine Verbindung abgelaufen ist.
@@ -93,7 +97,7 @@ Von der Fassung 0.1.0 des Moduls gilt außerdem:
 |---|---|---|
 | `postzugang:connector` | Personen, an einem Raum | `create`, `read` und `write` an Verbindungen, `read` an Räumen, am Raum der Zuordnung und darunter. Wer es hat, legt dort Verbindungen an, liest sie und bedient sie über die Operationen. Trennen und Entfernen darf, wer eine Verbindung angelegt hat, auch ohne dieses Profil. |
 | `postzugang:owner` | Personen, vom Modul zugeordnet | Liest, was im eigenen Raum der Person im Modul liegt: ihre Anmeldungen und Verbindungen aus der Fassung 0.1.0. Das Modul ordnet es an diesem Raum zu, beim ersten `connect` oder `signIn`. |
-| `postzugang:admin` | Verwaltung | Liest alle Verbindungen in allen Räumen, alle Anmeldungen und die Einstellungen. Darf `setDrone`, `remove` und `forceRemove` aufrufen. Wer den Mandanten verwaltet (`base:admin`), zählt ebenfalls. |
+| `postzugang:admin` | Verwaltung | Liest alle Verbindungen in allen Räumen, alle Anmeldungen und die Einstellungen. Darf `setDrone`, `remove` und `forceRemove` aufrufen. Sieht in der Fehlerliste Token, die die Drohne nicht löschen konnte, und darf es erneut versuchen lassen. Wer den Mandanten verwaltet (`base:admin`), zählt ebenfalls. |
 | `postzugang:processOwner` | Wer sich um Verbindungen kümmert, deren Person kein aktives Konto mehr hat | Liest alle Verbindungen und **alle Aufgaben des Mandanten, auch die anderer Module und die, die Personen für sich selbst angelegt haben**. Sparsam zuweisen. Die Aufgabe „neu anmelden“ einer solchen Verbindung geht an diese Rolle. Wer sie hat, sieht, was offen ist; für die neue Anmeldung braucht es auch `connector` am Raum und das Passwort des Postfachs. |
 | `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet nur über Operationen. Liest die Namen von Räumen, aber keine Konten. Das und `create` an Postfächern braucht `mail`, bevor es das Postfach einer Verbindung anlegt. |
 | `postzugang:keeper` | Der Träger des Moduls (`postzugang:system`) | Schreibt alle Objekte des Moduls, Verbindungen in jedem Raum. Kein Mensch und keine Drohne erhält dieses Profil. |
@@ -122,12 +126,14 @@ Grundsätze:
 | `cancelSignIn {id}` | Die Person, die die Anmeldung gestartet hat | Bricht die Anmeldung ab. |
 | `disconnect {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat | Die Drohne löscht das Token. Die Verbindung wird `getrennt`. |
 | `remove {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat, oder die Verwaltung | Die Drohne löscht das Token. Danach löscht das Modul die Verbindung. Die Verwaltung darf das in jedem Zustand. |
-| `forceRemove {id}` | Nur die Verwaltung | Löscht eine Verbindung, die seit mindestens 7 Tagen auf `trennen` oder `entfernen` steht. Für den Fall, dass die Drohne nicht mehr antwortet. |
+| `forceRemove {id}` | Nur die Verwaltung | Löscht eine Verbindung, deren Token die Drohne seit mindestens 7 Tagen nicht gelöscht hat. Für den Fall, dass die Drohne nicht mehr antwortet. |
 | `setDrone {account}` | Nur die Verwaltung | Benennt das Drohnenkonto. |
 
 Alle diese Operationen gelten nur für Personenkonten, nicht für Drohnen- oder Agentenkonten. Andere Konten erhalten `pz.person_required`.
 
 Die Drohne meldet über eigene Operationen: `signInStart`, `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `mailboxCreated` und `importState`. Nur das benannte Drohnenkonto darf sie aufrufen.
+
+**Kann die Drohne ein Token nicht löschen,** versucht sie es etwa 14 Stunden lang. Danach steht die Verbindung in der Fehlerliste unter „forget“, mit dem Schritt, der scheiterte. Lassen Sie die Drohne vom Betrieb reparieren und wählen Sie dann „Erneut versuchen“. „Verwerfen“ wird abgelehnt (`pz.token_not_dropped`), denn das Token bliebe unbemerkt in der Drohne. Das Profil `postzugang:admin` sieht die Liste und darf erneut versuchen. Unabhängig davon erhält die Person, die das Postfach verbunden hat, nach 24 Stunden die Aufgabe, den Zugriff bei Microsoft zu widerrufen.
 
 Nach `forceRemove` kann das Token noch in der Ablage der Drohne liegen. Die Drohne entfernt den Eintrag beim Abgleich, frühestens 24 Stunden nachdem sie das Fehlen zum ersten Mal bemerkt hat. Lassen Sie in diesem Fall bei Microsoft widerrufen. Dasselbe gilt nach jedem `remove`: Die Verbindung ist danach gelöscht, und i3cm erinnert nicht mehr an den Widerruf.
 
@@ -173,7 +179,8 @@ Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht
 | `pz.not_set_up` | Die Einstellungen oder der Raum des Moduls fehlen. | Modul deaktivieren und wieder aktivieren, oder den Betreiber fragen. |
 | `pz.not_allowed` | `connect` ohne das Recht, im Raum Verbindungen anzulegen. | `connector` zuordnen. |
 | `pz.mailbox_connected` | Die Adresse ist im Mandanten schon verbunden. | Rechte am Raum der vorhandenen Verbindung vergeben, oder diese entfernen. |
-| `pz.not_stuck` | `forceRemove` vor Ablauf der 7 Tage oder im falschen Status. | `remove` verwenden. Die Drohne bestätigt binnen Minuten. |
+| `pz.token_not_dropped` | „Verwerfen“ in der Fehlerliste, obwohl das Token noch nicht gelöscht ist. | Drohne reparieren und erneut versuchen. Nach 7 Tagen geht `forceRemove`. |
+| `pz.not_stuck` | `forceRemove` vor Ablauf der 7 Tage, oder es wartet kein Token auf das Löschen. | `remove` verwenden. Die Drohne bestätigt binnen Minuten. |
 | `pz.not_found` | Das Objekt gibt es nicht, oder der Aufrufer darf es nicht bedienen. Beide Fälle haben absichtlich dieselbe Antwort. | ID und Rechte prüfen. |
 | `pz.person_required` | Der Aufrufer ist kein Personenkonto, oder das Konto ist deaktiviert. | Als Person aufrufen. |
 | `pz.broken_space` | Der eigene Raum einer Person im Modul fehlt. | Prüfen, ob Objekte des Moduls verschoben wurden. Sonst den Betreiber fragen. |

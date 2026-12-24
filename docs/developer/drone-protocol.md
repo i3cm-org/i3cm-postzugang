@@ -46,7 +46,7 @@ Then it repeats a cycle every `PZ_POLL` seconds (default 15):
 
 | Step | What happens | Calls |
 |---|---|---|
-| 1. Forget | Connections in `trennen` or `entfernen`: drop entries, prove the token is out of `work`, report. | `list @postzugang:connectionsToForget`, `forgotten` |
+| 1. Forget | Connections with `ForgetToken`: drop entries, prove the token is out of `work`, report. | `POST /v1/locks` with `@postzugang:tokensToForget`, `forgotten`, `POST /v1/objects/{id}/fail` |
 | 2. Start a sign-in | If no sign-in runs, take one waiting sign-in and run it in its own thread. | `list status = 'wartet'`, then the [sign-in flow](#sign-in-by-device-code) |
 | 3. Deposit | Find drafts folders, then work one deposit order. | [Deposit](#deposit-orders) |
 | 4. Mailboxes | Confirmed entries without mailbox: have `mail` create it. | `mail:createConnectionMailbox`, `mailboxCreated` |
@@ -163,16 +163,23 @@ sign-in.
 
 ### Forgetting
 
-For the connections in `@postzugang:connectionsToForget` (at most 50 per cycle):
+The drone takes a lock by the filter `@postzugang:tokensToForget` (at most 50 connections per cycle,
+10 minutes). For the connections it gets:
 
 1. If one of them has an entry and `work` runs, the drone retrieves renewed tokens and stops
-   `work`. If retrieving fails, it waits for the next cycle; after three failed cycles it stops
+   `work`. If retrieving fails, the attempt has failed; after three such attempts it stops
    `work` anyway.
 2. It removes the entries from the store and saves it.
-3. It reads the token file in `work`. If any of the addresses is still there, it stops and tries
-   again in the next cycle.
-4. It calls `forgotten {id}` for each connection. If the answer says `deleted`, it also deletes the
-   fetch progress of the connection.
+3. It reads the token file in `work`. If any of the addresses is still there, the attempt has
+   failed.
+4. It calls `forgotten {id}` for each connection, with the lock. If the answer says `deleted`, it also
+   deletes the fetch progress of the connection.
+
+For every connection not reported as `forgotten` it reports a failed attempt with
+`POST /v1/objects/{id}/fail`: the step in `message`, details in `log`, never the address or the
+token. The kernel then leaves the connection out of the lock for a while, and after the twentieth
+attempt until an administrator retries it. The drone always releases the lock at the end; a lock that
+expires counts as a failed attempt.
 
 ### Reconciliation
 

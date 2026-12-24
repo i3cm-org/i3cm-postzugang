@@ -705,16 +705,66 @@ impl Tenant {
 
     // ------------------------------------------------------------------ Trennen
 
+    /// Verwirft die Token, deren Verbindung `ForgetToken` trägt. Die Sperre über die Bedingung lässt
+    /// Verbindungen aus, deren Arbeit endgültig gescheitert ist oder auf den nächsten Versuch wartet.
     pub(crate) fn forget_pending(&self, log: &mut Vec<String>) {
-        let ids = match self
-            .k
-            .list("postzugang:Connection", "@postzugang:connectionsToForget")
-        {
-            Ok(x) => x,
+        const TTL: u64 = 600;
+        let lock = match self.k.call(
+            self.k.req("POST", "/v1/locks"),
+            Some(json!({"filter": "@postzugang:tokensToForget", "limit": 50, "mode": "write", "ttl": TTL})),
+        ) {
+            Ok(l) => l,
             Err(e) => return log.push(format!("Trennen: {e}")),
         };
-        if ids.is_empty() {
+        let Some(lk) = lock.get("lock").and_then(Value::as_str) else {
             return;
+        };
+        let mut open: Vec<String> = lock
+            .get("objects")
+            .and_then(Value::as_array)
+            .map(|a| {
+                a.iter()
+                    .filter_map(|x| x.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Err((step, e)) = self.forget(&mut open, lk, log) {
+            log.push(format!("Trennen: {e}"));
+            // der Kern zählt; nach dem letzten Versuch steht es in seiner Fehlerliste
+            for c in &open {
+                let body = json!({
+                    "type": "postzugang:ForgetToken",
+                    "message": format!("the token was not dropped: {step}"),
+                    "tool": "postzugang",
+                    "toolVersion": env!("CARGO_PKG_VERSION"),
+                    "log": e.chars().take(2000).collect::<String>(),
+                });
+                let path = format!("/v1/objects/{c}/fail");
+                if let Err(e) = self
+                    .k
+                    .call(self.k.req("POST", &path).set("I3cm-Lock", lk), Some(body))
+                {
+                    log.push(format!("Trennen: Fehlversuch melden: {e}"));
+                }
+            }
+        }
+        // immer freigeben: eine ablaufende Sperre zählte als Fehlversuch
+        let _ = self
+            .k
+            .call(self.k.req("DELETE", &format!("/v1/locks/{lk}")), None);
+    }
+
+    /// Die Arbeit an den gesperrten Verbindungen. `open` behält, was nicht erledigt ist. Der Fehler
+    /// nennt den Schritt (Englisch, für die Fehlerliste) und die Einzelheiten.
+    fn forget(
+        &self,
+        open: &mut Vec<String>,
+        lock: &str,
+        log: &mut Vec<String>,
+    ) -> Result<(), (&'static str, String)> {
+        let ids = open.clone();
+        if ids.is_empty() {
+            return Ok(());
         }
         let mut w = self.w.lock().unwrap_or_else(|p| p.into_inner());
         let had = ids.iter().any(|c| {
@@ -734,11 +784,11 @@ impl Tenant {
             match self.stop_work(&mut w, force) {
                 Ok(()) => w.forget_fetch_fails = 0,
                 Err(e) => {
-                    log.push(format!("Trennen: {e}"));
                     w.forget_fetch_fails += 1;
                     if !force || self.work.busy().unwrap_or(true) {
-                        return;
+                        return Err(("the work process does not stop", e));
                     }
+                    log.push(format!("Trennen: {e}"));
                 }
             }
         }
@@ -753,7 +803,7 @@ impl Tenant {
             match self.k.view(c) {
                 Ok(Some(v)) => addresses.extend(conn_of(&v).map(|c| c.address)),
                 Ok(None) => {}
-                Err(e) => return log.push(format!("Trennen: {e}")),
+                Err(e) => return Err(("the kernel does not answer", e)),
             }
         }
         // 3. Einträge entfernen
@@ -765,7 +815,7 @@ impl Tenant {
             }
             if removed {
                 if let Err(e) = st.save() {
-                    return log.push(format!("Trennen: {e}"));
+                    return Err(("the store cannot be written", e.to_string()));
                 }
             }
         }
@@ -776,13 +826,23 @@ impl Tenant {
                     .map(|p| p.iter().any(|(k, _)| addresses.contains(k)))
                     .unwrap_or(true) =>
             {
-                return log.push("Trennen: Schlüssel noch im Arbeitsprozess".into());
+                return Err((
+                    "it is still in the work process",
+                    "Schlüssel noch im Arbeitsprozess".into(),
+                ));
             }
-            Err(e) => return log.push(format!("Trennen: {e}")),
+            Err(e) => return Err(("the work process cannot be checked", e)),
             _ => {}
         }
+        let mut failed = None;
         for c in ids {
-            match self.op("forgotten", json!({"id": c})) {
+            let done = self
+                .k
+                .op_in("postzugang", "forgotten", json!({"id": c}), Some(lock));
+            if done.is_ok() {
+                open.retain(|x| *x != c);
+            }
+            match done {
                 Ok(v) if v.get("deleted").and_then(Value::as_bool) == Some(true) => {
                     // entfernt: auch der Stand des Holens geht
                     let p = self
@@ -794,11 +854,12 @@ impl Tenant {
                     log.push(format!("Verbindung {c}: vergessen und entfernt"))
                 }
                 Ok(_) => log.push(format!("Verbindung {c}: vergessen")),
-                Err(e) => log.push(format!("Verbindung {c}: {e}")),
+                Err(e) => failed = Some(("the kernel refused the report", format!("{c}: {e}"))),
             }
         }
         // 4. die übrigen starten beim nächsten Auftrag
         w.dirty = false;
+        failed.map_or(Ok(()), Err)
     }
 
     // ------------------------------------------------------------------ Holen
@@ -1890,6 +1951,95 @@ mod tests {
         (base, calls)
     }
 
+    /// A kernel with one connection to forget; the runner of the work process answers or not.
+    fn forget_once(runner_up: bool, refuse: bool) -> (Vec<String>, Vec<Value>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let calls: Arc<Mutex<(Vec<String>, Vec<Value>)>> = Default::default();
+        let seen = calls.clone();
+        std::thread::spawn(move || {
+            for mut r in server.incoming_requests() {
+                let path = r.url().split('?').next().unwrap_or("").to_string();
+                let mut body = String::new();
+                let _ = r.as_reader().read_to_string(&mut body);
+                let (code, answer) = match path.as_str() {
+                    "/v1/locks" => (200, json!({"lock": "lk_1", "objects": ["c1"]})),
+                    "/health" => (200, json!({"ok": true, "busy": false})),
+                    "/file" => (404, json!({})),
+                    p if p.ends_with("/forgotten") && refuse => {
+                        (409, json!({"error_id": "version.changed"}))
+                    }
+                    _ => (200, json!({})),
+                };
+                if path.starts_with("/v1/") {
+                    let held = r
+                        .headers()
+                        .iter()
+                        .any(|h| h.field.equiv("I3cm-Lock") && h.value.as_str() == "lk_1");
+                    let mut s = seen.lock().unwrap();
+                    let mark = if held { " locked" } else { "" };
+                    s.0.push(format!("{} {path}{mark}", r.method()));
+                    if path.ends_with("/fail") {
+                        s.1.push(serde_json::from_str(&body).unwrap());
+                    }
+                }
+                let _ = r.respond(
+                    tiny_http::Response::from_string(answer.to_string()).with_status_code(code),
+                );
+            }
+        });
+        let tool = |name| Tool {
+            name,
+            runner: if runner_up {
+                base.clone()
+            } else {
+                "http://127.0.0.1:1".into()
+            },
+            imap: "127.0.0.1:1".into(),
+            workdir: "/work/pz".into(),
+            davmail: "/davmail/entrypoint.sh".into(),
+        };
+        let dir = std::env::temp_dir().join(format!("pz-forget-{}", crate::random_hex(8)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store =
+            Store::open_with(dir.join("store").to_str().unwrap(), &[7u8; 48], None, true).unwrap();
+        let t = Tenant::new(
+            Kern::new(base.clone(), "account".into()),
+            tool("signin"),
+            tool("work"),
+            store,
+            None,
+            "demo".into(),
+            true,
+        );
+        t.forget_pending(&mut Vec::new());
+        let _ = std::fs::remove_dir_all(dir);
+        let c = calls.lock().unwrap();
+        (c.0.clone(), c.1.clone())
+    }
+
+    #[test]
+    fn a_dropped_token_is_reported_and_a_failed_attempt_as_well() {
+        let forgotten = "POST /v1/modules/postzugang/ops/forgotten locked";
+        let fail = "POST /v1/objects/c1/fail locked";
+        let release = "DELETE /v1/locks/lk_1";
+        let (calls, _) = forget_once(true, false);
+        assert!(calls.iter().any(|c| c == forgotten), "{calls:?}");
+        assert!(!calls.iter().any(|c| c == fail), "{calls:?}");
+        assert_eq!(calls.last().unwrap(), release);
+        // the runner is away: nothing proves that the token is gone
+        let (calls, failed) = forget_once(false, false);
+        assert!(!calls.iter().any(|c| c == forgotten), "{calls:?}");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(failed[0]["type"], json!("postzugang:ForgetToken"));
+        assert_eq!(calls.last().unwrap(), release);
+        // the kernel refuses the report
+        let (calls, failed) = forget_once(true, true);
+        assert!(calls.iter().any(|c| c == forgotten), "{calls:?}");
+        assert_eq!(failed.len(), 1);
+        assert_eq!(calls.last().unwrap(), release);
+    }
+
     #[test]
     fn halted_does_no_work_and_goes_on_without_a_restart() {
         let profiles = Arc::new(Mutex::new(vec![gate::SIGNER, gate::DEPOSITOR]));
@@ -1930,9 +2080,11 @@ mod tests {
                 .collect();
             kernel
         };
-        let lists = "GET /v1/types/postzugang:Connection/objects";
+        // the lock on the tokens to drop; the one on the deposits comes in addition
+        let lists = "POST /v1/locks";
+        let locks = |k: &[String]| k.iter().filter(|p| *p == lists).count();
 
-        // without the fetcher: the check and the list of connections to forget, nothing else
+        // without the fetcher: the check and the lock on the tokens to drop, nothing else
         assert_eq!(cycle(&mut c), ["GET /v1/drones/me", lists]);
         // without the signer not even that
         *profiles.lock().unwrap() = vec![gate::FETCHER, gate::DEPOSITOR];
@@ -1941,7 +2093,7 @@ mod tests {
         // complete: it works
         *profiles.lock().unwrap() = vec![gate::SIGNER, gate::FETCHER, gate::DEPOSITOR];
         let k = cycle(&mut c);
-        assert!(k.iter().any(|p| p == "POST /v1/locks"), "{k:?}");
+        assert_eq!(locks(&k), 2, "{k:?}");
         assert!(
             k.iter()
                 .any(|p| p == "GET /v1/types/postzugang:SignIn/objects"),
@@ -1958,7 +2110,7 @@ mod tests {
         paused.store(true, Ordering::SeqCst);
         let k = cycle(&mut c);
         assert_eq!((c.failed, &c.gate), (0, &Gate::Paused));
-        assert!(!k.iter().any(|p| p == "POST /v1/locks"), "{k:?}");
+        assert_eq!(locks(&k), 1, "{k:?}");
         assert_eq!(turns(), before);
         for list in [lists, "GET /v1/types/postzugang:SignIn/objects"] {
             assert!(k.iter().any(|p| p == list), "{k:?}");
@@ -1966,7 +2118,7 @@ mod tests {
         // switched back: it works again
         paused.store(false, Ordering::SeqCst);
         let k = cycle(&mut c);
-        assert!(k.iter().any(|p| p == "POST /v1/locks"), "{k:?}");
+        assert_eq!(locks(&k), 2, "{k:?}");
         assert_eq!(turns(), before + 1);
         // taken away again: halted
         *profiles.lock().unwrap() = vec![gate::SIGNER, gate::FETCHER];

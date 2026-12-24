@@ -25,6 +25,8 @@ pub const ACCOUNT: &str = "base:Account";
 pub const DRONE_ACCOUNT: &str = "base:DroneAccount";
 pub const ASSIGNMENT: &str = "base:Assignment";
 pub const TASK: &str = "tasks:Task";
+/// The work "drop the token" on a connection; the drone does it and reports `forgotten`.
+pub const FORGET: &str = "postzugang:ForgetToken";
 /// Stands for whoever looks after connections whose person has no active account any more.
 pub const PROCESS_OWNER: &str = "postzugang:processOwner";
 /// Marks the rooms and carriers a module declares.
@@ -54,7 +56,9 @@ pub const CONNECTIONS_PER_SECTION: usize = 20;
 pub const TASKS_PER_RUN: usize = 20;
 /// Pages of 100 connections `checkTasks` looks at per run; the run has to fit the time limit.
 pub const TASK_PAGES: usize = 5;
-/// Days a connection must have been `trennen` or `entfernen` before `forceRemove`.
+/// Hours after which a token that is not dropped yet becomes a task for a person.
+pub const FORGET_TASK_HOURS: i64 = 24;
+/// Days a connection must have carried `ForgetToken` before `forceRemove`.
 pub const FORCE_REMOVE_DAYS: i64 = 7;
 /// Code kinds and the link the view shows for them; nothing else is accepted.
 pub const CODE_KINDS: &[&str] = &["ms-devicelogin"];
@@ -327,6 +331,34 @@ fn needs_sign_in(status: &str) -> bool {
     matches!(status, "abgelaufen" | "fehler")
 }
 
+/// The drone still has to drop the token of this connection.
+fn forgetting(view: &Value) -> bool {
+    part(view, FORGET).is_some()
+}
+
+/// What happens to the connection once the token is dropped.
+const KEEP: &str = "keep";
+const DELETE: &str = "delete";
+
+/// Attaches the work "drop the token", or turns one that is there into a deletion. The connection is
+/// `getrennt` at once: from then on `mail` refuses it.
+fn forget_ops(view: &Value, id: &str, then: &str, now: &str) -> Vec<Value> {
+    if forgetting(view) {
+        return vec![json!({ "op": "update", "id": id, "types": { FORGET: { "then": then } } })];
+    }
+    vec![
+        json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "getrennt", "statusAt": now } } }),
+        json!({ "op": "attach", "id": id, "type": FORGET, "values": { "requestedAt": now, "then": then } }),
+    ]
+}
+
+/// Has the drone kept the person waiting so long that she should act herself?
+fn forget_overdue(host: &dyn Host, view: &Value) -> bool {
+    attr(view, FORGET, "requestedAt")
+        .and_then(|t| parse_ts(&t))
+        .is_some_and(|t| host.now() - t >= Duration::hours(FORGET_TASK_HOURS))
+}
+
 fn deactivated(account: &Value) -> bool {
     part(account, ACCOUNT)
         .and_then(|p| p.get("deactivated"))
@@ -382,10 +414,13 @@ const TASK_WORK: [&str; 11] = [
     "escalatedAt",
 ];
 
-/// What brings the task "sign in again" on a connection that needs a new sign-in into order; empty
-/// when it is. Without a task it is attached; one that was closed by hand is opened again; one that
-/// has neither a role nor an active assignee any more gets a new responsible.
+/// What brings the task of a connection into order; empty when it is. It is "sign in again", or
+/// "revoke the access at Microsoft" while the drone has not dropped the token. Without a task it is
+/// attached; "sign in again" is opened again when it was closed by hand (revoking is done when the
+/// person says so); one that has neither a role nor an active assignee any more gets a new
+/// responsible.
 fn task_ops(host: &dyn Host, view: &Value, id: &str) -> Result<Vec<Value>, String> {
+    let revoke = forgetting(view);
     let owner = attr(view, CONNECTION, "ownerId")
         .or_else(|| reference(view, "owner"))
         .filter(|o| active(host, o));
@@ -400,7 +435,11 @@ fn task_ops(host: &dyn Host, view: &Value, id: &str) -> Result<Vec<Value>, Strin
         let address = attr(view, CONNECTION, "address").unwrap_or_default();
         // every attribute is written: the kernel brings back the values of an earlier task otherwise
         let mut ops = vec![json!({ "op": "attach", "id": id, "type": TASK, "values": {
-            "subject": format!("Postfach {address}: neu anmelden"),
+            "subject": if revoke {
+                format!("Postfach {address}: Zugriff bei Microsoft entziehen")
+            } else {
+                format!("Postfach {address}: neu anmelden")
+            },
             "status": "open", "origin": "postzugang", "role": role,
             "description": null, "due": null, "dueDate": null, "deferredTo": null,
             "followUpAt": null, "plannedAt": null, "doneAt": null, "waitingFor": null,
@@ -412,7 +451,11 @@ fn task_ops(host: &dyn Host, view: &Value, id: &str) -> Result<Vec<Value>, Strin
     let text = |name: &str| task.get(name).and_then(Value::as_str).unwrap_or_default();
     let mut ops = Vec::new();
     let mut change = serde_json::Map::new();
-    if matches!(text("status"), "done" | "cancelled") {
+    let closed = matches!(text("status"), "done" | "cancelled");
+    if closed && revoke {
+        return Ok(ops);
+    }
+    if closed {
         change.insert("status".into(), json!("open"));
     }
     if text("role").is_empty() {
@@ -694,7 +737,10 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
             .next()
     {
         let v = host.get_as_system(&old)?;
-        if attr_i64(&v, CONNECTION, "generation") != 0 || status(&v, CONNECTION) != "getrennt" {
+        if attr_i64(&v, CONNECTION, "generation") != 0
+            || status(&v, CONNECTION) != "getrennt"
+            || forgetting(&v)
+        {
             return Err(error_status(
                 "pz.mailbox_connected",
                 "this mailbox is already connected in the tenant",
@@ -727,24 +773,21 @@ pub fn sign_in(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let id = id_param(params)?;
     let v = writable_connection(host, &id)?;
     let st = status(&v, CONNECTION);
-    match st.as_str() {
-        "anmeldung" => {
-            return Err(error_status(
-                "pz.sign_in_running",
-                "a sign-in for this mailbox is running",
-                json!({ "connection": id, "hint": "enter the code shown, or cancel the sign-in" }),
-                409,
-            ));
-        }
-        "trennen" | "entfernen" => {
-            return Err(error_status(
-                "pz.busy",
-                "the connection is being disconnected",
-                json!({ "connection": id, "hint": "wait a minute and try again" }),
-                409,
-            ));
-        }
-        _ => {}
+    if st == "anmeldung" {
+        return Err(error_status(
+            "pz.sign_in_running",
+            "a sign-in for this mailbox is running",
+            json!({ "connection": id, "hint": "enter the code shown, or cancel the sign-in" }),
+            409,
+        ));
+    }
+    if forgetting(&v) {
+        return Err(error_status(
+            "pz.busy",
+            "the drone is still dropping the old token",
+            json!({ "connection": id, "hint": "wait a minute and try again" }),
+            409,
+        ));
     }
     sign_in_allowed(host, &me)?;
     let mut ops = vec![
@@ -803,14 +846,13 @@ fn endable_connection(host: &dyn Host, id: &str) -> Result<Value, String> {
     Err(not_found(id))
 }
 
-/// `disconnect {id}`: by whoever may write the connection or connected it; the drone drops the token (`trennen`, then `getrennt` after `forgotten`).
+/// `disconnect {id}`: by whoever may write the connection or connected it; it is `getrennt` at once and carries `ForgetToken` until the drone has dropped the token.
 pub fn disconnect(host: &dyn Host, params: &Value) -> Result<Value, String> {
     person(host)?;
     let id = id_param(params)?;
     let v = endable_connection(host, &id)?;
-    let st = status(&v, CONNECTION);
-    if matches!(st.as_str(), "trennen" | "entfernen") {
-        return Ok(json!({ "connection": id, "status": st }));
+    if forgetting(&v) {
+        return Ok(json!({ "connection": id, "status": "getrennt" }));
     }
     let mut ops = end_signins(
         host,
@@ -818,10 +860,10 @@ pub fn disconnect(host: &dyn Host, params: &Value) -> Result<Value, String> {
         "abgebrochen",
         Some("{\"class\":\"user\",\"code\":\"pz.disconnected\"}"),
     )?;
-    ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "trennen", "statusAt": ts(host.now()) } } }));
+    ops.extend(forget_ops(&v, &id, KEEP, &ts(host.now())));
     ops.extend(task_done_ops(&v, &id));
     host.order_as_system(&guarded(ops, &[&v]))?;
-    Ok(json!({ "connection": id, "status": "trennen" }))
+    Ok(json!({ "connection": id, "status": "getrennt" }))
 }
 
 /// `remove {id}`: by whoever may write the connection or connected it, or an administrator; the drone drops the token, then the module deletes the connection.
@@ -833,8 +875,9 @@ pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Err(_) if is_admin(host)? => get_typed(host, &id, CONNECTION)?,
         Err(e) => return Err(e),
     };
-    if status(&v, CONNECTION) == "entfernen" {
-        return Ok(json!({ "connection": id, "status": "entfernen" }));
+    let done = json!({ "connection": id, "status": "getrennt", "removing": true });
+    if attr(&v, FORGET, "then").as_deref() == Some(DELETE) {
+        return Ok(done);
     }
     let mut ops = end_signins(
         host,
@@ -842,10 +885,13 @@ pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
         "abgebrochen",
         Some("{\"class\":\"user\",\"code\":\"pz.removed\"}"),
     )?;
-    ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "entfernen", "statusAt": ts(host.now()) } } }));
-    ops.extend(task_done_ops(&v, &id));
+    // a task "revoke the access" stays: the token is still there
+    if !forgetting(&v) {
+        ops.extend(task_done_ops(&v, &id));
+    }
+    ops.extend(forget_ops(&v, &id, DELETE, &ts(host.now())));
     host.order_as_system(&guarded(ops, &[&v]))?;
-    Ok(json!({ "connection": id, "status": "entfernen" }))
+    Ok(done)
 }
 
 /// Deletes a connection with its sign-ins. The kernel deletes softly and keeps `@unique` values of
@@ -870,18 +916,19 @@ pub fn force_remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
         return Err(not_found(&id));
     }
     let v = get_typed(host, &id, CONNECTION)?;
-    let st = status(&v, CONNECTION);
-    let since = attr(&v, CONNECTION, "statusAt").and_then(|t| parse_ts(&t));
+    let since = attr(&v, FORGET, "requestedAt").and_then(|t| parse_ts(&t));
     let old = since.is_some_and(|t| host.now() - t >= Duration::days(FORCE_REMOVE_DAYS));
-    if !matches!(st.as_str(), "trennen" | "entfernen") || !old {
+    if !old {
         return Err(error_status(
             "pz.not_stuck",
             "only a connection waiting for the drone for 7 days may be force-removed",
-            json!({ "status": st, "hint": "use remove; the drone confirms within minutes" }),
+            json!({ "status": status(&v, CONNECTION), "hint": "use remove; the drone confirms within minutes" }),
             409,
         ));
     }
-    host.order_as_system(&Value::Array(delete_connection_ops(host, &id)?))?;
+    let mut ops = task_done_ops(&v, &id);
+    ops.extend(delete_connection_ops(host, &id)?);
+    host.order_as_system(&guarded(ops, &[&v]))?;
     Ok(json!({ "connection": id, "deleted": true }))
 }
 
@@ -1194,7 +1241,8 @@ fn error_value(params: &Value) -> String {
 }
 
 /// `connectionState {id, status?, error?}`: from `verbunden` to `abgelaufen`, `fehler` or `trennen`
-/// (the account was deactivated, deleted or changed its address); without `status` it only records
+/// (the account was deactivated, deleted or changed its address: it becomes `getrennt` and the token
+/// is to be dropped); without `status` it only records
 /// a successful use (`checkedAt`).
 pub fn connection_state(host: &dyn Host, params: &Value) -> Result<Value, String> {
     drone(host)?;
@@ -1212,8 +1260,13 @@ pub fn connection_state(host: &dyn Host, params: &Value) -> Result<Value, String
                 return Ok(json!({ "connection": id, "status": st }));
             }
             let mut ops = vec![
-                json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": t, "statusAt": now, "lastError": error_value(params) } } }),
+                json!({ "op": "update", "id": id, "types": { CONNECTION: { "lastError": error_value(params) } } }),
             ];
+            if t == "trennen" {
+                ops.extend(forget_ops(&v, &id, KEEP, &now));
+            } else {
+                ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": t, "statusAt": now } } }));
+            }
             if needs_sign_in(t) {
                 ops.extend(task_ops(host, &v, &id)?);
             }
@@ -1228,7 +1281,12 @@ pub fn connection_state(host: &dyn Host, params: &Value) -> Result<Value, String
         }
     };
     host.order_as_system(&guarded(ops, &[&v]))?;
-    Ok(json!({ "connection": id, "status": to.unwrap_or(&st) }))
+    let now_is = match to {
+        Some("trennen") => "getrennt",
+        Some(t) => t,
+        None => &st,
+    };
+    Ok(json!({ "connection": id, "status": now_is }))
 }
 
 /// `mailboxCreated {id, mailbox}`: the mail mailbox of the connection, as mail made it. Set once;
@@ -1303,28 +1361,30 @@ pub fn import_state(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "connection": id, "importState": state }))
 }
 
-/// `forgotten {id}`: the drone dropped the token. `trennen` becomes `getrennt` (with the hint to
-/// revoke at Microsoft); `entfernen` deletes the connection with its sign-ins.
+/// `forgotten {id}`: the drone dropped the token. Takes `ForgetToken` off, with the hint to revoke at
+/// Microsoft, or deletes the connection with its sign-ins when it was to be removed.
 pub fn forgotten(host: &dyn Host, params: &Value) -> Result<Value, String> {
     drone(host)?;
     let id = id_param(params)?;
     let v = get_typed(host, &id, CONNECTION)?;
-    match status(&v, CONNECTION).as_str() {
-        "trennen" => {
-            host.order_as_system(&guarded(vec![json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "getrennt", "statusAt": ts(host.now()), "revokeHint": true } } })], &[&v]))?;
-            Ok(json!({ "connection": id, "status": "getrennt" }))
-        }
-        "entfernen" => {
-            host.order_as_system(&Value::Array(delete_connection_ops(host, &id)?))?;
-            Ok(json!({ "connection": id, "deleted": true }))
-        }
-        st => Err(error_status(
+    let Some(then) = attr(&v, FORGET, "then") else {
+        return Err(error_status(
             "pz.wrong_state",
             "the connection is not being disconnected",
-            json!({ "id": id, "status": st, "hint": "keep the token" }),
+            json!({ "id": id, "status": status(&v, CONNECTION), "hint": "keep the token" }),
             409,
-        )),
+        ));
+    };
+    let mut ops = task_done_ops(&v, &id);
+    if then == DELETE {
+        ops.extend(delete_connection_ops(host, &id)?);
+        host.order_as_system(&guarded(ops, &[&v]))?;
+        return Ok(json!({ "connection": id, "deleted": true }));
     }
+    ops.push(json!({ "op": "detach", "id": id, "type": FORGET }));
+    ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "revokeHint": true } } }));
+    host.order_as_system(&guarded(ops, &[&v]))?;
+    Ok(json!({ "connection": id, "status": "getrennt" }))
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1358,6 +1418,20 @@ pub fn check_write(host: &dyn Host, params: &Value) -> Result<Value, String> {
     };
     if passes {
         return Ok(json!({}));
+    }
+    // "discard" in the failure list would leave the token in the drone with nobody knowing
+    if params.get("on").and_then(Value::as_str) == Some("detach")
+        && params
+            .get("typeName")
+            .and_then(Value::as_str)
+            .is_some_and(|t| t == FORGET)
+    {
+        return Err(error_status(
+            "pz.token_not_dropped",
+            "the drone has not dropped the token yet",
+            json!({ "hint": "repair the drone and retry; after 7 days an administrator may use forceRemove" }),
+            409,
+        ));
     }
     Err(error_status(
         "pz.write_via_operations",
@@ -1396,8 +1470,15 @@ fn take_over(host: &dyn Host, id: &str, now: &str) -> Result<(), String> {
     if attr(&v, CONNECTION, "importSince").is_none() {
         ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "importSince": now, "importState": "aus" } } }));
     }
-    if expired(&v) {
-        ops.extend(task_ops(host, &v, id)?);
+    match status(&v, CONNECTION).as_str() {
+        // before 0.5 the two were states of their own
+        old @ ("trennen" | "entfernen") => {
+            let then = if old == "trennen" { KEEP } else { DELETE };
+            let since = attr(&v, CONNECTION, "statusAt").unwrap_or_else(|| now.to_string());
+            ops.extend(forget_ops(&v, id, then, &since));
+        }
+        _ if expired(&v) => ops.extend(task_ops(host, &v, id)?),
+        _ => {}
     }
     if !ops.is_empty() {
         host.order_as_system(&guarded(ops, &[&v]))?;
@@ -1405,38 +1486,55 @@ fn take_over(host: &dyn Host, id: &str, now: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Schedule `checkTasks`: puts the tasks of expired connections in order, at most `TASKS_PER_RUN`
-/// per run in one order. People leave and tasks are closed by hand after the connection expired.
+/// Schedule `checkTasks`: puts the tasks of connections in order, at most `TASKS_PER_RUN` per run in
+/// one order. First those whose token the drone has not dropped for a day, then the expired ones:
+/// people leave and tasks are closed by hand after the connection expired.
 pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     system_only(host)?;
     let mut ops = Vec::new();
     let mut views = Vec::new();
-    let mut after: Option<String> = None;
-    'pages: for _ in 0..TASK_PAGES {
-        let mut filter =
-            json!({ "where": "status in ('abgelaufen', 'fehler', 'anmeldung')", "limit": 100 });
-        if let Some(a) = &after {
-            filter["after"] = json!(a);
-        }
-        let page = host.query_as_system(CONNECTION, &filter)?;
-        for id in ids(&page) {
-            let v = host.get_as_system(&id)?;
-            if !expired(&v) || v.get("frozen") == Some(&json!(true)) {
-                continue;
+    let sources: [(&str, Option<&str>); 2] = [
+        (FORGET, None),
+        (
+            CONNECTION,
+            Some("status in ('abgelaufen', 'fehler', 'anmeldung')"),
+        ),
+    ];
+    'sources: for (type_, condition) in sources {
+        let mut after: Option<String> = None;
+        for _ in 0..TASK_PAGES {
+            let mut filter = json!({ "limit": 100 });
+            if let Some(w) = condition {
+                filter["where"] = json!(w);
             }
-            let mut more = task_ops(host, &v, &id)?;
-            if more.is_empty() {
-                continue;
+            if let Some(a) = &after {
+                filter["after"] = json!(a);
             }
-            ops.append(&mut more);
-            views.push(v);
-            if views.len() == TASKS_PER_RUN {
-                break 'pages;
+            let page = host.query_as_system(type_, &filter)?;
+            for id in ids(&page) {
+                let v = host.get_as_system(&id)?;
+                let wanted = if forgetting(&v) {
+                    type_ == FORGET && forget_overdue(host, &v)
+                } else {
+                    expired(&v)
+                };
+                if !wanted || v.get("frozen") == Some(&json!(true)) {
+                    continue;
+                }
+                let mut more = task_ops(host, &v, &id)?;
+                if more.is_empty() {
+                    continue;
+                }
+                ops.append(&mut more);
+                views.push(v);
+                if views.len() == TASKS_PER_RUN {
+                    break 'sources;
+                }
             }
-        }
-        after = page.get("next").and_then(Value::as_str).map(String::from);
-        if after.is_none() {
-            break;
+            after = page.get("next").and_then(Value::as_str).map(String::from);
+            if after.is_none() {
+                break;
+            }
         }
     }
     if !ops.is_empty() {

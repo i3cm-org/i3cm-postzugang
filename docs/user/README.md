@@ -218,15 +218,15 @@ Notes:
 
 | Status (display) | Meaning | What you do |
 |---|---|---|
-| `getrennt` (Disconnected) | No token at the drone. After disconnecting or after a first sign-in that did not succeed. | Sign in again if needed. After disconnecting: revoke at Microsoft. |
+| `getrennt` (Disconnected) | Nothing is fetched or deposited any more. After disconnecting or after a first sign-in that did not succeed. | Sign in again if needed. After disconnecting: revoke at Microsoft. |
 | `anmeldung` (Signing in) | A sign-in is running. | Enter the code at Microsoft or cancel the sign-in. |
 | `verbunden` (Connected) | The drone holds a valid token. Fetching and deposits are possible. | Nothing. |
 | `abgelaufen` (Expired) | The token is no longer valid, or the drone no longer has one. Reasons: Microsoft revoked it or let it expire, the password was changed, the store of the drone was lost. | Sign in again. Until then the connection carries a task for the person who connected the mailbox. |
 | `fehler` (Error) | The drone could not renew the token several times, for a reason other than expiry. The code is under "Last error". | Sign in again. Until then the connection carries a task for the person who connected the mailbox. If that does not help: ask the administrators and name the code. |
-| `trennen` (Disconnecting) | The drone is deleting the token. | Wait. If the status stays longer than a few minutes, ask the administrators. |
-| `entfernen` (Removing) | Like `trennen`. After that the connection is deleted. | Wait. |
 
-In `anmeldung`, `trennen` and `entfernen` you cannot start a new sign-in.
+In `anmeldung` you cannot start a new sign-in. After disconnecting or removing, the drone deletes the token, usually within a minute; until then a new sign-in answers `pz.busy`, and a connection to be removed is still in the list as `getrennt`.
+
+If the drone has not deleted the token after a day, the connection carries the task "Postfach <address>: Zugriff bei Microsoft entziehen" (revoke the access at Microsoft). Then do that yourself, as described above, and close the task.
 
 The task is called "Postfach <address>: neu anmelden" and is assigned to the person who connected the mailbox. It goes away by itself when the sign-in worked, or when you disconnect or remove the connection. Closing it does not replace the sign-in: it is opened again within an hour. Whether you find it in your list of tasks depends on the version of `tasks` and on your rights in the room of the connection.
 
