@@ -314,6 +314,24 @@ impl Host for Mock {
                         }
                     }
                 }
+                "attach" => {
+                    let id = resolve(&local, op["id"].as_str().unwrap());
+                    let mut objs = self.objs.borrow_mut();
+                    let o = objs.get_mut(&id).ok_or("object.not_found")?;
+                    o.version += 1;
+                    let t = op["type"].as_str().unwrap().to_string();
+                    let values = op["values"].as_object().cloned().unwrap();
+                    assert!(o.parts.insert(t, values).is_none(), "attached twice");
+                }
+                "detach" => {
+                    let id = resolve(&local, op["id"].as_str().unwrap());
+                    let mut objs = self.objs.borrow_mut();
+                    let o = objs.get_mut(&id).ok_or("object.not_found")?;
+                    o.version += 1;
+                    let t = op["type"].as_str().unwrap();
+                    o.parts.remove(t).ok_or("type.not_attached")?;
+                    o.refs.retain(|(r, _, _)| !r.starts_with(&format!("{t}.")));
+                }
                 "link" => {
                     let from = resolve(&local, op["from"].as_str().unwrap());
                     let to = resolve(&local, op["to"].as_str().unwrap());
@@ -728,6 +746,115 @@ fn connection_state_only_from_connected() {
         ),
         "pz.bad_params"
     );
+}
+
+/// The task part of an object with its assignees.
+fn task(m: &Mock, id: &str) -> Option<(Value, Vec<String>)> {
+    let v = m.view(id)?;
+    let t = part(&v, TASK)?.clone();
+    Some((Value::Object(t), m.ends_as_system(id, "assignees").unwrap()))
+}
+
+fn expired(m: &Mock, c: &str) {
+    connection_state(m.as_("drone"), &json!({ "id": c, "status": "abgelaufen", "error": { "class": "auth", "code": "invalid_grant" } })).unwrap();
+}
+
+#[test]
+fn an_expired_sign_in_is_a_task_for_the_person_until_the_next_one() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    assert!(task(&m, &c).is_none());
+    expired(&m, &c);
+    let (t, who) = task(&m, &c).unwrap();
+    assert_eq!(t["subject"], json!("Postfach anna@firma.de: neu anmelden"));
+    assert_eq!((&t["status"], t.get("role")), (&json!("open"), None));
+    assert_eq!(who, ["anna"]);
+    // reported again: still one task (the mock refuses a second one)
+    expired(&m, &c);
+    // a sign-in that was cancelled leaves it
+    m.later(60);
+    let si = sign_in(m.as_("anna"), &json!({ "id": c })).unwrap()["signIn"].clone();
+    cancel_sign_in(m.as_("anna"), &json!({ "id": si })).unwrap();
+    assert!(task(&m, &c).is_some());
+    // one that worked takes it off
+    let si = sign_in(m.as_("anna"), &json!({ "id": c })).unwrap()["signIn"].clone();
+    sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    sign_in_code(m.as_("drone"), &json!({ "id": si, "codeKind": "ms-devicelogin", "userCode": "ABCD-1234", "expiresAt": "2026-12-04T11:10:00Z" })).unwrap();
+    assert!(task(&m, &c).is_some());
+    sign_in_done(m.as_("drone"), &json!({ "id": si, "msTenant": "AAAAAAAA-1111-2222-3333-444444444444", "oid": "o-1", "account": "anna@firma.de" })).unwrap();
+    assert!(task(&m, &c).is_none());
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("verbunden"));
+}
+
+#[test]
+fn the_task_goes_when_nobody_wants_the_connection() {
+    for end in [disconnect, remove] {
+        let m = Mock::new();
+        let (c, _) = connected(&m);
+        connection_state(m.as_("drone"), &json!({ "id": c, "status": "fehler" })).unwrap();
+        assert!(task(&m, &c).is_some());
+        end(m.as_("anna"), &json!({ "id": c })).unwrap();
+        assert!(task(&m, &c).is_none());
+    }
+    // the drone ends the connection: there is nothing to sign in to
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    connection_state(m.as_("drone"), &json!({ "id": c, "status": "trennen" })).unwrap();
+    assert!(task(&m, &c).is_none());
+}
+
+#[test]
+fn without_an_active_account_the_role_gets_the_task() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    m.attach(
+        "anna",
+        ACCOUNT,
+        json!({ "login": "anna", "deactivated": true }),
+    );
+    expired(&m, &c);
+    let (t, who) = task(&m, &c).unwrap();
+    assert_eq!(t["role"], json!(PROCESS_OWNER));
+    assert!(who.is_empty());
+}
+
+#[test]
+fn setup_makes_the_task_for_connections_that_expired_before() {
+    let m = Mock::new();
+    m.person("anna", "anna@firma.de");
+    for (id, st, before) in [
+        ("gone", "abgelaufen", "verbunden"),
+        ("again", "anmeldung", "abgelaufen"),
+        ("first", "anmeldung", "getrennt"),
+        ("fine", "verbunden", "getrennt"),
+        ("off", "getrennt", "verbunden"),
+    ] {
+        m.put(id, "r1", CONNECTION, json!({ "address": format!("{id}@firma.de"), "ownerId": "anna", "status": st, "statusBefore": before, "importSince": "2026-12-01T00:00:00Z" }));
+    }
+    run_setup(&m);
+    run_setup(&m);
+    for (id, has) in [
+        ("gone", true),
+        ("again", true),
+        ("first", false),
+        ("fine", false),
+        ("off", false),
+    ] {
+        assert_eq!(task(&m, id).is_some(), has, "{id}");
+    }
+    assert_eq!(task(&m, "gone").unwrap().1, ["anna"]);
+}
+
+#[test]
+fn setup_reads_again_when_the_drone_writes_at_the_same_time() {
+    let m = Mock::new();
+    m.person("anna", "anna@firma.de");
+    m.put("c", "r1", CONNECTION, json!({ "address": "anna@firma.de", "ownerId": "anna", "status": "abgelaufen", "importSince": "2026-12-01T00:00:00Z" }));
+    *m.before_order.borrow_mut() = Some(Box::new(|m: &Mock| {
+        m.objs.borrow_mut().get_mut("c").unwrap().version += 1;
+    }));
+    run_setup(&m);
+    assert_eq!(task(&m, "c").unwrap().1, ["anna"]);
 }
 
 #[test]

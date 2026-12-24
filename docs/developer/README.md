@@ -1,7 +1,7 @@
 # Postzugang developer reference
 
 This reference describes the interfaces of Postzugang as they are built: the module `postzugang`
-in version 0.3.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.3.1. It is for developers of modules
+in version 0.4.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.3.1. It is for developers of modules
 and drones that work with Postzugang, and for reviewers.
 
 How the parts fit together is explained in [architecture.md](../architecture.md). Setup, rights
@@ -39,9 +39,10 @@ holds the tokens and reports every change of state through operations of the mod
 |---|---|
 | `base` | Rooms, accounts (`base:PersonAccount`, `base:DroneAccount`), the kernel. |
 | `mail` | Holds one mailbox (`mail:Mailbox`) per connection with the fetched mails, and the deposit orders. The drone calls its operations `createConnectionMailbox`, `import`, `depositJob`, `deposited` and `draftsFolderFound`, and reads the mailboxes. |
+| `tasks` | Its type `tasks:Task` marks a connection whose sign-in expired. See [the task](types.md#task-sign-in-again). |
 | `mail-imap-proposal` (not required) | The way module of the drone that deposits: the profile `depositor` and the lists `readyToDeposit` and `mailboxesWithoutDraftsFolder`. See [its README](../../ways/mail-imap-proposal/README.md). |
 
-`module.ts` declares `requires: ["base", "mail"]` and `minKernel: "0.12.8"`. `mail` does not depend on `postzugang`: it reads
+`module.ts` declares `requires: ["base", "mail", "tasks"]` and `minKernel: "0.13.0"`. `mail` does not depend on `postzugang`: it reads
 a connection as a plain object by its id, and the connection stores the id of the mailbox as a
 plain string.
 
@@ -108,15 +109,16 @@ product without it.
 
 The module is packed with the kernel's packaging tool (see "Packaging and signing" in the kernel's
 module documentation). The module root is `module/` (it holds `i3cm/module.ts`). Every module in
-the chain of `requires` must be given: `mail` requires `dms`, so both go in. Prerequisites: `npm ci`
+the chain of `requires` must be given: `mail` requires `dms`, so `dms`, `mail` and `tasks` go in. Prerequisites: `npm ci`
 in `$KERNEL/tools/typecat` and a signing key (`node $KERNEL/tools/typecat/pack.mjs keygen keys/`).
 
 ```sh
 node $KERNEL/tools/typecat/pack.mjs $KERNEL/types module \
      --wasm module/ops/target/wasm32-wasip2/release/postzugang_ops.wasm \
-     --version 0.3.0 --out dist \
+     --version 0.4.0 --out dist \
      --module $KERNEL/deploy/modules/src/dms \
      --module <mail repo, package or registry entry> \
+     --module <tasks repo, package or registry entry> \
      --key keys/signing.pem
 ```
 

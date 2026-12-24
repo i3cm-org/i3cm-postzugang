@@ -159,6 +159,26 @@ minutes. The page `postzugang` holds the form for `connect`.
 | A person's room, a `base:Room` named `Postzugang` | `connect` or `signIn`, on the person's first call | One `postzugang:Space`, the person's sign-ins and the assignment of `owner` to the person. It lies in the room `postzugang`. |
 | Any room of the tenant that no module declares and that is not the own room of another person | The person, chosen at `connect` | Connections. The kernel checks `create@postzugang:Connection` on it. |
 
+## Task "sign in again"
+
+When a connection becomes `abgelaufen` or `fehler`, only a person can help. The module then attaches
+`tasks:Task` to the connection (see "Tasks from other modules" in the documentation of `tasks`).
+
+| Field | Value |
+|---|---|
+| `subject` | `Postfach <address>: neu anmelden` |
+| `status` | `open` |
+| `origin` | `postzugang` |
+| `assignees` | the person who connected the mailbox (`ownerId`) |
+| `role` | `postzugang:processOwner`, only when that person has no active account; then nobody is assigned |
+
+- A connection carries at most one task. A sign-in that is cancelled or fails leaves it.
+- `signInDone`, `disconnect` and `remove` take it off. Its own status decides nothing: whoever sets it
+  to `done` has not signed in yet.
+- Being assigned gives no right by itself in `tasks` 0.7.0-alpha.12. Until `tasks` files a task with
+  its assignees, the person sees it only through a profile that reads `tasks:Task` in the room of
+  the connection. The module gives none to `connector`, because it would show every task of the room.
+
 ## Profiles
 
 | Profile | For | Rights | Room |
@@ -166,8 +186,9 @@ minutes. The page `postzugang` holds the form for `connect`.
 | `owner` | People, assigned by the module (`assign: "data"`) | `read` on `Space`, `Connection`, `SignIn` | that of the assignment: the person's own room |
 | `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `base:Room` | that of the assignment and below |
 | `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang` | `postzugang`, `root` |
+| `processOwner` | People who look after connections without an active person | `read` on `Connection` and on `tasks:Task` (the tasks of every module) | `postzugang`, `root` |
 | `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `create` on `mail:Mailbox` and `read` on `base:Room` in both | `postzugang`, `root` |
-| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
+| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read`, `create`, `write`, `delete` on `tasks:Task` in both; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
 | `granter` | The carrier `postzugang:assigner` (`selfService`) | `grant` on `base:Assignment`; `read` on `Space`, `Connection`, `SignIn` | `postzugang` |
 
 Short names stand for `postzugang:<Type>`.

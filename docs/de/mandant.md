@@ -14,8 +14,9 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 ## Voraussetzungen
 
-- **Kern 0.12.8 oder neuer.**
-- **Modul `mail` 0.14.** Das Modul `postzugang` verlangt `base` und `mail`. Ab 0.15 fragt `mail` nach einem weiteren Recht der Drohne, bevor es das Postfach einer Verbindung anlegt; eine spätere Fassung von `postzugang` bringt es mit. `mail` läuft auch ohne `postzugang`.
+- **Kern 0.13 oder neuer.**
+- **Modul `tasks` 0.7 oder neuer.** Eine abgelaufene Anmeldung wird eine Aufgabe an der Verbindung.
+- **Modul `mail` 0.14.** Das Modul `postzugang` verlangt `base`, `mail` und `tasks`. Ab 0.15 fragt `mail` nach einem weiteren Recht der Drohne, bevor es das Postfach einer Verbindung anlegt; eine spätere Fassung von `postzugang` bringt es mit. `mail` läuft auch ohne `postzugang`.
 - **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
 - **Konten von Organisationen.** Jedes Postfach gehört zu einem Microsoft-365-Konto einer Organisation. Das Verzeichnis ist beliebig. Private Microsoft-Konten lehnt die Drohne ab.
 - **Unterstützte Adressen.** Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen).
@@ -55,6 +56,14 @@ Es gibt genau ein Einstellungsobjekt je Mandant.
 
 Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nach einem Tausch des Drohnenkontos.
 
+### Update auf die Fassung 0.4.0
+
+1. Zuerst den Kern auf 0.13 und `tasks` auf 0.7 bringen, sonst lehnt der Kern das Modul ab.
+2. Das Modul aktualisieren. Schon abgelaufene Verbindungen bekommen ihre Aufgabe beim Update.
+3. `processOwner` denen zuweisen, die sich um Verbindungen ohne aktive Person kümmern. Hat niemand das Profil, sieht über diese Rolle niemand diese Aufgaben.
+
+Die Drohne bleibt, wie sie ist.
+
 ### Update auf die Fassung 0.3.0
 
 Profile tragen keine Bedingungen mehr. Rechte wirken am Raum der Zuordnung. Gehen Sie diese Schritte gemeinsam mit dem Betreiber, in dieser Reihenfolge. Wird zugleich der Kern von einer Version vor 0.12 aktualisiert, lädt er die alte Fassung des Moduls nicht (`module.conditions_unsupported`); es geht nichts verloren, und nach Schritt 3 arbeitet das Modul wieder. Installieren Sie `mail` 0.14 vor den beiden Modulen aus diesem Repository, sonst lehnt der Kern sie ab (`profile.unknown_type`).
@@ -79,6 +88,7 @@ Von der Fassung 0.1.0 des Moduls gilt außerdem:
 | `postzugang:connector` | Personen, an einem Raum | `create`, `read` und `write` an Verbindungen, `read` an Räumen, am Raum der Zuordnung und darunter. Wer es hat, legt dort Verbindungen an, liest sie und bedient sie über die Operationen. Trennen und Entfernen darf, wer eine Verbindung angelegt hat, auch ohne dieses Profil. |
 | `postzugang:owner` | Personen, vom Modul zugeordnet | Liest, was im eigenen Raum der Person im Modul liegt: ihre Anmeldungen und Verbindungen aus der Fassung 0.1.0. Das Modul ordnet es an diesem Raum zu, beim ersten `connect` oder `signIn`. |
 | `postzugang:admin` | Verwaltung | Liest alle Verbindungen in allen Räumen, alle Anmeldungen und die Einstellungen. Darf `setDrone`, `remove` und `forceRemove` aufrufen. Wer den Mandanten verwaltet (`base:admin`), zählt ebenfalls. |
+| `postzugang:processOwner` | Wer sich um Verbindungen kümmert, deren Person kein aktives Konto mehr hat | Liest alle Verbindungen und **alle Aufgaben des Mandanten, auch die anderer Module**. Sparsam zuweisen. Die Aufgabe „neu anmelden“ einer solchen Verbindung geht an diese Rolle. Wer sie hat, sieht, was offen ist; für die neue Anmeldung braucht es auch `connector` am Raum und das Passwort des Postfachs. |
 | `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet nur über Operationen. Liest die Namen von Räumen, aber keine Konten. Das und `create` an Postfächern braucht `mail`, bevor es das Postfach einer Verbindung anlegt. |
 | `postzugang:keeper` | Der Träger des Moduls (`postzugang:system`) | Schreibt alle Objekte des Moduls, Verbindungen in jedem Raum. Kein Mensch und keine Drohne erhält dieses Profil. |
 | `postzugang:granter` | Der Träger `postzugang:assigner` | Ordnet einer Person `owner` an ihrem eigenen Raum zu, sonst nichts. Kein Mensch und keine Drohne erhält dieses Profil. |

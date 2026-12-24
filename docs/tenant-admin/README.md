@@ -14,8 +14,9 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 ## Prerequisites
 
-- **Kernel 0.12.8 or later.**
-- **Module `mail` 0.14.** The module `postzugang` requires `base` and `mail`. From 0.15 on `mail` asks for one more right of the drone before it creates the mailbox of a connection; a later version of `postzugang` brings it. `mail` also runs without `postzugang`.
+- **Kernel 0.13 or later.**
+- **Module `tasks` 0.7 or later.** An expired sign-in becomes a task at the connection.
+- **Module `mail` 0.14.** The module `postzugang` requires `base`, `mail` and `tasks`. From 0.15 on `mail` asks for one more right of the drone before it creates the mailbox of a connection; a later version of `postzugang` brings it. `mail` also runs without `postzugang`.
 - **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
 - **Accounts of organisations.** Every mailbox belongs to a Microsoft 365 account of an organisation. Any directory works; renewing tokens of accounts from two directories in the same tool is not yet proven. The drone refuses personal Microsoft accounts.
 - **Supported addresses.** See [Unsupported addresses](#unsupported-addresses).
@@ -55,6 +56,14 @@ There is exactly one settings object per tenant.
 
 Nobody writes the object directly. You can repeat `setDrone`, for example after replacing the drone account.
 
+### Upgrading to version 0.4.0
+
+1. Upgrade the kernel to 0.13 and `tasks` to 0.7 first; otherwise the kernel refuses the module.
+2. Update the module. Connections that have already expired get their task during the update.
+3. Assign `processOwner` to whoever is to look after connections without an active person. Without a holder nobody sees these tasks through this role.
+
+The drone stays as it is.
+
 ### Upgrading to version 0.3.0
 
 Profiles no longer carry conditions. Rights act at the room of the assignment. Do these steps together with the operator, in this order. If the kernel is upgraded from a version before 0.12 at the same time, it does not load the old version of the module (`module.conditions_unsupported`); nothing is lost, and the module works again after step 3. Install `mail` 0.14 before the two modules of this repository, otherwise the kernel refuses them (`profile.unknown_type`).
@@ -79,6 +88,7 @@ From version 0.1.0 of the module the following holds as well:
 | `postzugang:connector` | People, at a room | `create`, `read` and `write` on connections, `read` on rooms, at the room of the assignment and below. Whoever has it creates connections there, reads them and operates them through the operations. Whoever created a connection may disconnect and remove it, even without this profile. |
 | `postzugang:owner` | People, assigned by the module | Reads what lives in the person's own room in the module: their sign-ins and connections from version 0.1.0. The module assigns it at this room with the first `connect` or `signIn`. |
 | `postzugang:admin` | Administrators | Reads all connections in all rooms, all sign-ins and the settings. May call `setDrone`, `remove` and `forceRemove`. Whoever administers the tenant (`base:admin`) counts as well. |
+| `postzugang:processOwner` | People who look after connections whose person has no active account any more | Reads all connections and **all tasks of the tenant, also those of other modules**. Assign it sparingly. The task "sign in again" of such a connection goes to this role. The holder sees what is open; signing in again also needs `connector` at the room, and the password of the mailbox. |
 | `postzugang:signer` | The drone account, without a room | Reads all connections, sign-ins and settings. Reports only through operations. Reads the names of rooms, but no accounts. `mail` needs this and `create` on mailboxes before it creates the mailbox of a connection. |
 | `postzugang:keeper` | The carrier of the module (`postzugang:system`) | Writes all objects of the module, connections in every room. No human and no drone receives this profile. |
 | `postzugang:granter` | The carrier `postzugang:assigner` | Assigns `owner` to a person at that person's own room, nothing else. No human and no drone receives this profile. |

@@ -221,12 +221,14 @@ Notes:
 | `getrennt` (Disconnected) | No token at the drone. After disconnecting or after a first sign-in that did not succeed. | Sign in again if needed. After disconnecting: revoke at Microsoft. |
 | `anmeldung` (Signing in) | A sign-in is running. | Enter the code at Microsoft or cancel the sign-in. |
 | `verbunden` (Connected) | The drone holds a valid token. Fetching and deposits are possible. | Nothing. |
-| `abgelaufen` (Expired) | The token is no longer valid, or the drone no longer has one. Reasons: Microsoft revoked it or let it expire, the password was changed, the store of the drone was lost. | Sign in again. |
-| `fehler` (Error) | The drone could not renew the token several times, for a reason other than expiry. The code is under "Last error". | Sign in again. If that does not help: ask the administrators and name the code. |
+| `abgelaufen` (Expired) | The token is no longer valid, or the drone no longer has one. Reasons: Microsoft revoked it or let it expire, the password was changed, the store of the drone was lost. | Sign in again. Until then the connection carries a task for you. |
+| `fehler` (Error) | The drone could not renew the token several times, for a reason other than expiry. The code is under "Last error". | Sign in again. Until then the connection carries a task for you. If that does not help: ask the administrators and name the code. |
 | `trennen` (Disconnecting) | The drone is deleting the token. | Wait. If the status stays longer than a few minutes, ask the administrators. |
 | `entfernen` (Removing) | Like `trennen`. After that the connection is deleted. | Wait. |
 
 In `anmeldung`, `trennen` and `entfernen` you cannot start a new sign-in.
+
+The task is called "Postfach <address>: neu anmelden" and is assigned to the person who connected the mailbox. It goes away by itself when the sign-in worked, or when you disconnect or remove the connection. Setting it to done does not replace the sign-in. Whether you find it in your list of tasks depends on the version of `tasks` and on your rights in the room of the connection.
 
 A network outage alone does not change the status. Fetching and deposits then wait and are retried.
 

@@ -287,7 +287,8 @@ first Microsoft account; a new account needs a new connection.
 
 State changes, in one order: the connection gets `status = verbunden`, `statusAt`, `generation + 1`,
 `msTenant`, `signedInOid`, `signedInAs = account`, `connectedAt`, `checkedAt`, `lastError = null`,
-`revokeHint = false`. The sign-in becomes `fertig`, `userCode` is cleared.
+`revokeHint = false`. The sign-in becomes `fertig`, `userCode` is cleared. The task
+["sign in again"](types.md#task-sign-in-again) is taken off, if there is one.
 
 Answer: `{"connection": "<id>", "status": "verbunden", "generation": <new generation>}`.
 
@@ -318,7 +319,7 @@ The codes the drone sends are listed in the
 | `status` | Effect |
 |---|---|
 | missing | `checkedAt = now`, in every status. |
-| `abgelaufen`, `fehler`, `trennen` | Only from `verbunden`: `status`, `statusAt`, `lastError` = the error value. In any other status nothing changes. |
+| `abgelaufen`, `fehler`, `trennen` | Only from `verbunden`: `status`, `statusAt`, `lastError` = the error value. In any other status nothing changes. `abgelaufen` and `fehler` attach the task ["sign in again"](types.md#task-sign-in-again) in the same order. |
 | other | `pz.bad_params` |
 
 Answer: `{"connection": "<id>", "status": "<reported status, or current status>"}`.
@@ -383,7 +384,9 @@ It works in sections of at most 50 objects. Until it is through it answers `{"mo
 and the kernel calls it again with this `state`. A section that runs twice does no harm.
 
 1. Every connection without `importSince` gets `importSince = now` and `importState = aus`: an
-   update fetches only mails from the update on.
+   update fetches only mails from the update on. A connection in `abgelaufen` or `fehler`, also one
+   with a new sign-in running, gets the task ["sign in again"](types.md#task-sign-in-again) unless it
+   carries one. If the drone writes the connection at the same time, it is read again, up to three times.
 2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
    there. A space without a person or a room, or of a deactivated account, is counted as skipped.
 3. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
@@ -459,8 +462,8 @@ stateDiagram-v2
 | `anmeldung` | `verbunden` | `signInDone` | `generation + 1` |
 | `anmeldung` | `statusBefore` (default `getrennt`) | `cancelSignIn`, `signInFailed`, `expireSignIns` | |
 | `verbunden` | `abgelaufen`, `fehler`, `trennen` | `connectionState` | |
-| every status except `trennen`, `entfernen` | `trennen` | `disconnect` | open sign-ins end as `abgebrochen` |
-| every status except `entfernen` | `entfernen` | `remove` | open sign-ins end as `abgebrochen` |
+| every status except `trennen`, `entfernen` | `trennen` | `disconnect` | open sign-ins end as `abgebrochen`; the task is taken off |
+| every status except `entfernen` | `entfernen` | `remove` | open sign-ins end as `abgebrochen`; the task is taken off |
 | `trennen` | `getrennt` | `forgotten` | `revokeHint = true` |
 | `entfernen` | deleted | `forgotten` | |
 | `trennen`, `entfernen` | deleted | `forceRemove` | `statusAt` at least 7 days ago |
