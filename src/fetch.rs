@@ -15,8 +15,13 @@ use sha2::{Digest, Sha256};
 
 use crate::imap::{Fetched, Folder, Session};
 
-/// Größer holt die Drohne eine Nachricht nicht (mail nimmt ein Original bis 16 MiB als Ganzes).
-pub const MAX_MESSAGE: u64 = 16 << 20;
+/// The drone up to 0.3.0 left out messages over 16 MiB. They are looked up once more by the size the
+/// server names; DavMail is set to name the size in Exchange (`imapAlwaysApproxMsgSize`), below the one
+/// of the message itself. Asked for the exact size it would load every message as a whole.
+const ONCE_LEFT_OUT: u64 = 10 << 20;
+/// A read waits this long for a large message, else as long as the session was opened with.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(300);
+const PATIENCE_ELSE: std::time::Duration = std::time::Duration::from_secs(120);
 /// So viele gleiche Fehler bei neuen Nachrichten hintereinander beenden den Durchgang: die Ursache
 /// ist nicht die Nachricht.
 pub const SAME_FAILURE_STOP: u32 = 5;
@@ -50,6 +55,12 @@ pub struct FolderState {
     /// Nachricht als abgewiesen, damit sie den Ordner nicht für immer aufhält.
     #[serde(default)]
     pub line_fails: BTreeMap<u64, u32>,
+    /// Large messages an earlier version left out are noted in `retry`.
+    #[serde(default)]
+    pub large_seen: bool,
+    /// How far the looking for them has come: the UIDs below are done.
+    #[serde(default)]
+    pub large_next: u64,
 }
 
 /// So oft darf das Holen einer Nachricht die Leitung abbrechen, bevor sie als abgewiesen gilt.
@@ -136,6 +147,14 @@ pub trait Importer {
     /// Uploads bytes and answers the ticket to hand on. The same `key` again answers the same
     /// ticket while the last one is not released: a repeated import then has the same body.
     fn upload(&self, bytes: &[u8], key: &str) -> Result<String, KernError>;
+    /// Opens an upload in parts and answers its address.
+    fn open(&self) -> Result<String, KernError>;
+    /// Sends one part, numbered from 1.
+    fn part(&self, session: &str, n: u32, bytes: &[u8]) -> Result<(), KernError>;
+    /// Puts the parts together and answers the ticket.
+    fn complete(&self, session: &str, parts: u32, sha256: &str) -> Result<String, KernError>;
+    /// Gives up an upload in parts; a failure does no harm.
+    fn abandon(&self, session: &str);
     fn import(&self, body: &Value, key: &str) -> Result<Value, KernError>;
     /// Gives up a ticket nobody took; a failure does no harm, the ticket ends by itself.
     fn release(&self, ticket: &str);
@@ -250,6 +269,7 @@ impl Importer for crate::deposit::Kern {
             let (token, path) = self.upload_token(&mut up, fresh)?;
             let sent = kern_error(
                 self.upload_req(
+                    "POST",
                     &format!("{path}?single=1&mediaType=message/rfc822&sha256={sum}"),
                     &token,
                 )
@@ -273,6 +293,54 @@ impl Importer for crate::deposit::Kern {
             .ok_or_else(|| KernError::Infra("answer without a ticket".into()))?;
         up.last = Some((key.to_string(), ticket.clone()));
         Ok(ticket)
+    }
+    fn open(&self) -> Result<String, KernError> {
+        let mut up = self.uploads.lock().unwrap_or_else(|p| p.into_inner());
+        // a new token: it has to last for all the parts
+        let (token, path) = self.upload_token(&mut up, true)?;
+        let v = kern_error(
+            self.upload_req("POST", &format!("{path}/sessions"), &token)
+                .call(),
+        )?;
+        let id = v.get("id").and_then(Value::as_str).unwrap_or_default();
+        // base64url: letters, digits, `-` and `_`
+        if id.is_empty()
+            || !id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        {
+            return Err(KernError::Infra("answer without an upload session".into()));
+        }
+        Ok(format!("{path}/sessions/{id}"))
+    }
+    fn part(&self, session: &str, n: u32, bytes: &[u8]) -> Result<(), KernError> {
+        let mut up = self.uploads.lock().unwrap_or_else(|p| p.into_inner());
+        let (token, _) = self.upload_token(&mut up, false)?;
+        kern_error(
+            self.upload_req("PUT", &format!("{session}/parts/{n}"), &token)
+                .send_bytes(bytes),
+        )
+        .map(|_| ())
+    }
+    fn complete(&self, session: &str, parts: u32, sha256: &str) -> Result<String, KernError> {
+        let mut up = self.uploads.lock().unwrap_or_else(|p| p.into_inner());
+        let (token, _) = self.upload_token(&mut up, false)?;
+        let v = kern_error(
+            self.upload_req("POST", &format!("{session}/complete"), &token)
+                .send_json(
+                    json!({"parts": parts, "sha256": sha256, "mediaType": "message/rfc822"}),
+                ),
+        )?;
+        v.get("ticket")
+            .and_then(Value::as_str)
+            .map(String::from)
+            .ok_or_else(|| KernError::Infra("answer without a ticket".into()))
+    }
+    fn abandon(&self, session: &str) {
+        let mut up = self.uploads.lock().unwrap_or_else(|p| p.into_inner());
+        if let Ok((token, _)) = self.upload_token(&mut up, false) {
+            let _ = self.upload_req("DELETE", session, &token).call();
+        }
     }
     fn release(&self, ticket: &str) {
         let mut up = self.uploads.lock().unwrap_or_else(|p| p.into_inner());
@@ -487,19 +555,115 @@ fn clean_flags(flags: &[String]) -> Vec<String> {
 enum Outcome {
     Imported,
     Duplicate,
-    Skipped(String),
+    /// No longer there.
+    Gone,
     Failed(String),
     Infra(String),
     Stop(String),
 }
 
+/// What a refused upload means.
+fn upload_outcome(e: KernError) -> Outcome {
+    match e {
+        KernError::Infra(e) => Outcome::Infra(e),
+        KernError::Auth(e) => Outcome::Stop(e),
+        KernError::Refused(id, _) => Outcome::Failed(id),
+    }
+}
+
+/// A large message on its way: every chunk the server sends goes on to the kernel as one part.
+struct Parts<'a> {
+    imp: &'a dyn Importer,
+    stop: &'a dyn Fn() -> bool,
+    session: Option<String>,
+    sent: u32,
+    bytes: u64,
+    sum: Sha256,
+    error: Option<KernError>,
+}
+
+impl<'a> Parts<'a> {
+    fn new(imp: &'a dyn Importer, stop: &'a dyn Fn() -> bool) -> Parts<'a> {
+        Parts {
+            imp,
+            stop,
+            session: None,
+            sent: 0,
+            bytes: 0,
+            sum: Sha256::new(),
+            error: None,
+        }
+    }
+    fn try_take(&mut self, chunk: &[u8]) -> Result<(), KernError> {
+        if (self.stop)() {
+            return Err(KernError::Infra("die Drohne hält an".into()));
+        }
+        if self.session.is_none() {
+            self.session = Some(self.imp.open()?);
+        }
+        let session = self.session.as_deref().unwrap_or_default();
+        // the same part again changes nothing at the kernel
+        match self.imp.part(session, self.sent + 1, chunk) {
+            Err(KernError::Infra(_)) => self.imp.part(session, self.sent + 1, chunk)?,
+            other => other?,
+        }
+        self.sent += 1;
+        self.bytes += chunk.len() as u64;
+        self.sum.update(chunk);
+        Ok(())
+    }
+    /// One chunk; false ends the reading, `error` says why.
+    fn take(&mut self, chunk: &[u8]) -> bool {
+        match self.try_take(chunk) {
+            Ok(()) => true,
+            Err(e) => {
+                self.error = Some(e);
+                false
+            }
+        }
+    }
+    fn finish(&mut self) -> Result<String, KernError> {
+        let session = self
+            .session
+            .as_deref()
+            .ok_or_else(|| KernError::Infra("nothing was uploaded".into()))?;
+        let sum: String = self
+            .sum
+            .clone()
+            .finalize()
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let ticket = self.imp.complete(session, self.sent, &sum)?;
+        self.session = None;
+        Ok(ticket)
+    }
+}
+
+impl Drop for Parts<'_> {
+    /// What did not become a ticket is given up.
+    fn drop(&mut self) {
+        if let Some(s) = self.session.take() {
+            self.imp.abandon(&s);
+        }
+    }
+}
+
 fn import_one(imp: &dyn Importer, key: &str, mailbox: &str, folder: &str, m: &Fetched) -> Outcome {
-    let ticket = match imp.upload(&m.raw, key) {
-        Ok(id) => id,
-        Err(KernError::Infra(e)) => return Outcome::Infra(e),
-        Err(KernError::Auth(e)) => return Outcome::Stop(e),
-        Err(KernError::Refused(id, _)) => return Outcome::Failed(id),
-    };
+    match imp.upload(&m.raw, key) {
+        Ok(ticket) => import_ticket(imp, key, mailbox, folder, m, ticket),
+        Err(e) => upload_outcome(e),
+    }
+}
+
+fn import_ticket(
+    imp: &dyn Importer,
+    key: &str,
+    mailbox: &str,
+    folder: &str,
+    m: &Fetched,
+    ticket: String,
+) -> Outcome {
     let mut body = json!({"mailbox": mailbox, "ticket": ticket, "folder": folder, "flags": clean_flags(&m.flags)});
     if let Some(r) = m.internal_date.as_deref().and_then(internaldate_rfc3339) {
         body["receivedAt"] = json!(r);
@@ -538,11 +702,6 @@ fn import_one(imp: &dyn Importer, key: &str, mailbox: &str, folder: &str, m: &Fe
                 Outcome::Duplicate
             } else if id == PAUSED {
                 Outcome::Infra(id)
-            } else if matches!(
-                id.as_str(),
-                "mail.bad_params" | "mail.too_large" | "module.content_too_large"
-            ) {
-                Outcome::Skipped(id)
             } else if matches!(
                 id.as_str(),
                 "rights.denied"
@@ -624,6 +783,7 @@ pub fn pass(
             *fs = FolderState {
                 uidvalidity: v,
                 next: 1,
+                large_seen: true,
                 ..Default::default()
             };
         }
@@ -635,6 +795,85 @@ pub fn pass(
                 continue;
             }
         };
+        if !fs.large_seen {
+            // the ones left out get a place among the retries, due at once
+            let mut old = Vec::new();
+            if fs.next > 1 {
+                match sess.uid_search_from(fs.large_next.max(1), since_imap.as_deref()) {
+                    Ok(u) => old = u,
+                    Err(e) => {
+                        log(format!("Suche im Ordner: {e}"));
+                        p.folder_errors += 1;
+                        continue;
+                    }
+                }
+            }
+            old.retain(|u| *u < fs.next && *u >= fs.large_next);
+            old.sort_unstable();
+            for chunk in old.chunks(50) {
+                if full(&p) {
+                    st.cursor = Some(name);
+                    return p;
+                }
+                let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
+                match sess.uid_sizes(chunk) {
+                    Ok(z) => {
+                        let mut n = 0;
+                        for (u, _) in z.iter().filter(|(_, z)| *z > ONCE_LEFT_OUT) {
+                            fs.retry.entry(*u).or_insert_with(|| {
+                                n += 1;
+                                Retry::default()
+                            });
+                        }
+                        if n > 0 {
+                            log(format!(
+                                "Ordner {name}: {n} große Nachrichten werden nachgeholt"
+                            ));
+                        }
+                    }
+                    // no sizes from this server: nothing to go by
+                    Err(crate::imap::FetchError::Msg(e)) => {
+                        log(format!(
+                            "Ordner {name}: große Nachrichten nicht gesucht, Größen abgelehnt: {e}"
+                        ));
+                        break;
+                    }
+                    Err(e) => {
+                        // the same messages must not hold up the folder for ever; no UID is 0
+                        let n = fs.line_fails.entry(0).or_default();
+                        *n += 1;
+                        if *n >= LINE_TRIES {
+                            fs.line_fails.remove(&0);
+                            fs.large_next = chunk.last().map_or(0, |u| u + 1);
+                            log(format!(
+                                "Ordner {name}: UID {} bis {} nicht nach großen Nachrichten durchsucht",
+                                chunk[0],
+                                fs.large_next - 1
+                            ));
+                        }
+                        p.infra = Some(match save(st) {
+                            Ok(()) => format!("Größen: {e}"),
+                            Err(e) => e,
+                        });
+                        st.cursor = Some(name);
+                        return p;
+                    }
+                }
+                fs.line_fails.remove(&0);
+                fs.large_next = chunk.last().map_or(0, |u| u + 1);
+                if let Err(e) = save(st) {
+                    p.infra = Some(e);
+                    return p;
+                }
+            }
+            let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
+            fs.large_seen = true;
+            if let Err(e) = save(st) {
+                p.infra = Some(e);
+                return p;
+            }
+        }
+        let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
         new.retain(|u| !fs.retry.contains_key(u));
         let due: Vec<u64> = fs
             .retry
@@ -652,7 +891,7 @@ pub fn pass(
             let uids: Vec<u64> = chunk.iter().map(|(u, _)| *u).collect();
             let sizes: Option<BTreeMap<u64, u64>> = match sess.uid_sizes(&uids) {
                 Ok(s) => Some(s.into_iter().collect()),
-                // der Server lehnt die Größen ab: einzeln holen, MAX_LITERAL begrenzt dann
+                // der Server lehnt die Größen ab: einzeln holen
                 Err(crate::imap::FetchError::Msg(e)) => {
                     log(format!("Größen abgelehnt, hole einzeln: {e}"));
                     None
@@ -685,20 +924,43 @@ pub fn pass(
                     };
                 // fehlt die Größe, wird trotzdem geholt: der Server sagt dann, ob es sie noch gibt
                 let size = sizes.as_ref().and_then(|z| z.get(&uid).copied());
-                let outcome = match size {
-                    Some(z) if z > MAX_MESSAGE => Outcome::Skipped(format!("zu groß ({z} Byte)")),
-                    _ => match sess.uid_fetch_peek(uid) {
-                        Ok(Some(m)) if m.raw.len() as u64 > MAX_MESSAGE => {
-                            Outcome::Skipped(format!("zu groß ({} Byte)", m.raw.len()))
-                        }
+                let large = size.is_some_and(|z| z > ONCE_LEFT_OUT);
+                if large {
+                    sess.set_read_timeout(PATIENCE);
+                }
+                let mut parts = Parts::new(imp, stop);
+                let got = sess.uid_fetch_peek(uid, &mut |chunk| parts.take(chunk));
+                if large {
+                    sess.set_read_timeout(PATIENCE_ELSE);
+                }
+                p.bytes += parts.bytes;
+                let outcome = if let Some(e) = parts.error.take() {
+                    // the kernel did not take a part; the rest of the message was not read
+                    let o = upload_outcome(e);
+                    if matches!(o, Outcome::Failed(_)) {
+                        line_broke = Some("Hochladen abgewiesen".into());
+                    }
+                    o
+                } else {
+                    match got {
+                        Ok(Some(m)) if m.streamed => match parts.finish() {
+                            Ok(ticket) => {
+                                let o =
+                                    import_ticket(imp, &key, mailbox, &name, &m, ticket.clone());
+                                // nobody uses it again: the next try reads and sends the message
+                                // anew. An import that still runs takes it first or fails.
+                                if matches!(o, Outcome::Infra(_) | Outcome::Stop(_)) {
+                                    imp.release(&ticket);
+                                }
+                                o
+                            }
+                            Err(e) => upload_outcome(e),
+                        },
                         Ok(Some(m)) => {
                             p.bytes += m.raw.len() as u64;
                             import_one(imp, &key, mailbox, &name, &m)
                         }
-                        Ok(None) => Outcome::Skipped("gone".into()),
-                        Err(crate::imap::FetchError::TooLarge) => {
-                            Outcome::Skipped("zu groß".into())
-                        }
+                        Ok(None) => Outcome::Gone,
                         Err(crate::imap::FetchError::Msg(e)) => Outcome::Failed(format!(
                             "imap.fetch: {}",
                             e.chars().take(120).collect::<String>()
@@ -716,8 +978,9 @@ pub fn pass(
                                 Outcome::Infra(format!("FETCH: {e}"))
                             }
                         }
-                    },
+                    }
                 };
+                drop(parts);
                 let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
                 if !matches!(outcome, Outcome::Infra(_)) {
                     fs.line_fails.remove(&uid);
@@ -733,7 +996,7 @@ pub fn pass(
                         st.cursor = Some(name);
                         return p;
                     }
-                    Outcome::Imported | Outcome::Duplicate | Outcome::Skipped(_) => {
+                    Outcome::Imported | Outcome::Duplicate | Outcome::Gone => {
                         fs.retry.remove(&uid);
                         match &outcome {
                             Outcome::Imported => {
@@ -741,16 +1004,11 @@ pub fn pass(
                                 st.imported += 1;
                             }
                             Outcome::Duplicate => p.duplicates += 1,
-                            Outcome::Skipped(why) => {
+                            Outcome::Gone => {
                                 p.skipped += 1;
                                 st.skipped += 1;
                                 log(format!(
-                                    "übersprungen: Ordner {name}, UID {uid}: {}",
-                                    if why == "gone" {
-                                        "nicht mehr da"
-                                    } else {
-                                        why.as_str()
-                                    }
+                                    "übersprungen: Ordner {name}, UID {uid}: nicht mehr da"
                                 ));
                             }
                             _ => {}
@@ -915,6 +1173,15 @@ mod tests {
 
     /// Ein kleiner IMAP-Server: INBOX mit UIDs 1–3 (UID 2 nimmt mail nicht an), Papierkorb mit 9.
     /// Er schreibt jeden Befehl mit.
+    /// With this `bad`, UID 1 is a message of 17 MiB that the server calls 12 MiB large.
+    const LARGE: u64 = 500;
+
+    fn large_body() -> Vec<u8> {
+        let mut b = b"Subject: m1\r\n\r\n".to_vec();
+        b.extend((0..(17usize << 20)).map(|i| (i % 251) as u8));
+        b
+    }
+
     fn fake_imap() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         fake_imap_with(0)
     }
@@ -977,7 +1244,12 @@ mod tests {
                     } else if cmd.contains("RFC822.SIZE") {
                         let set = cmd.split_whitespace().nth(2).unwrap();
                         for (n, u) in set.split(',').enumerate() {
-                            out += &format!("* {} FETCH (UID {u} RFC822.SIZE 20)\r\n", n + 1);
+                            let z = if bad == LARGE && u == "1" {
+                                12 << 20
+                            } else {
+                                20
+                            };
+                            out += &format!("* {} FETCH (UID {u} RFC822.SIZE {z})\r\n", n + 1);
                         }
                     } else if bad > 1000
                         && cmd.contains("BODY.PEEK[]")
@@ -993,10 +1265,16 @@ mod tests {
                         continue;
                     } else if cmd.contains("BODY.PEEK[]") {
                         let u: u64 = cmd.split_whitespace().nth(2).unwrap().parse().unwrap();
-                        let body = format!("Subject: m{u}\r\n\r\nhi{u}\r\n");
+                        let body = if bad == LARGE && u == 1 {
+                            large_body()
+                        } else {
+                            format!("Subject: m{u}\r\n\r\nhi{u}\r\n").into_bytes()
+                        };
                         w.write_all(format!("* 1 FETCH (UID {u} INTERNALDATE \"04-Dec-2026 10:00:00 +0000\" FLAGS (\\Seen) BODY[] {{{}}}\r\n", body.len()).as_bytes()).unwrap();
-                        w.write_all(body.as_bytes()).unwrap();
-                        w.write_all(b")\r\n").unwrap();
+                        // the drone may leave in the middle
+                        if w.write_all(&body).is_err() || w.write_all(b")\r\n").is_err() {
+                            break;
+                        }
                     }
                     out += &format!("{tag} OK done\r\n");
                     w.write_all(out.as_bytes()).unwrap();
@@ -1015,7 +1293,26 @@ mod tests {
         released: std::cell::RefCell<Vec<String>>,
     }
 
+    /// No parts: these kernels are asked with small messages only.
+    macro_rules! no_parts {
+        () => {
+            fn open(&self) -> Result<String, KernError> {
+                panic!("open")
+            }
+            fn part(&self, _: &str, _: u32, _: &[u8]) -> Result<(), KernError> {
+                panic!("part")
+            }
+            fn complete(&self, _: &str, _: u32, _: &str) -> Result<String, KernError> {
+                panic!("complete")
+            }
+            fn abandon(&self, _: &str) {
+                panic!("abandon")
+            }
+        };
+    }
+
     impl Importer for FakeKern {
+        no_parts!();
         fn upload(&self, bytes: &[u8], _key: &str) -> Result<String, KernError> {
             Ok(String::from_utf8_lossy(bytes)
                 .lines()
@@ -1181,6 +1478,198 @@ mod tests {
         assert_eq!(st.folders["INBOX"].next, 4);
     }
 
+    /// A kernel that takes parts; from part `refuse` on it answers `code`.
+    #[derive(Default)]
+    struct PartKern {
+        small: FakeKern,
+        got: std::cell::RefCell<Vec<u8>>,
+        log: std::cell::RefCell<Vec<String>>,
+        refuse: Option<(u32, &'static str)>,
+        /// Answer of the import.
+        away: bool,
+    }
+
+    impl Importer for PartKern {
+        fn upload(&self, bytes: &[u8], key: &str) -> Result<String, KernError> {
+            self.small.upload(bytes, key)
+        }
+        fn open(&self) -> Result<String, KernError> {
+            self.log.borrow_mut().push("open".into());
+            Ok("s1".into())
+        }
+        fn part(&self, session: &str, n: u32, bytes: &[u8]) -> Result<(), KernError> {
+            assert!(bytes.len() <= crate::imap::CHUNK);
+            self.log.borrow_mut().push(format!("{session} {n}"));
+            match self.refuse {
+                Some((from, "")) if n >= from => Err(KernError::Infra("away".into())),
+                Some((from, id)) if n >= from => Err(KernError::Refused(id.into(), Value::Null)),
+                _ => {
+                    self.got.borrow_mut().extend_from_slice(bytes);
+                    Ok(())
+                }
+            }
+        }
+        fn complete(&self, session: &str, parts: u32, sha256: &str) -> Result<String, KernError> {
+            let sum: String = Sha256::digest(&*self.got.borrow())
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            assert_eq!(sum, sha256);
+            self.log
+                .borrow_mut()
+                .push(format!("{session} complete {parts}"));
+            Ok("up-large".into())
+        }
+        fn abandon(&self, session: &str) {
+            self.log.borrow_mut().push(format!("{session} abandon"));
+        }
+        fn import(&self, body: &Value, key: &str) -> Result<Value, KernError> {
+            if self.away {
+                return Err(KernError::Infra("import away".into()));
+            }
+            self.small.import(body, key)
+        }
+        fn release(&self, ticket: &str) {
+            self.small.release(ticket)
+        }
+    }
+
+    fn large_pass(k: &PartKern, st: &mut State) -> Pass {
+        large_pass_until(k, st, &|| false)
+    }
+
+    fn large_pass_until(k: &PartKern, st: &mut State, stop: &dyn Fn() -> bool) -> Pass {
+        let (addr, _) = fake_imap_with(LARGE);
+        let lim = Limits {
+            messages: 50,
+            bytes: 64 << 20,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(20),
+        };
+        let mut sess = Session::connect(&addr, std::time::Duration::from_secs(5)).unwrap();
+        let p = pass(
+            &mut sess,
+            k,
+            "c1",
+            "mb1",
+            None,
+            st,
+            &lim,
+            1000,
+            stop,
+            &mut |_| Ok(()),
+            &mut |_| {},
+        );
+        // ends at once, also in the middle of an answer
+        sess.logout();
+        p
+    }
+
+    /// The state of a drone that left UID 1 out: everything was looked at.
+    fn state_of_0_3_0() -> State {
+        serde_json::from_value(json!({
+            "version": 1,
+            "folders": {"INBOX": {"uidvalidity": 1, "next": 4}},
+            "skipped": 1,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_large_message_left_out_before_is_fetched_once_in_parts() {
+        let k = PartKern::default();
+        let mut st = state_of_0_3_0();
+        let p = large_pass(&k, &mut st);
+        assert!(p.complete && p.infra.is_none(), "{p:?}");
+        // the small ones are not fetched again
+        assert_eq!((p.imported, p.duplicates, p.retried), (1, 0, 0));
+        assert_eq!(p.bytes, large_body().len() as u64);
+        assert!(*k.got.borrow() == large_body());
+        assert_eq!(
+            *k.log.borrow(),
+            ["open", "s1 1", "s1 2", "s1 3", "s1 complete 3"]
+        );
+        let b = k.small.bodies.borrow()[0].clone();
+        assert_eq!(
+            (&b["ticket"], &b["flags"]),
+            (&json!("up-large"), &json!(["\\Seen"]))
+        );
+        let inbox = &st.folders["INBOX"];
+        assert!(inbox.large_seen && inbox.retry.is_empty());
+        // and not a second time
+        let p = large_pass(&k, &mut st);
+        assert_eq!((p.imported, k.log.borrow().len()), (0, 5));
+    }
+
+    #[test]
+    fn a_large_message_the_kernel_does_not_take() {
+        // refused: booked for another try, the upload is given up
+        let k = PartKern {
+            refuse: Some((2, "upload.too_large")),
+            ..Default::default()
+        };
+        let mut st = state_of_0_3_0();
+        let p = large_pass(&k, &mut st);
+        assert!(p.infra.is_some(), "{p:?}");
+        assert_eq!(*k.log.borrow(), ["open", "s1 1", "s1 2", "s1 abandon"]);
+        let r = &st.folders["INBOX"].retry[&1];
+        assert_eq!((r.tries, r.error.as_str()), (1, "upload.too_large"));
+        // away: the part once more, then later, nothing is booked
+        let k = PartKern {
+            refuse: Some((1, "")),
+            ..Default::default()
+        };
+        let mut st = state_of_0_3_0();
+        let p = large_pass(&k, &mut st);
+        assert_eq!(p.infra.as_deref(), Some("away"));
+        assert_eq!(*k.log.borrow(), ["open", "s1 1", "s1 1", "s1 abandon"]);
+        assert_eq!(st.folders["INBOX"].retry[&1].tries, 0);
+        assert!(st.folders["INBOX"].line_fails.is_empty());
+        // uploaded, but no answer to the import: the ticket is given back, nothing is booked
+        let k = PartKern {
+            away: true,
+            ..Default::default()
+        };
+        let mut st = state_of_0_3_0();
+        let p = large_pass(&k, &mut st);
+        assert_eq!(p.infra.as_deref(), Some("import away"));
+        assert_eq!(*k.small.released.borrow(), ["up-large"]);
+        assert_eq!(st.folders["INBOX"].retry[&1].tries, 0);
+    }
+
+    #[test]
+    fn a_stop_in_the_middle_of_a_large_message() {
+        let k = PartKern::default();
+        let mut st = state_of_0_3_0();
+        // as soon as the first part is there
+        let p = large_pass_until(&k, &mut st, &|| k.log.borrow().len() >= 2);
+        assert!(p.infra.is_some(), "{p:?}");
+        assert_eq!(*k.log.borrow(), ["open", "s1 1", "s1 abandon"]);
+        assert_eq!(st.folders["INBOX"].retry[&1].tries, 0);
+        // the next pass goes on with it
+        k.log.borrow_mut().clear();
+        k.got.borrow_mut().clear();
+        assert_eq!(large_pass(&k, &mut st).imported, 1);
+    }
+
+    #[test]
+    fn looking_for_large_messages_stops_and_goes_on() {
+        let k = PartKern::default();
+        let mut st = state_of_0_3_0();
+        // stopped once the folder is open: nothing is taken for done
+        let calls = std::cell::Cell::new(0);
+        let p = large_pass_until(&k, &mut st, &|| {
+            calls.set(calls.get() + 1);
+            calls.get() > 1
+        });
+        assert!(!p.complete && p.infra.is_none(), "{p:?}");
+        assert!(!st.folders["INBOX"].large_seen);
+        // an earlier slice came past UID 1: it is not looked at again
+        st.folders.get_mut("INBOX").unwrap().large_next = 2;
+        let p = large_pass(&k, &mut st);
+        assert!(p.complete && st.folders["INBOX"].large_seen);
+        assert_eq!(p.imported, 0);
+    }
+
     #[test]
     fn stop_ends_the_pass_and_keeps_the_cursor() {
         let (addr, _) = fake_imap();
@@ -1257,6 +1746,7 @@ mod tests {
     /// A kernel that refuses or takes an import with one answer.
     struct Answer(&'static str);
     impl Importer for Answer {
+        no_parts!();
         fn upload(&self, _: &[u8], _: &str) -> Result<String, KernError> {
             Ok("tk_1".into())
         }
@@ -1273,13 +1763,14 @@ mod tests {
     fn answers_of_import() {
         let m = Fetched {
             raw: b"Subject: x".to_vec(),
+            streamed: false,
             internal_date: None,
             flags: vec![],
         };
         let kind = |id| match import_one(&Answer(id), "k", "mb", "INBOX", &m) {
             Outcome::Imported => "imported",
             Outcome::Duplicate => "duplicate",
-            Outcome::Skipped(_) => "skipped",
+            Outcome::Gone => "gone",
             Outcome::Failed(_) => "failed",
             Outcome::Infra(_) => "infra",
             Outcome::Stop(_) => "stop",
@@ -1288,13 +1779,6 @@ mod tests {
         // an uncut mail is stored; the cutting drone goes on with it
         assert_eq!(kind(""), "imported");
         assert_eq!(kind("mail.duplicate"), "duplicate");
-        for id in [
-            "mail.bad_params",
-            "mail.too_large",
-            "module.content_too_large",
-        ] {
-            assert_eq!(kind(id), "skipped", "{id}");
-        }
         for id in [
             "rights.denied",
             "object.not_found",
@@ -1305,7 +1789,14 @@ mod tests {
         ] {
             assert_eq!(kind(id), "stop", "{id}");
         }
-        for id in ["ticket.invalid", "module.timeout", "x.y"] {
+        // reported and tried again, not passed over in silence
+        for id in [
+            "ticket.invalid",
+            "module.timeout",
+            "mail.bad_params",
+            "mail.too_large",
+            "x.y",
+        ] {
             assert_eq!(kind(id), "failed", "{id}");
         }
     }
@@ -1313,6 +1804,7 @@ mod tests {
     /// The first key was used before; what the import under another key answers is up to mail.
     struct UsedKey(std::cell::RefCell<Vec<String>>, Option<&'static str>);
     impl Importer for UsedKey {
+        no_parts!();
         fn upload(&self, _: &[u8], _: &str) -> Result<String, KernError> {
             Ok("tk_9".into())
         }
@@ -1334,6 +1826,7 @@ mod tests {
     fn a_used_key_is_no_proof_that_the_mail_is_there() {
         let m = Fetched {
             raw: b"Subject: x".to_vec(),
+            streamed: false,
             internal_date: None,
             flags: vec![],
         };
@@ -1404,6 +1897,10 @@ mod tests {
                     (200, json!({"released": true}))
                 } else if auth == "Upload T1" {
                     (401, json!({"error_id": "upload.token_expired"}))
+                } else if url.ends_with("/sessions") {
+                    (200, json!({"id": "5e-5_5"}))
+                } else if r.method() == &tiny_http::Method::Put {
+                    (200, json!({"part": 1}))
                 } else if body == b"full" {
                     (409, json!({"error_id": "upload.staging_full"}))
                 } else {
@@ -1459,5 +1956,25 @@ mod tests {
         };
         // errors go to the log: no token in them
         assert!(!e.contains("T2") && !e.contains("account"), "{e}");
+        // in parts: a new token for all of them
+        let from = seen.lock().unwrap().len();
+        let up = k.open().unwrap();
+        k.part(&up, 1, b"ab").unwrap();
+        assert_eq!(k.complete(&up, 1, "00").unwrap(), "tk_4");
+        k.abandon(&up);
+        let s: Vec<String> = seen.lock().unwrap()[from..]
+            .iter()
+            .map(|(u, a, b)| format!("{u} {a} {b}"))
+            .collect();
+        assert_eq!(
+            s,
+            [
+                "POST /v1/upload-tokens Bearer account ",
+                "POST /upload/0a-1b/sessions Upload T3 ",
+                "PUT /upload/0a-1b/sessions/5e-5_5/parts/1 Upload T3 ab",
+                r#"POST /upload/0a-1b/sessions/5e-5_5/complete Upload T3 {"mediaType":"message/rfc822","parts":1,"sha256":"00"}"#,
+                "DELETE /upload/0a-1b/sessions/5e-5_5 Upload T3 ",
+            ]
+        );
     }
 }

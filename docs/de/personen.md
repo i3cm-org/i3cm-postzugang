@@ -130,7 +130,7 @@ Nach der ersten erfolgreichen Anmeldung lässt die Drohne beim Modul `mail` ein 
 - **Welche Ordner.** Alle außer Papierkorb, Junk, Entwürfe und Postausgang samt ihren Unterordnern.
 - **Ab wann.** Ab dem Zeitpunkt, den Sie beim Verbinden genannt haben.
 - **In kleinen Schritten.** Ein großes Postfach braucht viele Durchgänge. Neue Mails kommen zuerst. Ist alles geholt, sieht die Drohne etwa alle 5 Minuten nach.
-- **Große Mails.** Nachrichten über 16 MiB überspringt die Drohne.
+- **Große Mails.** Die Drohne holt Nachrichten jeder Größe. Eine Nachricht über 16 MiB erscheint zuerst ohne Betreff, Absender und Text; eine Drohne des Moduls `mail` trägt sie später nach.
 - **Wer die Mails sieht,** regeln die Rechte des Raums und das Modul `mail`.
 - **Beim Trennen** endet das Holen. Die geholten Mails bleiben in `mail`. Nach einer erneuten Anmeldung setzt die Drohne dort fort, wo sie stand.
 - **Geholte Mails bleiben unverändert.** `mail` friert jede eingehende Mail beim Import ein; dort kann sie niemand ändern oder löschen. Das gilt auch für unerwünschte Mails im Posteingang, die Microsoft nicht als Junk einsortiert hat. *Offene Frage:* Wie solche Mails aus Listen und Suche verschwinden, ohne gelöscht zu werden, ist noch nicht entschieden.

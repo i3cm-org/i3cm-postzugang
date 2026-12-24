@@ -65,7 +65,7 @@ Profiles no longer carry conditions. Rights act at the room of the assignment. D
 4. Assign the drone account `mail:fetcher` and `mail-imap-proposal:depositor` without a room, and end its assignments of `mail:importer` and `mail:depositor`.
 5. Assign `connector` at a room to everyone who has held it without one. **Until then these people can neither connect mailboxes nor sign in again.**
 6. End assignments of `postzugang:owner` made by hand without a room. They no longer give anything.
-7. Have the operator start the drone in version 0.3.0. Drone 0.1.0 does not work with this version.
+7. Have the operator start the drone in version 0.3.0 or later. Drone 0.1.0 does not work with this version.
 
 From version 0.1.0 of the module the following holds as well:
 

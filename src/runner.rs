@@ -32,6 +32,7 @@ fn props(cfg: &Config, mailbox: &str) -> String {
          davmail.allowRemote=true\n\
          davmail.bindAddress=\n\
          davmail.enableKeepAlive=false\n\
+         davmail.imapAlwaysApproxMsgSize=true\n\
          davmail.oauth.persistToken=true\n\
          davmail.oauth.tokenFilePath={w}/oauth.properties\n\
          davmail.userWhiteList={mailbox}\n\
