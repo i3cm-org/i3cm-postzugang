@@ -24,6 +24,9 @@ pub const PERSON_ACCOUNT: &str = "base:PersonAccount";
 pub const ACCOUNT: &str = "base:Account";
 pub const DRONE_ACCOUNT: &str = "base:DroneAccount";
 pub const ASSIGNMENT: &str = "base:Assignment";
+pub const TASK: &str = "tasks:Task";
+/// Stands for whoever looks after connections whose person has no active account any more.
+pub const PROCESS_OWNER: &str = "postzugang:processOwner";
 /// Marks the rooms and carriers a module declares.
 pub const REGISTERED: &str = "base:Registered";
 /// The profile a person holds at the own room; only `sync_owner` assigns it.
@@ -45,6 +48,12 @@ pub const KEEP_ENDED_DAYS: i64 = 30;
 pub const DELETE_PER_RUN: usize = 50;
 /// Objects one section of `setup` works on; each section is an order of its own.
 pub const SETUP_PER_SECTION: usize = 50;
+/// Connections per section: an expired one costs several reads and the checks of `tasks`.
+pub const CONNECTIONS_PER_SECTION: usize = 20;
+/// Connections whose task the schedule `checkTasks` changes per run.
+pub const TASKS_PER_RUN: usize = 20;
+/// Pages of 100 connections `checkTasks` looks at per run; the run has to fit the time limit.
+pub const TASK_PAGES: usize = 5;
 /// Days a connection must have been `trennen` or `entfernen` before `forceRemove`.
 pub const FORCE_REMOVE_DAYS: i64 = 7;
 /// Code kinds and the link the view shows for them; nothing else is accepted.
@@ -311,6 +320,137 @@ pub fn guarded(ops: Vec<Value>, views: &[&Value]) -> Value {
         }
     }
     json!({ "ops": ops, "expectVersions": ex })
+}
+
+/// In these states only a new sign-in helps, and only a person can do it.
+fn needs_sign_in(status: &str) -> bool {
+    matches!(status, "abgelaufen" | "fehler")
+}
+
+fn deactivated(account: &Value) -> bool {
+    part(account, ACCOUNT)
+        .and_then(|p| p.get("deactivated"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
+/// Is it there and not a deactivated account? An assignee may also be a group.
+fn not_deactivated(host: &dyn Host, id: &str) -> bool {
+    host.get_as_system(id).is_ok_and(|v| !deactivated(&v))
+}
+
+/// Is this a person's account, there and active?
+fn active(host: &dyn Host, account: &str) -> bool {
+    host.get_as_system(account)
+        .is_ok_and(|v| part(&v, PERSON_ACCOUNT).is_some() && !deactivated(&v))
+}
+
+/// The ends a task can be linked at. The kernel refuses to detach a type while one of them holds a
+/// link, whoever made it.
+const TASK_ENDS: [(&str, &str); 10] = [
+    ("assignees", "tasks:Task.assignees"),
+    ("editor", "tasks:Task.editor"),
+    ("concerns", "tasks:Task.concerns"),
+    ("escalateTo", "tasks:Task.escalateTo"),
+    ("parent", "tasks:Task.parent"),
+    ("subtasks", "tasks:Task.parent"),
+    ("series", "tasks:Task.series"),
+    ("occurrences", "tasks:Task.series"),
+    ("current", "tasks:Task.current"),
+    ("currentOf", "tasks:Task.current"),
+];
+
+/// Ends every link of the task at one end. The reference is named as well: a type of another module
+/// on the connection may have an end of the same name.
+fn unlink_all(id: &str, end: &str, reference: &str) -> Value {
+    json!({ "op": "unlink", "id": id, "end": end, "reference": reference })
+}
+
+/// What others may write of the task on a connection. Not the rest: its subject and origin are the
+/// module's, and a series would make tasks of its own beside the connection.
+const TASK_WORK: [&str; 11] = [
+    "status",
+    "description",
+    "waitingFor",
+    "due",
+    "dueDate",
+    "deferredTo",
+    "followUpAt",
+    "plannedAt",
+    "doneAt",
+    "advancedAt",
+    "escalatedAt",
+];
+
+/// What brings the task "sign in again" on a connection that needs a new sign-in into order; empty
+/// when it is. Without a task it is attached; one that was closed by hand is opened again; one that
+/// has neither a role nor an active assignee any more gets a new responsible.
+fn task_ops(host: &dyn Host, view: &Value, id: &str) -> Result<Vec<Value>, String> {
+    let owner = attr(view, CONNECTION, "ownerId")
+        .or_else(|| reference(view, "owner"))
+        .filter(|o| active(host, o));
+    let assign =
+        |o: &str| json!({ "op": "link", "reference": "tasks:Task.assignees", "from": id, "to": o });
+    let role = if owner.is_none() {
+        json!(PROCESS_OWNER)
+    } else {
+        Value::Null
+    };
+    let Some(task) = part(view, TASK) else {
+        let address = attr(view, CONNECTION, "address").unwrap_or_default();
+        // every attribute is written: the kernel brings back the values of an earlier task otherwise
+        let mut ops = vec![json!({ "op": "attach", "id": id, "type": TASK, "values": {
+            "subject": format!("Postfach {address}: neu anmelden"),
+            "status": "open", "origin": "postzugang", "role": role,
+            "description": null, "due": null, "dueDate": null, "deferredTo": null,
+            "followUpAt": null, "plannedAt": null, "doneAt": null, "waitingFor": null,
+            "recurrence": null, "advancedAt": null, "escalatedAt": null,
+        } })];
+        ops.extend(owner.as_deref().map(assign));
+        return Ok(ops);
+    };
+    let text = |name: &str| task.get(name).and_then(Value::as_str).unwrap_or_default();
+    let mut ops = Vec::new();
+    let mut change = serde_json::Map::new();
+    if matches!(text("status"), "done" | "cancelled") {
+        change.insert("status".into(), json!("open"));
+    }
+    if text("role").is_empty() {
+        let assignees = host.ends_as_system(id, "assignees")?;
+        // `tasks` refuses a role on a task in a tree or a series; an order that fails would keep the
+        // others of the run waiting, so such a task stays as it is
+        let mut bound = false;
+        if owner.is_none() {
+            for (end, _) in TASK_ENDS.iter().skip(4) {
+                bound = bound || !host.ends_as_system(id, end)?.is_empty();
+            }
+        }
+        if !bound && !assignees.iter().any(|a| not_deactivated(host, a)) {
+            ops.push(unlink_all(id, "assignees", "tasks:Task.assignees"));
+            match &owner {
+                Some(o) => ops.push(assign(o)),
+                None => {
+                    change.insert("role".into(), role);
+                }
+            }
+        }
+    }
+    if !change.is_empty() {
+        ops.push(json!({ "op": "update", "id": id, "types": { TASK: change } }));
+    }
+    Ok(ops)
+}
+
+/// Takes the task off again: signed in, or nobody wants the connection any more.
+fn task_done_ops(view: &Value, id: &str) -> Vec<Value> {
+    if part(view, TASK).is_none() {
+        return Vec::new();
+    }
+    TASK_ENDS
+        .iter()
+        .map(|(end, reference)| unlink_all(id, end, reference))
+        .chain([json!({ "op": "detach", "id": id, "type": TASK })])
+        .collect()
 }
 
 fn back_to_before(view: &Value) -> String {
@@ -679,6 +819,7 @@ pub fn disconnect(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Some("{\"class\":\"user\",\"code\":\"pz.disconnected\"}"),
     )?;
     ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "trennen", "statusAt": ts(host.now()) } } }));
+    ops.extend(task_done_ops(&v, &id));
     host.order_as_system(&guarded(ops, &[&v]))?;
     Ok(json!({ "connection": id, "status": "trennen" }))
 }
@@ -702,6 +843,7 @@ pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Some("{\"class\":\"user\",\"code\":\"pz.removed\"}"),
     )?;
     ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "entfernen", "statusAt": ts(host.now()) } } }));
+    ops.extend(task_done_ops(&v, &id));
     host.order_as_system(&guarded(ops, &[&v]))?;
     Ok(json!({ "connection": id, "status": "entfernen" }))
 }
@@ -990,6 +1132,7 @@ pub fn sign_in_done(host: &dyn Host, params: &Value) -> Result<Value, String> {
         "signedInOid": oid, "signedInAs": account, "connectedAt": ts(now), "checkedAt": ts(now),
         "lastError": null, "revokeHint": false } } }));
     ops.push(json!({ "op": "update", "id": id, "types": { SIGNIN: { "status": "fertig", "userCode": null } } }));
+    ops.extend(task_done_ops(&cv, &c));
     host.order_as_system(&guarded(ops, &[&si, &cv]))?;
     Ok(json!({ "connection": c, "status": "verbunden", "generation": generation }))
 }
@@ -1068,9 +1211,13 @@ pub fn connection_state(host: &dyn Host, params: &Value) -> Result<Value, String
             if st != "verbunden" {
                 return Ok(json!({ "connection": id, "status": st }));
             }
-            vec![
+            let mut ops = vec![
                 json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": t, "statusAt": now, "lastError": error_value(params) } } }),
-            ]
+            ];
+            if needs_sign_in(t) {
+                ops.extend(task_ops(host, &v, &id)?);
+            }
+            ops
         }
         Some(_) => {
             return Err(error(
@@ -1184,9 +1331,32 @@ pub fn forgotten(host: &dyn Host, params: &Value) -> Result<Value, String> {
 // hook, lifecycle, schedule
 
 /// Hook `checkWrite` (phase `before`): only the carrier `system` writes, links and unlinks the
-/// objects of the module; every other identity, also the keeper of the tenant, is refused.
+/// objects of the module; every other identity, also the keeper of the tenant, is refused. The task
+/// on a connection is the exception: whoever may write `tasks:Task` there works on it, but only the
+/// carrier attaches it and takes it off.
 pub fn check_write(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if host.is_system()? {
+        return Ok(json!({}));
+    }
+    let of_tasks = |t: &str| t.starts_with("tasks:");
+    let passes = match params.get("on").and_then(Value::as_str) {
+        Some("update") => params
+            .pointer("/op/types")
+            .and_then(Value::as_object)
+            .is_some_and(|t| {
+                t.len() == 1
+                    && t.get(TASK)
+                        .and_then(Value::as_object)
+                        .is_some_and(|a| a.keys().all(|k| TASK_WORK.contains(&k.as_str())))
+            }),
+        // types of other modules than `tasks` are none of our business
+        Some("attach" | "detach") => params
+            .get("typeName")
+            .and_then(Value::as_str)
+            .is_some_and(|t| !of_tasks(t) && !t.starts_with("postzugang:")),
+        _ => false,
+    };
+    if passes {
         return Ok(json!({}));
     }
     Err(error_status(
@@ -1211,6 +1381,71 @@ fn system_only(host: &dyn Host) -> Result<(), String> {
     }
 }
 
+/// The connection stays expired until somebody signs in, also while a new sign-in is running.
+fn expired(view: &Value) -> bool {
+    match status(view, CONNECTION).as_str() {
+        "anmeldung" => needs_sign_in(&back_to_before(view)),
+        st => needs_sign_in(st),
+    }
+}
+
+/// Brings a connection of an earlier version up to date.
+fn take_over(host: &dyn Host, id: &str, now: &str) -> Result<(), String> {
+    let v = host.get_as_system(id)?;
+    let mut ops = Vec::new();
+    if attr(&v, CONNECTION, "importSince").is_none() {
+        ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "importSince": now, "importState": "aus" } } }));
+    }
+    if expired(&v) {
+        ops.extend(task_ops(host, &v, id)?);
+    }
+    if !ops.is_empty() {
+        host.order_as_system(&guarded(ops, &[&v]))?;
+    }
+    Ok(())
+}
+
+/// Schedule `checkTasks`: puts the tasks of expired connections in order, at most `TASKS_PER_RUN`
+/// per run in one order. People leave and tasks are closed by hand after the connection expired.
+pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
+    system_only(host)?;
+    let mut ops = Vec::new();
+    let mut views = Vec::new();
+    let mut after: Option<String> = None;
+    'pages: for _ in 0..TASK_PAGES {
+        let mut filter =
+            json!({ "where": "status in ('abgelaufen', 'fehler', 'anmeldung')", "limit": 100 });
+        if let Some(a) = &after {
+            filter["after"] = json!(a);
+        }
+        let page = host.query_as_system(CONNECTION, &filter)?;
+        for id in ids(&page) {
+            let v = host.get_as_system(&id)?;
+            if !expired(&v) || v.get("frozen") == Some(&json!(true)) {
+                continue;
+            }
+            let mut more = task_ops(host, &v, &id)?;
+            if more.is_empty() {
+                continue;
+            }
+            ops.append(&mut more);
+            views.push(v);
+            if views.len() == TASKS_PER_RUN {
+                break 'pages;
+            }
+        }
+        after = page.get("next").and_then(Value::as_str).map(String::from);
+        if after.is_none() {
+            break;
+        }
+    }
+    if !ops.is_empty() {
+        host.order_as_system(&guarded(ops, &views.iter().collect::<Vec<_>>()))?;
+    }
+    let changed: Vec<&Value> = views.iter().filter_map(|v| v.get("id")).collect();
+    Ok(json!({ "changed": changed }))
+}
+
 /// Lifecycle `activate` and `upgrade`, in sections that may each run twice: gives connections from
 /// before fetching their `importSince` (only mails from the update on), lets the owner of every
 /// space read it (`sync_owner`), and makes the settings object once (found by `purpose`). Answers
@@ -1223,7 +1458,8 @@ pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let count = |k: &str| state.get(k).and_then(Value::as_u64).unwrap_or(0);
     let (mut created, mut skipped) = (count("created"), count("skipped"));
 
-    let mut filter = json!({ "limit": SETUP_PER_SECTION });
+    let mut filter =
+        json!({ "limit": if spaces { SETUP_PER_SECTION } else { CONNECTIONS_PER_SECTION } });
     if let Some(after) = state.get("after").and_then(Value::as_str) {
         filter["after"] = json!(after);
     }
@@ -1236,8 +1472,8 @@ pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
                 OwnerSync::Skipped => skipped += 1,
                 OwnerSync::Present => {}
             }
-        } else if attr(&host.get_as_system(&id)?, CONNECTION, "importSince").is_none() {
-            host.order_as_system(&json!([{ "op": "update", "id": id, "types": { CONNECTION: { "importSince": now, "importState": "aus" } } }]))?;
+        } else {
+            take_over(host, &id, &now)?;
         }
     }
     let next = page.get("next").and_then(Value::as_str);
@@ -1380,6 +1616,7 @@ pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
         "setup" => setup(host, params),
         "expireSignIns" => expire_sign_ins(host, params),
         "deleteEndedSignIns" => delete_ended_sign_ins(host, params),
+        "checkTasks" => check_tasks(host, params),
         other => Err(error(
             "pz.unknown_operation",
             "no such operation",

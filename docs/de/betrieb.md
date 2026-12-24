@@ -1,6 +1,6 @@
 # Postzugang für Betreiber
 
-Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.3.1) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.3.0.
+Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.3.2) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.4.0.
 
 ## Begriffe
 
@@ -206,12 +206,13 @@ Der Abgleich bringt Kern und Ablage zusammen:
 
 ## Die Prüfung der Profile
 
-Vor dem ersten Umlauf und danach alle 10 Minuten fragt die Drohne den Kern, welche Profile ihr Konto hat (`GET /v1/drones/me`). Ein fehlendes Profil fiele sonst nicht auf: Die Drohne fände einfach nichts zu tun.
+Vor dem ersten Umlauf und danach jede Minute fragt die Drohne den Kern, welche Profile ihr Konto hat und ob sie pausiert ist (`GET /v1/drones/me`). Solange ein Profil fehlt, fragt sie nach 1, 2, 5 und dann alle 10 Minuten. Ein fehlendes Profil fiele sonst nicht auf: Die Drohne fände einfach nichts zu tun.
 
 | Zeile im Log | Was sie bedeutet | Was zu tun ist |
 |---|---|---|
 | `all profiles are there, working` | Die Prüfung ist zum ersten Mal bestanden, oder wieder nach einem Halt. | – |
 | `halted: pz.profile_missing: …` | Dem Konto fehlen die genannten Profile. Die Drohne meldet nichts an, holt nichts und legt nichts ab. Solange sie noch `postzugang:signer` hat, vergisst sie weiter die Token endender Verbindungen. | Die Verwaltung des Mandanten ordnet das Profil ohne Raum zu. Die Drohne macht ohne Neustart weiter, nach höchstens 10 Minuten. |
+| `paused: …` | Die Verwaltung des Mandanten hat die Drohne pausiert (ab Kern 0.13). Sie holt nichts und legt nichts ab. Anmeldungen, neue Postfächer und das Vergessen der Token laufen weiter. | – |
 | `halted: pz.auth: …` | Der Kern lehnt das Token der Drohne ab. | Neues Token ablegen und die Drohne neu starten. |
 | `halted: pz.check_failed: …` | Das Konto ist kein Drohnenkonto, oder der Kern nennt dessen Profile nicht. | Konto und Version des Kerns prüfen (0.12.8 oder neuer). |
 | `check of the profiles: …` | Der Kern hat nicht geantwortet. Es gilt weiter, was vorher galt. | – |
@@ -437,7 +438,7 @@ Diese Kennungen sieht nur die Drohne. An der Verbindung stehen sie nicht, im Log
 
 Meldet die Drohne einen Fehler ohne Kennung, speichert das Modul `pz.unknown`.
 
-Jeder Aufrufer kann außerdem `pz.unknown_operation` (Operation gibt es nicht) und `pz.system_only` erhalten (die Operationen `setup`, `expireSignIns` und `deleteEndedSignIns` führt nur das Modul selbst aus, bei Aktivierung, Update und nach Zeitplan).
+Jeder Aufrufer kann außerdem `pz.unknown_operation` (Operation gibt es nicht) und `pz.system_only` erhalten (die Operationen `setup`, `expireSignIns`, `deleteEndedSignIns` und `checkTasks` führt nur das Modul selbst aus, bei Aktivierung, Update und nach Zeitplan).
 
 ### Ablage (Meldung an das Modul `mail`)
 

@@ -1685,10 +1685,21 @@ impl Tenant {
                 }
                 *failed = 0;
             }
+            Gate::Paused => {
+                if *gate != Gate::Paused {
+                    log.push("paused: the configuration of the drone says so; nothing is fetched or deposited".into());
+                    // no tokens in a tool that has nothing to do; a later sign-in starts it again
+                    let mut w = self.w.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Err(e) = self.stop_work(&mut w, false) {
+                        log.push(format!("paused: {e}"));
+                    }
+                }
+                *failed = 0;
+            }
             Gate::Halted { why, .. } => {
                 log.push(format!("halted: {why}"));
                 *failed += 1;
-                if *gate == Gate::Ready {
+                if matches!(*gate, Gate::Ready | Gate::Paused) {
                     let _ = self.signin.stop();
                 }
                 // also when an earlier attempt did not bring the tokens back
@@ -1714,17 +1725,20 @@ impl Tenant {
             c.check_at = Instant::now() + next;
         }
         match &c.gate {
-            Gate::Ready => {}
+            Gate::Ready | Gate::Paused => {}
             Gate::Halted { forget: true, .. } => return self.forget_pending(log),
             Gate::Halted { .. } | Gate::Unknown(_) => return,
         }
+        let paused = c.gate == Gate::Paused;
         self.forget_pending(log);
         self.start_signin(log);
-        if self.deposit {
+        if self.deposit && !paused {
             deposit::round(self.as_ref(), &self.k, &mut c.backoff, log);
         }
         self.ensure_mailboxes(log);
-        self.fetch_round(log);
+        if !paused {
+            self.fetch_round(log);
+        }
         self.housekeeping(log);
         if c.last_reconcile
             .is_none_or(|t| t.elapsed() >= RECONCILE_EVERY)
@@ -1848,7 +1862,10 @@ mod tests {
     }
 
     /// The kernel and both runners in one small server; notes every call.
-    fn fake_kernel(profiles: Arc<Mutex<Vec<&'static str>>>) -> (String, Arc<Mutex<Vec<String>>>) {
+    fn fake_kernel(
+        profiles: Arc<Mutex<Vec<&'static str>>>,
+        paused: Arc<AtomicBool>,
+    ) -> (String, Arc<Mutex<Vec<String>>>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let base = format!("http://{}", server.server_addr().to_ip().unwrap());
         let calls: Arc<Mutex<Vec<String>>> = Default::default();
@@ -1857,7 +1874,10 @@ mod tests {
             for r in server.incoming_requests() {
                 let path = r.url().split('?').next().unwrap_or("").to_string();
                 let answer = match path.as_str() {
-                    "/v1/drones/me" => json!({ "profiles": *profiles.lock().unwrap() }),
+                    "/v1/drones/me" => json!({
+                        "profiles": *profiles.lock().unwrap(),
+                        "config": {"paused": paused.load(Ordering::SeqCst)},
+                    }),
                     "/health" => json!({"ok": true, "busy": false}),
                     "/v1/locks" => json!({"lock": null, "objects": []}),
                     p if p.starts_with("/v1/types/") => json!([]),
@@ -1873,7 +1893,8 @@ mod tests {
     #[test]
     fn halted_does_no_work_and_goes_on_without_a_restart() {
         let profiles = Arc::new(Mutex::new(vec![gate::SIGNER, gate::DEPOSITOR]));
-        let (base, calls) = fake_kernel(profiles.clone());
+        let paused = Arc::new(AtomicBool::new(false));
+        let (base, calls) = fake_kernel(profiles.clone(), paused.clone());
         let tool = |name| Tool {
             name,
             runner: base.clone(),
@@ -1927,6 +1948,26 @@ mod tests {
             "{k:?}"
         );
         assert_eq!((c.failed, &c.gate), (0, &Gate::Ready));
+        // paused: no deposit and no fetch, sign-ins and forgetting go on
+        let turns = || t.fetch.lock().unwrap().turn;
+        let mut mail = entry();
+        mail.confirmed = true;
+        mail.mailbox = Some("mb1".into());
+        t.store.lock().unwrap().entries.push(mail);
+        let before = turns();
+        paused.store(true, Ordering::SeqCst);
+        let k = cycle(&mut c);
+        assert_eq!((c.failed, &c.gate), (0, &Gate::Paused));
+        assert!(!k.iter().any(|p| p == "POST /v1/locks"), "{k:?}");
+        assert_eq!(turns(), before);
+        for list in [lists, "GET /v1/types/postzugang:SignIn/objects"] {
+            assert!(k.iter().any(|p| p == list), "{k:?}");
+        }
+        // switched back: it works again
+        paused.store(false, Ordering::SeqCst);
+        let k = cycle(&mut c);
+        assert!(k.iter().any(|p| p == "POST /v1/locks"), "{k:?}");
+        assert_eq!(turns(), before + 1);
         // taken away again: halted
         *profiles.lock().unwrap() = vec![gate::SIGNER, gate::FETCHER];
         assert_eq!(cycle(&mut c), ["GET /v1/drones/me", lists]);

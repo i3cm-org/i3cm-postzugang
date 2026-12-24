@@ -6,7 +6,7 @@ import type { CarrierDef, FilterDef, HookDef, OperationDef, ProfileDef, Schedule
  * The token never lies in the kernel; the module holds the state, the drone holds the token. `mail` does not know this module: it reads a
  * connection as a plain object by id. Not mandatory.
  */
-export const module = { name: "postzugang", requires: ["base", "mail"], version: "0.3.0", minKernel: "0.12.8" };
+export const module = { name: "postzugang", requires: ["base", "mail", "tasks"], version: "0.4.0", minKernel: "0.13.0" };
 export const rooms: string[] = ["postzugang"];
 
 export const profiles: ProfileDef[] = [
@@ -25,6 +25,12 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["postzugang:Connection"], room: "root" },
     /** marks administrators for `setDrone`, `remove` and `forceRemove`; direct writes are still refused by the hook */
     { sign: "+", art: ["write"], types: ["postzugang:Config"], room: "postzugang" } ] },
+  /** Looks after connections whose person has no active account any more: reads their task "sign in again" (`tasks:Task`) and the connections. The rights act in the whole tenant, so the profile also reads the tasks of other modules. */
+  { name: "processOwner", assign: "person", rights: [
+    { sign: "+", art: ["read"], types: ["postzugang:Connection"], room: "postzugang" },
+    { sign: "+", art: ["read"], types: ["postzugang:Connection"], room: "root" },
+    { sign: "+", art: ["read"], types: ["tasks:Task"], room: "postzugang" },
+    { sign: "+", art: ["read"], types: ["tasks:Task"], room: "root" } ] },
   /** The drone: reads connections and sign-ins for its work and reconciliation; reports only through operations. */
   { name: "signer", assign: "account", rights: [
     { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:Config"], room: "postzugang" },
@@ -41,6 +47,9 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "create", "write", "delete", "place", "remove"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:Config"], room: "postzugang" },
     { sign: "+", art: ["read", "create", "write", "place", "remove"], types: ["base:Room"], room: "postzugang" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:Connection", "postzugang:SignIn"], room: "root" },
+    /** the task "sign in again" on a connection: attached and taken off with its status */
+    { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "postzugang" },
+    { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "root" },
     /** finds the assignment of a person at the own room; it assigns nothing itself */
     { sign: "+", art: ["read"], types: ["base:Assignment"], room: "postzugang" },
     /** `base:Registered` marks the rooms of modules, where no connection goes */
@@ -85,9 +94,10 @@ export const operations: OperationDef[] = [
   { name: "setup", impersonates: ["system", "assigner"], hookOnly: true },
   { name: "expireSignIns", impersonates: ["system"] },
   { name: "deleteEndedSignIns", impersonates: ["system"] },
+  { name: "checkTasks", impersonates: ["system"] },
 ];
 
-/** Only the carrier writes the objects of the module: every other write, link and unlink is refused, for every identity. */
+/** Only the carrier writes the objects of the module: every other write, link and unlink is refused, for every identity. The exception is the content of the task on a connection (`tasks:Task`). */
 export const hooks: HookDef[] = [
   { type: "postzugang:Space", on: "create", phase: "before", op: "checkWrite" },
   { type: "postzugang:Space", on: "update", phase: "before", op: "checkWrite" },
@@ -95,6 +105,9 @@ export const hooks: HookDef[] = [
   { type: "postzugang:Connection", on: "create", phase: "before", op: "checkWrite" },
   { type: "postzugang:Connection", on: "update", phase: "before", op: "checkWrite" },
   { type: "postzugang:Connection", on: "delete", phase: "before", op: "checkWrite" },
+  /** only the module attaches the task "sign in again" and takes it off */
+  { type: "postzugang:Connection", on: "attach", phase: "before", op: "checkWrite" },
+  { type: "postzugang:Connection", on: "detach", phase: "before", op: "checkWrite" },
   { type: "postzugang:SignIn", on: "create", phase: "before", op: "checkWrite" },
   { type: "postzugang:SignIn", on: "update", phase: "before", op: "checkWrite" },
   { type: "postzugang:SignIn", on: "delete", phase: "before", op: "checkWrite" },
@@ -122,4 +135,6 @@ export const schedules: ScheduleDef[] = [
   { op: "expireSignIns", rrule: "FREQ=MINUTELY;INTERVAL=5" },
   /** Ended sign-ins are deleted 30 days after they were asked for. */
   { op: "deleteEndedSignIns", rrule: "FREQ=HOURLY;INTERVAL=1" },
+  /** Tasks of expired connections stay open and with somebody who has an active account. */
+  { op: "checkTasks", rrule: "FREQ=HOURLY;INTERVAL=1" },
 ];

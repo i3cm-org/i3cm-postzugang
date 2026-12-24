@@ -14,8 +14,9 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 ## Voraussetzungen
 
-- **Kern 0.12.8 oder neuer.**
-- **Modul `mail` 0.14.** Das Modul `postzugang` verlangt `base` und `mail`. Ab 0.15 fragt `mail` nach einem weiteren Recht der Drohne, bevor es das Postfach einer Verbindung anlegt; eine spätere Fassung von `postzugang` bringt es mit. `mail` läuft auch ohne `postzugang`.
+- **Kern 0.13 oder neuer.**
+- **Modul `tasks` 0.7 oder neuer.** Eine abgelaufene Anmeldung wird eine Aufgabe an der Verbindung.
+- **Modul `mail` 0.14.** Das Modul `postzugang` verlangt `base`, `mail` und `tasks`. Ab 0.15 fragt `mail` nach einem weiteren Recht der Drohne, bevor es das Postfach einer Verbindung anlegt; eine spätere Fassung von `postzugang` bringt es mit. `mail` läuft auch ohne `postzugang`.
 - **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
 - **Konten von Organisationen.** Jedes Postfach gehört zu einem Microsoft-365-Konto einer Organisation. Das Verzeichnis ist beliebig. Private Microsoft-Konten lehnt die Drohne ab.
 - **Unterstützte Adressen.** Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen).
@@ -31,7 +32,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
    - `mail:fetcher` für das Holen der Mails;
    - `mail-imap-proposal:depositor` für die Ablage von Entwürfen (entfällt mit `PZ_DEPOSIT=off`).
 
-   Die Drohne prüft beim Start und alle 10 Minuten, ob ihr Konto diese Profile hat. Fehlt eines, arbeitet sie nicht und nennt es im Log. Es zählen nur Profile, die dem Konto selbst zugeordnet sind, nicht die einer Gruppe. Ist ein Profil stattdessen an einem einzelnen Raum zugeordnet, besteht es diese Prüfung, aber die Drohne findet nichts.
+   Die Drohne prüft beim Start und jede Minute, ob ihr Konto diese Profile hat. Fehlt eines, arbeitet sie nicht und nennt es im Log. Es zählen nur Profile, die dem Konto selbst zugeordnet sind, nicht die einer Gruppe. Ist ein Profil stattdessen an einem einzelnen Raum zugeordnet, besteht es diese Prüfung, aber die Drohne findet nichts.
 
    Geben Sie das Token des Kontos nur dem Betreiber der Drohne.
 3. **Drohne benennen.** Rufen Sie als Verwaltung die Operation `setDrone` mit der ID des Drohnenkontos auf: `setDrone {"account": "<ID>"}`. Nur Meldungen dieses einen Kontos zählen. Ein zweites Konto mit `signer` meldet nichts.
@@ -54,6 +55,20 @@ Es gibt genau ein Einstellungsobjekt je Mandant.
 | `msTenant` | Ohne Bedeutung. Das Feld bleibt lesbar, wird aber nicht mehr gesetzt und nicht mehr geprüft. | Niemand. |
 
 Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nach einem Tausch des Drohnenkontos.
+
+### Die Drohne pausieren
+
+Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Schalter `paused`. Mit `paused: true` holt die Drohne keine Mails und legt keine Entwürfe ab. Sie fragt den Schalter etwa jede Minute ab und beendet den laufenden Umlauf noch; antwortet der Kern nicht, dauert es länger. Anmeldungen, neue Postfächer und das Vergessen der Token nach einem Trennen laufen weiter. Mit `paused: false` macht sie dort weiter, wo sie aufgehört hat. Die Bestätigung eines Entwurfs gilt 7 Tage, auch während einer Pause; danach muss der Entwurf neu bestätigt werden.
+
+Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
+
+### Update auf die Fassung 0.4.0
+
+1. Zuerst den Kern auf 0.13 und `tasks` auf 0.7 bringen. Ein älterer Kern lehnt das Modul ab. Die Fassung von `tasks` prüft er nicht: Mit einer älteren kann die Drohne eine abgelaufene Anmeldung nicht melden, und das Update scheitert, wenn schon eine Verbindung abgelaufen ist.
+2. Das Modul aktualisieren. Schon abgelaufene Verbindungen bekommen ihre Aufgabe beim Update.
+3. `processOwner` denen zuweisen, die sich um Verbindungen ohne aktive Person kümmern. Hat niemand das Profil, sieht über diese Rolle niemand diese Aufgaben.
+
+Die Drohne bleibt, wie sie ist.
 
 ### Update auf die Fassung 0.3.0
 
@@ -79,13 +94,14 @@ Von der Fassung 0.1.0 des Moduls gilt außerdem:
 | `postzugang:connector` | Personen, an einem Raum | `create`, `read` und `write` an Verbindungen, `read` an Räumen, am Raum der Zuordnung und darunter. Wer es hat, legt dort Verbindungen an, liest sie und bedient sie über die Operationen. Trennen und Entfernen darf, wer eine Verbindung angelegt hat, auch ohne dieses Profil. |
 | `postzugang:owner` | Personen, vom Modul zugeordnet | Liest, was im eigenen Raum der Person im Modul liegt: ihre Anmeldungen und Verbindungen aus der Fassung 0.1.0. Das Modul ordnet es an diesem Raum zu, beim ersten `connect` oder `signIn`. |
 | `postzugang:admin` | Verwaltung | Liest alle Verbindungen in allen Räumen, alle Anmeldungen und die Einstellungen. Darf `setDrone`, `remove` und `forceRemove` aufrufen. Wer den Mandanten verwaltet (`base:admin`), zählt ebenfalls. |
+| `postzugang:processOwner` | Wer sich um Verbindungen kümmert, deren Person kein aktives Konto mehr hat | Liest alle Verbindungen und **alle Aufgaben des Mandanten, auch die anderer Module und die, die Personen für sich selbst angelegt haben**. Sparsam zuweisen. Die Aufgabe „neu anmelden“ einer solchen Verbindung geht an diese Rolle. Wer sie hat, sieht, was offen ist; für die neue Anmeldung braucht es auch `connector` am Raum und das Passwort des Postfachs. |
 | `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet nur über Operationen. Liest die Namen von Räumen, aber keine Konten. Das und `create` an Postfächern braucht `mail`, bevor es das Postfach einer Verbindung anlegt. |
 | `postzugang:keeper` | Der Träger des Moduls (`postzugang:system`) | Schreibt alle Objekte des Moduls, Verbindungen in jedem Raum. Kein Mensch und keine Drohne erhält dieses Profil. |
 | `postzugang:granter` | Der Träger `postzugang:assigner` | Ordnet einer Person `owner` an ihrem eigenen Raum zu, sonst nichts. Kein Mensch und keine Drohne erhält dieses Profil. |
 
 Grundsätze:
 
-- **Geschrieben wird nur über Operationen.** Ein Hook lehnt jedes direkte Anlegen, Ändern, Löschen, Verknüpfen und Lösen an den Objekten des Moduls ab. Das gilt für jede Identität außer dem Träger, auch für die Verwaltung und für Personen mit `connector`. Die Kennung ist `pz.write_via_operations`.
+- **Geschrieben wird nur über Operationen.** Ein Hook lehnt jedes direkte Anlegen, Ändern, Löschen, Verknüpfen und Lösen an den Objekten des Moduls ab. Das gilt für jede Identität außer dem Träger, auch für die Verwaltung und für Personen mit `connector`. Die Kennung ist `pz.write_via_operations`. Ausgenommen ist die Aufgabe an einer Verbindung: Wer dort Aufgaben schreiben darf, ändert Status, Notizen, Termine und Zuständige. Hängen Sie keine Unteraufgaben darunter: Eine ohne eigenen Raum blockiert neues Anmelden, Trennen und Entfernen, bis sie gelöscht ist.
 - **Das Recht am Raum entscheidet.** `connect` fragt den Kern, ob die aufrufende Person im genannten Raum Verbindungen anlegen darf (`create`). `signIn`, `disconnect` und `remove` fragen, ob sie die Verbindung schreiben darf (`write`). `disconnect` und `remove` stehen außerdem immer der Person offen, die die Verbindung angelegt hat. Das Schreibrecht markiert nur, wer bedienen darf. Direkt schreiben lässt der Hook trotzdem nicht.
 - **Anmeldungen bleiben privat.** Die Anmeldung mit dem Gerätecode liegt im eigenen Raum der Person, die sie gestartet hat. `connect` und `signIn` legen diesen Raum beim ersten Aufruf an und geben der Person dort `owner`. Andere Leser des Raums der Verbindung sehen den Code nicht.
 - **Das Feld `owner` der Verbindung** nennt, wer sie angelegt hat. Rechte folgen daraus nicht.
@@ -164,7 +180,6 @@ Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht
 | `pz.bad_params` | Ein Parameter fehlt oder ist falsch. | Aufruf prüfen. |
 | `pz.bad_address` | Die Adresse folgt nicht dem unterstützten Muster. | Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen). |
 | `pz.write_via_operations` | Jemand wollte ein Objekt des Moduls direkt schreiben. | Die Operationen verwenden. |
-
 
 ## Was die Verwaltung sieht und was nicht
 

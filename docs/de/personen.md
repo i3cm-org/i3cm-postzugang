@@ -205,12 +205,14 @@ Hinweise:
 | `getrennt` (Getrennt) | Kein Token bei der Drohne. Nach dem Trennen oder nach einer ersten Anmeldung, die nicht gelang. | Bei Bedarf neu anmelden. Nach dem Trennen: bei Microsoft widerrufen. |
 | `anmeldung` (Anmeldung läuft) | Eine Anmeldung läuft. | Code bei Microsoft eingeben oder die Anmeldung abbrechen. |
 | `verbunden` (Verbunden) | Die Drohne hält ein gültiges Token. Holen und Ablagen sind möglich. | Nichts. |
-| `abgelaufen` (Abgelaufen) | Das Token gilt nicht mehr, oder die Drohne hat keines mehr. Gründe: Microsoft hat es widerrufen oder verfallen lassen, das Passwort wurde geändert, die Ablage der Drohne ging verloren. | Erneut anmelden. |
-| `fehler` (Fehler) | Die Drohne konnte das Token mehrfach nicht erneuern, aus einem anderen Grund als Ablauf. Die Kennung steht unter „Letzter Fehler“. | Erneut anmelden. Hilft das nicht: die Verwaltung fragen und die Kennung nennen. |
+| `abgelaufen` (Abgelaufen) | Das Token gilt nicht mehr, oder die Drohne hat keines mehr. Gründe: Microsoft hat es widerrufen oder verfallen lassen, das Passwort wurde geändert, die Ablage der Drohne ging verloren. | Erneut anmelden. Bis dahin trägt die Verbindung eine Aufgabe für die Person, die das Postfach verbunden hat. |
+| `fehler` (Fehler) | Die Drohne konnte das Token mehrfach nicht erneuern, aus einem anderen Grund als Ablauf. Die Kennung steht unter „Letzter Fehler“. | Erneut anmelden. Bis dahin trägt die Verbindung eine Aufgabe für die Person, die das Postfach verbunden hat. Hilft das nicht: die Verwaltung fragen und die Kennung nennen. |
 | `trennen` (Wird getrennt) | Die Drohne löscht gerade das Token. | Warten. Steht der Status länger als einige Minuten, die Verwaltung fragen. |
 | `entfernen` (Wird entfernt) | Wie `trennen`. Danach wird die Verbindung gelöscht. | Warten. |
 
 In `anmeldung`, `trennen` und `entfernen` können Sie keine neue Anmeldung starten.
+
+Die Aufgabe heißt „Postfach <Adresse>: neu anmelden“ und ist der Person zugewiesen, die das Postfach verbunden hat. Sie verschwindet von selbst, wenn die Anmeldung gelungen ist oder wenn Sie die Verbindung trennen oder entfernen. Sie abzuschließen, ersetzt die Anmeldung nicht: Sie wird innerhalb einer Stunde wieder geöffnet. Ob Sie sie in Ihrer Aufgabenliste finden, hängt von der Fassung von `tasks` und von Ihren Rechten am Raum der Verbindung ab.
 
 Ein Netzausfall allein ändert den Status nicht. Holen und Ablage warten dann und werden wiederholt.
 

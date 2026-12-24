@@ -14,8 +14,9 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 ## Prerequisites
 
-- **Kernel 0.12.8 or later.**
-- **Module `mail` 0.14.** The module `postzugang` requires `base` and `mail`. From 0.15 on `mail` asks for one more right of the drone before it creates the mailbox of a connection; a later version of `postzugang` brings it. `mail` also runs without `postzugang`.
+- **Kernel 0.13 or later.**
+- **Module `tasks` 0.7 or later.** An expired sign-in becomes a task at the connection.
+- **Module `mail` 0.14.** The module `postzugang` requires `base`, `mail` and `tasks`. From 0.15 on `mail` asks for one more right of the drone before it creates the mailbox of a connection; a later version of `postzugang` brings it. `mail` also runs without `postzugang`.
 - **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
 - **Accounts of organisations.** Every mailbox belongs to a Microsoft 365 account of an organisation. Any directory works; renewing tokens of accounts from two directories in the same tool is not yet proven. The drone refuses personal Microsoft accounts.
 - **Supported addresses.** See [Unsupported addresses](#unsupported-addresses).
@@ -31,7 +32,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
    - `mail:fetcher` for fetching the mails;
    - `mail-imap-proposal:depositor` for depositing drafts (not needed with `PZ_DEPOSIT=off`).
 
-   The drone checks at start and every 10 minutes whether its account holds these profiles. If one is missing, it does no work and names it in its log. Only profiles assigned to the account itself count, not those of a group. Assigned at a single room instead, a profile passes this check but the drone finds nothing.
+   The drone checks at start and every minute whether its account holds these profiles. If one is missing, it does no work and names it in its log. Only profiles assigned to the account itself count, not those of a group. Assigned at a single room instead, a profile passes this check but the drone finds nothing.
 
    Give the token of the account only to the operator of the drone.
 3. **Name the drone.** As an administrator, call the operation `setDrone` with the ID of the drone account: `setDrone {"account": "<ID>"}`. Only reports of this one account count. A second account with `signer` reports nothing.
@@ -54,6 +55,20 @@ There is exactly one settings object per tenant.
 | `msTenant` | No meaning. The field stays readable, but is no longer set and no longer checked. | Nobody. |
 
 Nobody writes the object directly. You can repeat `setDrone`, for example after replacing the drone account.
+
+### Pausing the drone
+
+From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has the switch `paused`. With `paused: true` the drone fetches no mails and deposits no drafts. It asks for the switch about once a minute and finishes the cycle it is in; while the kernel does not answer, it takes longer. Sign-ins, new mailboxes and the dropping of tokens after a disconnect go on. With `paused: false` it goes on where it stopped. A confirmation of a draft is valid for 7 days, also during a pause; after that the draft has to be confirmed again.
+
+A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
+
+### Upgrading to version 0.4.0
+
+1. Upgrade the kernel to 0.13 and `tasks` to 0.7 first. An older kernel refuses the module. It does not check the version of `tasks`: with an older one the drone cannot report an expired sign-in, and the update fails if a connection has already expired.
+2. Update the module. Connections that have already expired get their task during the update.
+3. Assign `processOwner` to whoever is to look after connections without an active person. Without a holder nobody sees these tasks through this role.
+
+The drone stays as it is.
 
 ### Upgrading to version 0.3.0
 
@@ -79,13 +94,14 @@ From version 0.1.0 of the module the following holds as well:
 | `postzugang:connector` | People, at a room | `create`, `read` and `write` on connections, `read` on rooms, at the room of the assignment and below. Whoever has it creates connections there, reads them and operates them through the operations. Whoever created a connection may disconnect and remove it, even without this profile. |
 | `postzugang:owner` | People, assigned by the module | Reads what lives in the person's own room in the module: their sign-ins and connections from version 0.1.0. The module assigns it at this room with the first `connect` or `signIn`. |
 | `postzugang:admin` | Administrators | Reads all connections in all rooms, all sign-ins and the settings. May call `setDrone`, `remove` and `forceRemove`. Whoever administers the tenant (`base:admin`) counts as well. |
+| `postzugang:processOwner` | People who look after connections whose person has no active account any more | Reads all connections and **all tasks of the tenant, also those of other modules and those people made for themselves**. Assign it sparingly. The task "sign in again" of such a connection goes to this role. The holder sees what is open; signing in again also needs `connector` at the room, and the password of the mailbox. |
 | `postzugang:signer` | The drone account, without a room | Reads all connections, sign-ins and settings. Reports only through operations. Reads the names of rooms, but no accounts. `mail` needs this and `create` on mailboxes before it creates the mailbox of a connection. |
 | `postzugang:keeper` | The carrier of the module (`postzugang:system`) | Writes all objects of the module, connections in every room. No human and no drone receives this profile. |
 | `postzugang:granter` | The carrier `postzugang:assigner` | Assigns `owner` to a person at that person's own room, nothing else. No human and no drone receives this profile. |
 
 Principles:
 
-- **Writing happens only through operations.** A hook refuses every direct create, change, delete, link and unlink on the objects of the module. This holds for every identity except the carrier, including the administrators and people with `connector`. The code is `pz.write_via_operations`.
+- **Writing happens only through operations.** A hook refuses every direct create, change, delete, link and unlink on the objects of the module. This holds for every identity except the carrier, including the administrators and people with `connector`. The code is `pz.write_via_operations`. The exception is the task on a connection: whoever may write tasks there edits its status, notes, dates and assignees. Do not hang subtasks under it: one without a room of its own blocks signing in again, disconnecting and removing until it is deleted.
 - **The right to the room decides.** `connect` asks the kernel whether the calling person may create connections in the named room (`create`). `signIn`, `disconnect` and `remove` ask whether they may write the connection (`write`). In addition, `disconnect` and `remove` are always open to the person who created the connection. The write right only marks who may operate. The hook still does not allow direct writing.
 - **Sign-ins stay private.** The sign-in with the device code lives in the own room of the person who started it. `connect` and `signIn` create this room on the first call and give the person `owner` there. Other readers of the room of the connection do not see the code.
 - **The field `owner` of the connection** names who created it. No rights follow from it.

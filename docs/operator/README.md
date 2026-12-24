@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.3.1) with its two tools, matching the module `postzugang` 0.3.0.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.3.2) with its two tools, matching the module `postzugang` 0.4.0.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 
@@ -164,12 +164,13 @@ The reconciliation brings kernel and store together:
 
 ## The check of the profiles
 
-Before the first cycle and then every 10 minutes the drone asks the kernel which profiles its account holds (`GET /v1/drones/me`). A missing profile would otherwise go unnoticed: the drone would simply find nothing to do.
+Before the first cycle and then every minute the drone asks the kernel which profiles its account holds and whether it is paused (`GET /v1/drones/me`). While a profile is missing it asks after 1, 2, 5 and then every 10 minutes. A missing profile would otherwise go unnoticed: the drone would simply find nothing to do.
 
 | Line in the log | What it means | What to do |
 |---|---|---|
 | `all profiles are there, working` | The check passed for the first time, or again after a halt. | – |
 | `halted: pz.profile_missing: …` | The account lacks the named profiles. The drone signs in, fetches and deposits nothing. As long as it still holds `postzugang:signer`, it goes on dropping the tokens of connections that end. | The tenant administrators assign the profile without a room. The drone goes on without a restart, after 10 minutes at most. |
+| `paused: …` | The tenant administrators paused the drone (from kernel 0.13). It fetches and deposits nothing. Sign-ins, new mailboxes and the dropping of tokens go on. | – |
 | `halted: pz.auth: …` | The kernel refuses the token of the drone. | Store a new token and restart the drone. |
 | `halted: pz.check_failed: …` | The account is not a drone account, or the kernel does not name its profiles. | Check the account and the version of the kernel (0.12.8 or later). |
 | `check of the profiles: …` | The kernel did not answer. What held before goes on. | – |
@@ -395,7 +396,7 @@ Only the drone sees these codes. They are not on the connection, and only partly
 
 If the drone reports an error without a code, the module stores `pz.unknown`.
 
-Any caller can also receive `pz.unknown_operation` (no such operation) and `pz.system_only` (the operations `setup`, `expireSignIns` and `deleteEndedSignIns` run only by the module itself, on activation, upgrade and schedule).
+Any caller can also receive `pz.unknown_operation` (no such operation) and `pz.system_only` (the operations `setup`, `expireSignIns`, `deleteEndedSignIns` and `checkTasks` run only by the module itself, on activation, upgrade and schedule).
 
 ### Deposit (report to the `mail` module)
 

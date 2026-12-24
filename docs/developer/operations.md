@@ -51,6 +51,7 @@ and answers a JSON object. Parameters that are not JSON count as none. Every ope
 | [`setup`](#lifecycle-setup) | The kernel (activate, upgrade) | Bring the stock up to date, create the settings. |
 | [`expireSignIns`](#schedule-expiresignins) | The kernel (schedule) | End sign-ins that ran out. |
 | [`deleteEndedSignIns`](#schedule-deleteendedsignins) | The kernel (schedule) | Delete sign-ins that ended long ago. |
+| [`checkTasks`](#schedule-checktasks) | The kernel (schedule) | Keep the tasks of expired connections open and assigned. |
 
 "Administrator" means: a person who holds `write` on `postzugang:Config` (profile `admin`;
 tenant administrators count as well). See [types.md](types.md#profiles).
@@ -287,7 +288,8 @@ first Microsoft account; a new account needs a new connection.
 
 State changes, in one order: the connection gets `status = verbunden`, `statusAt`, `generation + 1`,
 `msTenant`, `signedInOid`, `signedInAs = account`, `connectedAt`, `checkedAt`, `lastError = null`,
-`revokeHint = false`. The sign-in becomes `fertig`, `userCode` is cleared.
+`revokeHint = false`. The sign-in becomes `fertig`, `userCode` is cleared. The task
+["sign in again"](types.md#task-sign-in-again) is taken off, if there is one.
 
 Answer: `{"connection": "<id>", "status": "verbunden", "generation": <new generation>}`.
 
@@ -318,7 +320,7 @@ The codes the drone sends are listed in the
 | `status` | Effect |
 |---|---|
 | missing | `checkedAt = now`, in every status. |
-| `abgelaufen`, `fehler`, `trennen` | Only from `verbunden`: `status`, `statusAt`, `lastError` = the error value. In any other status nothing changes. |
+| `abgelaufen`, `fehler`, `trennen` | Only from `verbunden`: `status`, `statusAt`, `lastError` = the error value. In any other status nothing changes. `abgelaufen` and `fehler` attach the task ["sign in again"](types.md#task-sign-in-again) in the same order. |
 | other | `pz.bad_params` |
 
 Answer: `{"connection": "<id>", "status": "<reported status, or current status>"}`.
@@ -373,17 +375,25 @@ of the ends `Space.owner`, `Space.room`, `Connection.owner`, `SignIn.connection`
 The carrier `postzugang:system` passes. Every other identity, administrators included, gets
 `pz.write_via_operations` (403), params `{type, on}`.
 
+The task on a connection is the exception. An `update` passes that writes only `tasks:Task`, and of it
+only `status`, `description`, `waitingFor`, `due`, `dueDate`, `deferredTo`, `followUpAt`, `plannedAt`,
+`doneAt`, `advancedAt` and `escalatedAt`; the kernel then checks the right to write `tasks:Task`. The
+hook also runs on `attach` and `detach` at a connection and refuses types of `tasks` (also
+`tasks:Deadline`) and `postzugang` there. It does not see links between tasks.
+
 A `move` of an object triggers no hook.
 
 ## Lifecycle `setup`
 
 Runs on `activate` and `upgrade`, only as the carrier (`pz.system_only`, 403, for anyone else).
 
-It works in sections of at most 50 objects. Until it is through it answers `{"more": true, "state": …}`,
+It works in sections of at most 20 connections or 50 spaces. Until it is through it answers `{"more": true, "state": …}`,
 and the kernel calls it again with this `state`. A section that runs twice does no harm.
 
 1. Every connection without `importSince` gets `importSince = now` and `importState = aus`: an
-   update fetches only mails from the update on.
+   update fetches only mails from the update on. A connection in `abgelaufen` or `fehler`, also one
+   with a new sign-in running, gets the task ["sign in again"](types.md#task-sign-in-again); one it
+   already carries is put in order as [`checkTasks`](#schedule-checktasks) does.
 2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
    there. A space without a person or a room, or of a deactivated account, is counted as skipped.
 3. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
@@ -416,6 +426,24 @@ If one of them cannot be deleted, for example because somebody holds a lock on i
 fails and the next one tries again.
 
 Answer: `{"deleted": [<ids>]}`.
+
+## Schedule `checkTasks`
+
+Runs every hour (`FREQ=HOURLY;INTERVAL=1`), only as the carrier (`pz.system_only`). It looks at the
+connections in `abgelaufen` and `fehler`, and at those in `anmeldung` that come from there, and puts
+their task ["sign in again"](types.md#task-sign-in-again) in order:
+
+- Without a task it attaches one.
+- A task that was closed is opened again.
+- A task without a role whose assignees are all gone or deactivated goes to the person who connected
+  the mailbox. If that account is not active either, it gets the role `postzugang:processOwner`,
+  unless it has subtasks or belongs to a series: `tasks` refuses a role there.
+
+One run looks at the first 500 of these connections and changes at most 20, in one order. If one of
+them cannot be written, for example because somebody holds a lock on it, the whole run fails and the
+next one starts from the beginning. Frozen connections stay.
+
+Answer: `{"changed": [<ids>]}`.
 
 ## State machine of a connection
 
@@ -459,8 +487,8 @@ stateDiagram-v2
 | `anmeldung` | `verbunden` | `signInDone` | `generation + 1` |
 | `anmeldung` | `statusBefore` (default `getrennt`) | `cancelSignIn`, `signInFailed`, `expireSignIns` | |
 | `verbunden` | `abgelaufen`, `fehler`, `trennen` | `connectionState` | |
-| every status except `trennen`, `entfernen` | `trennen` | `disconnect` | open sign-ins end as `abgebrochen` |
-| every status except `entfernen` | `entfernen` | `remove` | open sign-ins end as `abgebrochen` |
+| every status except `trennen`, `entfernen` | `trennen` | `disconnect` | open sign-ins end as `abgebrochen`; the task is taken off |
+| every status except `entfernen` | `entfernen` | `remove` | open sign-ins end as `abgebrochen`; the task is taken off |
 | `trennen` | `getrennt` | `forgotten` | `revokeHint = true` |
 | `entfernen` | deleted | `forgotten` | |
 | `trennen`, `entfernen` | deleted | `forceRemove` | `statusAt` at least 7 days ago |
@@ -535,5 +563,5 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.other_account` | 422 | `signInDone` |
 | `pz.mailbox_differs` | 409 | `mailboxCreated` |
 | `pz.write_via_operations` | 403 | hook `checkWrite` |
-| `pz.system_only` | 403 | `setup`, `expireSignIns`, `deleteEndedSignIns` |
+| `pz.system_only` | 403 | `setup`, `expireSignIns`, `deleteEndedSignIns`, `checkTasks` |
 | `pz.unknown_operation` | 422 | any unknown name |
