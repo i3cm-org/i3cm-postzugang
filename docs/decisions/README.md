@@ -21,4 +21,4 @@ New records start from [the template](0000-template.md).
 | [0011](0011-davmail-registration-at-microsoft.md) | Use DavMail's registration at Microsoft, with the narrowest scope | accepted |
 | [0012](0012-mail-does-not-know-postzugang.md) | `mail` does not know Postzugang | accepted |
 | [0013](0013-any-mailbox-the-person-can-sign-in-to.md) | Any mailbox the person can sign in to; a notice mail instead of proof or approval | accepted |
-| [0014](0014-a-sign-in-is-its-own-object.md) | A sign-in is an object of its own, in the person's own room | accepted |
+| [0014](0014-a-sign-in-is-its-own-object.md) | A sign-in is an object of its own | accepted |
