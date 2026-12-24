@@ -65,7 +65,7 @@ Profile tragen keine Bedingungen mehr. Rechte wirken am Raum der Zuordnung. Gehe
 4. Dem Drohnenkonto `mail:fetcher` und `mail-imap-proposal:depositor` ohne Raum zuordnen und seine Zuordnungen von `mail:importer` und `mail:depositor` beenden.
 5. `connector` allen, die es bisher ohne Raum hatten, an einem Raum zuordnen. **Bis dahin können diese Personen weder Postfächer verbinden noch sich neu anmelden.**
 6. Von Hand angelegte Zuordnungen von `postzugang:owner` ohne Raum beenden. Sie geben nichts mehr.
-7. Den Betreiber die Drohne in der Fassung 0.3.0 starten lassen. Die Drohne 0.1.0 arbeitet nicht mit dieser Fassung.
+7. Den Betreiber die Drohne in der Fassung 0.3.0 oder neuer starten lassen. Die Drohne 0.1.0 arbeitet nicht mit dieser Fassung.
 
 Von der Fassung 0.1.0 des Moduls gilt außerdem:
 

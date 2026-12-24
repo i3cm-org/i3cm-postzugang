@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.3.0) with its two tools, matching the module `postzugang` 0.3.0.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.3.1) with its two tools, matching the module `postzugang` 0.3.0.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 
@@ -231,7 +231,9 @@ When fetching, the drone talks to `work` only with these commands: `LIST`, `EXAM
 - **Handover.** Per message one upload to the kernel, with an upload token of its own that the drone fetches and renews, then the operation `import` of `mail` with mailbox, folder, time of receipt and flags.
 - **Key.** The import carries an idempotency key made of connection, mailbox, folder, UIDVALIDITY and UID. A repetition creates no second object.
 - **Duplicates.** If `mail` rejects a message as a duplicate, it counts as done.
-- **Large messages.** The drone does not fetch messages over 16 MiB. Likewise it skips what `mail` rejects with `mail.too_large`, `mail.bad_params` or `module.content_too_large`. The log contains folder, UID and reason, no subject.
+- **Large messages.** A message over 16 MiB goes to the kernel in parts of 8 MiB while it is read, so the drone never holds it as a whole. The limit is the one of the kernel. `mail` stores such a message uncut; the cutting drone of `mail` has to run so that subject, texts and attachments appear.
+- **Large messages left out before.** Up to version 0.3.0 the drone left out messages over 16 MiB. On the first pass after the update it looks them up once per folder and fetches them. The log names their number.
+- **Refused messages.** What `mail` or the kernel refuses is reported (`import/pz.import_refused`) and tried again after 1 hour, 4 hours, then daily. The log contains folder, UID and reason, no subject.
 - **Precondition.** The drone fetches only if the connection is `verbunden`, the sign-in counter matches the entry and the mailbox at `mail` is known.
 
 ### Time slices
@@ -448,7 +450,8 @@ The program has a feature `testkit`. It serves only the test without Microsoft a
 - **Sign-in at Microsoft in the runtime test.** The steps without Microsoft are tested, the fetching against an IMAP replica. The sign-in with a real account, the renewal and the retrieval of real tokens are not yet proven in the runtime test in this version.
 - **`UIDNEXT` is not used.** In every pass the drone searches every folder from the next UID on.
 - **Refused account at a repeated sign-in.** If the module refuses the completion of a repeated sign-in, the drone restores the previous entry; the earlier access stays. The notice mail of the refused sign-in is already in the mailbox.
-- **Memory of `work`.** The JVM gets 512 MiB of heap with a container limit of 768 MiB.
+- **Memory of `work`.** The JVM gets 512 MiB of heap with a container limit of 768 MiB. DavMail loads a message as a whole before it sends the first byte. Very large messages (Exchange allows up to 150 MB) are not tried with DavMail yet. The drone waits up to 5 minutes for such a message; if the line breaks three times, the message counts as refused.
+- **A large message holds the cycle.** While it is transferred, sign-ins, deposits and other connections wait.
 - **Retrieval only every 30 minutes.** If `work` crashes between two retrievals, a renewed token can get lost. The connection can then become `abgelaufen`.
 - **Disconnecting with a failed retrieval.** If the drone cannot retrieve the tokens from `work` on disconnecting, it waits up to three cycles. After that it stops `work` anyway: the wish of the person comes first. The disconnecting then takes longer, and the last renewal of the tokens of other people can get lost.
 - **Hanging runner.** A runner that does not answer holds up every cycle by 60 to 70 seconds.

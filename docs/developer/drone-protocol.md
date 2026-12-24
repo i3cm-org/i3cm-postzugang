@@ -21,6 +21,7 @@ the runners. Errors of the kernel reach the drone's log only as status and `erro
 | `GET /v1/drones/me` | The profiles of the account, before the first cycle and every 10 minutes. |
 | `POST /v1/upload-tokens` | A token for uploads and the upload address. Of the address only the path is used; the host stays `PZ_KERN`. |
 | `POST /upload/{tenant}?single=1` | Upload of a fetched message, with `Authorization: Upload <token>`; answers a ticket. |
+| `POST /upload/{tenant}/sessions`, `PUT …/{id}/parts/{n}`, `POST …/{id}/complete`, `DELETE …/{id}` | The same in parts, for a message over 16 MiB. |
 | `POST /v1/tickets/release` | Gives up a ticket that no import took. |
 | `POST /v1/locks`, `DELETE /v1/locks/{id}` | Lock on one deposit order. |
 
@@ -256,19 +257,23 @@ The key is the first 16 bytes, as hex, of
 of a refused message appends `-r<tries>`: the earlier ticket is given up, and nothing was created on
 the failed attempt. On `idempotency.conflict` (the key was used with another ticket: the drone lost its
 progress or its ticket) the drone asks once more at once, with the same ticket and the key
-`<key>-t<hash of the ticket>`; `mail` then says whether the message is there.
+`<key>-t<hash of the ticket>`; `mail` then says whether the message is there. If the first import is
+still running at that moment, `mail` may store the message twice.
+
+A message over 16 MiB is not held in memory: each 8 MiB read from IMAP go to the kernel as one part of
+an upload session, and the session is completed with number of parts and SHA-256 when the answer of
+the IMAP server is complete. If anything fails before, the drone gives up the session.
 
 | Answer of `mail` or the kernel | Counted as |
 |---|---|
 | success with `duplicateOf` set or `duplicate: true`; `mail.duplicate`; `integrity.not_unique` on `contentHash` | duplicate (done) |
 | success otherwise, also with `cut: "pending"` | imported |
-| `mail.too_large`, `mail.bad_params`, `module.content_too_large` | skipped (done) |
 | on the call `import`: `rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`; on upload or `import`: `401`/`403` without a code or with `auth.*` | stop fetching this connection for 60 minutes |
 | `429`, `5xx`, network; `upload.too_many`, `upload.staging_full`, `upload.completing`, `ticket.too_many`, `idempotency.in_progress`; `dms.channel_paused` (never reported as an error) | end the slice, retry in the next cycle |
 | any other code, including a refused upload | refused: retry after 1 hour, 4 hours, then daily |
 
-Limits: per slice 50 messages, 64 MiB and 30 seconds, across all connections. Messages over
-16 MiB are skipped. Five new messages in a row refused with the same code stop fetching for 60
+Limits: per slice 50 messages, 64 MiB and 30 seconds, across all connections. The limits are
+checked before each message, so one large message may exceed them. Five new messages in a row refused with the same code stop fetching for 60
 minutes (`pz.import_same_failure`). A message whose fetch breaks the line three times counts as
 refused.
 

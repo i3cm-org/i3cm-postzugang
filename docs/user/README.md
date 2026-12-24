@@ -146,7 +146,7 @@ After the first successful sign-in the drone has the `mail` module create a mail
 - **Which folders.** All except trash, junk, drafts and outbox, including their subfolders.
 - **From when.** From the point in time you gave when connecting.
 - **In small steps.** A large mailbox needs many passes. New mails come first. When everything is fetched, the drone checks about every 5 minutes.
-- **Large mails.** The drone skips messages over 16 MiB.
+- **Large mails.** The drone fetches messages of any size. A message over 16 MiB first appears without subject, sender and text; a drone of the `mail` module fills them in later.
 - **Who sees the mails** is governed by the rights of the room and the `mail` module.
 - **On disconnecting** the fetching ends. The fetched mails stay in `mail`. After a repeated sign-in the drone continues where it stopped.
 - **Fetched mails are kept unchanged.** `mail` freezes every incoming mail on import; nobody can change or delete it there. This includes unwanted mail in the inbox that Microsoft did not file as junk. *Open question:* how such mail is taken out of lists and search without deleting it is not decided yet.
