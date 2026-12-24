@@ -6,7 +6,7 @@ import type { CarrierDef, FilterDef, HookDef, OperationDef, ProfileDef, Schedule
  * The token never lies in the kernel; the module holds the state, the drone holds the token. `mail` does not know this module: it reads a
  * connection as a plain object by id. Not mandatory.
  */
-export const module = { name: "postzugang", requires: ["base", "dms", "mail"], version: "0.3.0", minKernel: "0.12.7" };
+export const module = { name: "postzugang", requires: ["base", "mail"], version: "0.3.0", minKernel: "0.12.7" };
 export const rooms: string[] = ["postzugang"];
 
 export const profiles: ProfileDef[] = [
@@ -29,9 +29,12 @@ export const profiles: ProfileDef[] = [
   { name: "signer", assign: "account", rights: [
     { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:Config"], room: "postzugang" },
     { sign: "+", art: ["read"], types: ["postzugang:Connection"], room: "root" },
-    /** `mail:createConnectionMailbox` asks for these beside the connection; mailboxes themselves are made by the carrier of mail only */
-    { sign: "+", art: ["create"], types: ["mail:Mailbox", "dms:Channel"], room: "postzugang" },
-    { sign: "+", art: ["create"], types: ["mail:Mailbox", "dms:Channel"], room: "root" } ] },
+    /** `mail:createConnectionMailbox` asks for this beside the connection. It is a real right: the token of the drone could make empty mailboxes too */
+    { sign: "+", art: ["create"], types: ["mail:Mailbox"], room: "postzugang" },
+    { sign: "+", art: ["create"], types: ["mail:Mailbox"], room: "root" },
+    /** a view names only rooms whose object the reader reads, and mail takes the room of the connection from the view of the drone */
+    { sign: "+", art: ["read"], types: ["base:Room"], room: "postzugang" },
+    { sign: "+", art: ["read"], types: ["base:Room"], room: "root" } ] },
   /** The carrier: writes everything of the module, creates the rooms of persons, reads accounts. */
   { name: "keeper",
     selfService: "the carrier of the module writes its objects only through the operations, which check who asks", rights: [

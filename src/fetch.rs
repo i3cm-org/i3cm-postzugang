@@ -153,6 +153,9 @@ pub struct Uploads {
 /// An upload token is used this long; the kernel takes it for an hour unless set otherwise.
 const UPLOAD_TOKEN_USE: std::time::Duration = std::time::Duration::from_secs(1800);
 
+/// Somebody paused the channel of the mailbox: wait, without an error.
+pub const PAUSED: &str = "dms.channel_paused";
+
 /// Refusals that pass by themselves: end the pass, book nothing.
 const LATER: [&str; 5] = [
     "upload.too_many",
@@ -516,11 +519,16 @@ fn import_one(imp: &dyn Importer, key: &str, mailbox: &str, folder: &str, m: &Fe
         Err(KernError::Auth(e)) => Outcome::Stop(e),
         Err(KernError::Refused(id, params)) => {
             imp.release(&ticket);
+            // the kernel keeps a key only after a success, and the key names this very message: a conflict
+            // says that it was taken before and that the drone no longer knew (progress lost)
             if id == "mail.duplicate"
+                || id == "idempotency.conflict"
                 || (id == "integrity.not_unique"
                     && params.get("attribute").and_then(Value::as_str) == Some("contentHash"))
             {
                 Outcome::Duplicate
+            } else if id == PAUSED {
+                Outcome::Infra(id)
             } else if matches!(
                 id.as_str(),
                 "mail.bad_params" | "mail.too_large" | "module.content_too_large"
@@ -533,7 +541,6 @@ fn import_one(imp: &dyn Importer, key: &str, mailbox: &str, folder: &str, m: &Fe
                     | "mail.not_importer"
                     | "mail.not_a_mailbox"
                     | "mail.cannot_freeze"
-                    | "dms.channel_paused"
                     | "dms.channel_retired"
             ) {
                 // about the mailbox, not the message: it holds for every one
@@ -1268,9 +1275,12 @@ mod tests {
             Outcome::Infra(_) => "infra",
             Outcome::Stop(_) => "stop",
         };
+        assert_eq!(kind(PAUSED), "infra");
         // an uncut mail is stored; the cutting drone goes on with it
         assert_eq!(kind(""), "imported");
-        assert_eq!(kind("mail.duplicate"), "duplicate");
+        for id in ["mail.duplicate", "idempotency.conflict"] {
+            assert_eq!(kind(id), "duplicate", "{id}");
+        }
         for id in [
             "mail.bad_params",
             "mail.too_large",
@@ -1284,17 +1294,11 @@ mod tests {
             "mail.not_importer",
             "mail.not_a_mailbox",
             "mail.cannot_freeze",
-            "dms.channel_paused",
             "dms.channel_retired",
         ] {
             assert_eq!(kind(id), "stop", "{id}");
         }
-        for id in [
-            "ticket.invalid",
-            "module.timeout",
-            "idempotency.conflict",
-            "x.y",
-        ] {
+        for id in ["ticket.invalid", "module.timeout", "x.y"] {
             assert_eq!(kind(id), "failed", "{id}");
         }
     }

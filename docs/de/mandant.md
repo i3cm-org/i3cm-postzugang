@@ -15,7 +15,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 ## Voraussetzungen
 
 - **Kern 0.12.7 oder neuer.**
-- **Modul `mail` 0.14 oder neuer.** Das Modul `postzugang` verlangt `base`, `dms` und `mail`. `mail` läuft auch ohne `postzugang`.
+- **Modul `mail` 0.14 oder 0.15.** Das Modul `postzugang` verlangt `base` und `mail`. `mail` 0.16 fragt nach einem weiteren Recht der Drohne, bevor es das Postfach einer Verbindung anlegt; eine spätere Fassung von `postzugang` bringt es mit. `mail` läuft auch ohne `postzugang`.
 - **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
 - **Konten von Organisationen.** Jedes Postfach gehört zu einem Microsoft-365-Konto einer Organisation. Das Verzeichnis ist beliebig. Private Microsoft-Konten lehnt die Drohne ab.
 - **Unterstützte Adressen.** Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen).
@@ -31,7 +31,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
    - `mail:fetcher` für das Holen der Mails;
    - `mail-imap-proposal:depositor` für die Ablage von Entwürfen (entfällt mit `PZ_DEPOSIT=off`).
 
-   Die Drohne prüft beim Start und alle 10 Minuten, ob ihr Konto diese Profile hat. Fehlt eines, arbeitet sie nicht und nennt es im Log. Ist ein Profil stattdessen an einem einzelnen Raum zugeordnet, besteht es diese Prüfung, aber die Drohne findet nichts.
+   Die Drohne prüft beim Start und alle 10 Minuten, ob ihr Konto diese Profile hat. Fehlt eines, arbeitet sie nicht und nennt es im Log. Es zählen nur Profile, die dem Konto selbst zugeordnet sind, nicht die einer Gruppe. Ist ein Profil stattdessen an einem einzelnen Raum zugeordnet, besteht es diese Prüfung, aber die Drohne findet nichts.
 
    Geben Sie das Token des Kontos nur dem Betreiber der Drohne.
 3. **Drohne benennen.** Rufen Sie als Verwaltung die Operation `setDrone` mit der ID des Drohnenkontos auf: `setDrone {"account": "<ID>"}`. Nur Meldungen dieses einen Kontos zählen. Ein zweites Konto mit `signer` meldet nichts.
@@ -57,7 +57,7 @@ Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nac
 
 ### Update auf die Fassung 0.3.0
 
-Profile tragen keine Bedingungen mehr. Rechte wirken am Raum der Zuordnung. Gehen Sie diese Schritte gemeinsam mit dem Betreiber, in dieser Reihenfolge:
+Profile tragen keine Bedingungen mehr. Rechte wirken am Raum der Zuordnung. Gehen Sie diese Schritte gemeinsam mit dem Betreiber, in dieser Reihenfolge. Wird zugleich der Kern von einer Version vor 0.12 aktualisiert, lädt er die alte Fassung des Moduls nicht (`module.conditions_unsupported`); es geht nichts verloren, und nach Schritt 3 arbeitet das Modul wieder. Installieren Sie `mail` 0.14 vor den beiden Modulen aus diesem Repository, sonst lehnt der Kern sie ab (`profile.unknown_type`).
 
 1. Drohne anhalten.
 2. `mail-imap-proposal` aktivieren, außer wenn keine Entwürfe abgelegt werden sollen.
@@ -79,7 +79,7 @@ Von der Fassung 0.1.0 des Moduls gilt außerdem:
 | `postzugang:connector` | Personen, an einem Raum | `create`, `read` und `write` an Verbindungen, `read` an Räumen, am Raum der Zuordnung und darunter. Wer es hat, legt dort Verbindungen an, liest sie und bedient sie über die Operationen. Trennen und Entfernen darf, wer eine Verbindung angelegt hat, auch ohne dieses Profil. |
 | `postzugang:owner` | Personen, vom Modul zugeordnet | Liest, was im eigenen Raum der Person im Modul liegt: ihre Anmeldungen und Verbindungen aus der Fassung 0.1.0. Das Modul ordnet es an diesem Raum zu, beim ersten `connect` oder `signIn`. |
 | `postzugang:admin` | Verwaltung | Liest alle Verbindungen in allen Räumen, alle Anmeldungen und die Einstellungen. Darf `setDrone`, `remove` und `forceRemove` aufrufen. Wer den Mandanten verwaltet (`base:admin`), zählt ebenfalls. |
-| `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet nur über Operationen. Liest keine Räume und keine Konten. Trägt `create` an Postfächern und Kanälen; danach fragt `mail`, bevor es das Postfach einer Verbindung anlegt. |
+| `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet nur über Operationen. Liest die Namen von Räumen, aber keine Konten. Das und `create` an Postfächern braucht `mail`, bevor es das Postfach einer Verbindung anlegt. |
 | `postzugang:keeper` | Der Träger des Moduls (`postzugang:system`) | Schreibt alle Objekte des Moduls, Verbindungen in jedem Raum. Kein Mensch und keine Drohne erhält dieses Profil. |
 | `postzugang:granter` | Der Träger `postzugang:assigner` | Ordnet einer Person `owner` an ihrem eigenen Raum zu, sonst nichts. Kein Mensch und keine Drohne erhält dieses Profil. |
 
@@ -222,6 +222,7 @@ Wer den Mandanten verwaltet, kann die Schutzmaßnahmen des Moduls umgehen. Postz
 Wer das Token des benannten Drohnenkontos besitzt, kann dem Modul Meldungen schicken. Er kann einer Person den Code eines eigenen Anmeldeablaufs zeigen. Microsoft nennt auch dann „DavMail“; am Namen der Anwendung erkennt die Person den Unterschied nicht. In diesem Fall fehlt aber die Hinweis-Mail im Postfach, oder die Verbindung in i3cm wird nicht „Verbunden“. Mit dem Token des Drohnenkontos lässt sich außerdem Folgendes tun:
 
 - **Mails einliefern.** Mit `mail:fetcher` sieht das Konto, welche Postfächer es bei `mail` gibt, und kann in alle Nachrichten einliefern. Die Mails dort lesen kann es nicht.
+- **Leere Postfächer anlegen.** Er kann bei `mail` in jedem Raum Postfächer anlegen. Nach diesem Recht fragt `mail`, bevor es das Postfach einer Verbindung anlegt.
 - **Anstehende Ablagen lesen.** Die Drohne holt jeden Ablageauftrag samt Nachricht beim Modul `mail` ab. Wer das Token hat, kann dasselbe.
 - **Ergebnisse von Ablagen melden.** Er kann Ablagen als erledigt oder gescheitert melden, ohne dass etwas abgelegt wurde.
 - **Meldungen der Drohne fälschen.** Er kann Verbindungen als getrennt, abgelaufen oder verbunden melden und den Zustand des Holens setzen. Das Modul vertraut dem benannten Konto. Ein Token für ein Postfach erhält er so nicht.

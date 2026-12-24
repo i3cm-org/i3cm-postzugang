@@ -291,8 +291,8 @@ Die Drohne spricht `work` beim Holen nur mit diesen Befehlen an: `LIST`, `EXAMIN
 - **Neue Nachrichten zuerst.** Je Ordner kommen zuerst neue UIDs, dann fällige Wiederholungen. Eine dauerhaft abgewiesene Nachricht hält neue nicht auf.
 - **Abgewiesene Nachricht.** Sie bleibt im Stand und wird mit wachsendem Abstand erneut versucht: nach 1 Stunde, nach 4 Stunden, danach täglich. Sie wird nie von selbst aufgegeben. Lehnt der Mailserver eine einzelne Nachricht ab (`NO`/`BAD`, kein Inhalt), gilt dasselbe. Bricht die Leitung dreimal beim Holen derselben Nachricht ab, gilt sie ebenso als abgewiesen (`imap.line`). Solange eine offen ist, meldet die Drohne `importState = fehler` mit `import/pz.import_refused`. Die Kennung steht einmal im Log („abgewiesen, später erneut“). Eine Wiederholung lädt die Nachricht neu hoch, mit neuen Schlüsseln.
 - **Fünf gleiche Fehler in Folge** bei neuen Nachrichten beenden den Durchgang: Die Ursache ist dann nicht die Nachricht. Die Drohne meldet `importState = fehler`. Der nächste Versuch kommt nach 60 Minuten.
-- **Fehlende Rechte, ein fehlendes Postfach oder eines, das keine Mails annimmt** (`rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_paused`, `dms.channel_retired`, Antwort 401 oder 403 des Kerns) halten das Holen der Verbindung ebenso für 60 Minuten an.
-- **Netz oder Kern kurz weg** (Zeitüberschreitung, Antworten 429 und 5xx, kein Platz für Uploads wie `upload.staging_full` oder `ticket.too_many`, Fehler von IMAP): Die Scheibe endet, nichts wird gebucht. Nach 5 Minuten geht es weiter. Der gemeldete Zustand ändert sich nicht.
+- **Fehlende Rechte, ein fehlendes Postfach oder eines, das keine Mails annimmt** (`rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`, Antwort 401 oder 403 des Kerns) halten das Holen der Verbindung ebenso für 60 Minuten an.
+- **Netz oder Kern kurz weg** (Zeitüberschreitung, Antworten 429 und 5xx, kein Platz für Uploads wie `upload.staging_full` oder `ticket.too_many`, ein pausiertes Postfach (`dms.channel_paused`), Fehler von IMAP): Die Scheibe endet, nichts wird gebucht. Nach 5 Minuten geht es weiter. Der gemeldete Zustand ändert sich nicht.
 - **Ein Ordner lässt sich nicht öffnen oder durchsuchen:** Die Drohne lässt ihn in diesem Durchgang aus und schreibt eine Zeile ins Log.
 - **Gelöschte Nachricht.** Eine Nachricht, die zwischen Suche und Abruf verschwindet, gilt als erledigt.
 
@@ -410,7 +410,7 @@ Die Werte haben die Form `{"class":…,"code":…}`. Die Anmeldung endet als `ab
 | `import/pz.no_import_since` | bleibt `verbunden` | Die Verbindung hat kein gültiges `importSince`; es wird nichts geholt. |
 | `import/pz.mailbox_differs` | bleibt `verbunden` | Das Postfach im Kern ist ein anderes als das der Drohne. Es wird nichts geholt. |
 | `import/rights.denied`, `import/object.not_found`, `import/pz.import_stopped` | bleibt `verbunden` | Dem Drohnenkonto fehlt das Recht bei `mail`, oder das Postfach fehlt. Das Holen ruht 60 Minuten. Profil `mail:fetcher` (ohne Raum) und das Postfach prüfen. |
-| `import/dms.channel_paused`, `import/dms.channel_retired`, `import/mail.…` | bleibt `verbunden` | Das Postfach nimmt gerade keine Mails an. Das Holen ruht 60 Minuten; keine Nachricht wird übersprungen. |
+| `import/dms.channel_retired`, `import/mail.…` | bleibt `verbunden` | Das Postfach nimmt keine Mails an. Das Holen ruht 60 Minuten; keine Nachricht wird übersprungen. |
 | `import/pz.import` | bleibt `verbunden` | Ersatz für eine Kennung von `mail`, die leer oder unbrauchbar war; sonst zeigt die Drohne die Kennung von `mail` selbst. |
 | `import/pz.import_same_failure` | bleibt `verbunden` | Fünf neue Nachrichten in Folge scheiterten mit derselben Kennung. Das Holen ruht 60 Minuten. Die Kennung steht im Log. |
 

@@ -15,7 +15,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 ## Prerequisites
 
 - **Kernel 0.12.7 or later.**
-- **Module `mail` 0.14 or later.** The module `postzugang` requires `base`, `dms` and `mail`. `mail` also runs without `postzugang`.
+- **Module `mail` 0.14 or 0.15.** The module `postzugang` requires `base` and `mail`. `mail` 0.16 asks for one more right of the drone before it creates the mailbox of a connection; a later version of `postzugang` brings it. `mail` also runs without `postzugang`.
 - **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
 - **Accounts of organisations.** Every mailbox belongs to a Microsoft 365 account of an organisation. Any directory works; renewing tokens of accounts from two directories in the same tool is not yet proven. The drone refuses personal Microsoft accounts.
 - **Supported addresses.** See [Unsupported addresses](#unsupported-addresses).
@@ -31,7 +31,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
    - `mail:fetcher` for fetching the mails;
    - `mail-imap-proposal:depositor` for depositing drafts (not needed with `PZ_DEPOSIT=off`).
 
-   The drone checks at start and every 10 minutes whether its account holds these profiles. If one is missing, it does no work and names it in its log. Assigned at a single room instead, a profile passes this check but the drone finds nothing.
+   The drone checks at start and every 10 minutes whether its account holds these profiles. If one is missing, it does no work and names it in its log. Only profiles assigned to the account itself count, not those of a group. Assigned at a single room instead, a profile passes this check but the drone finds nothing.
 
    Give the token of the account only to the operator of the drone.
 3. **Name the drone.** As an administrator, call the operation `setDrone` with the ID of the drone account: `setDrone {"account": "<ID>"}`. Only reports of this one account count. A second account with `signer` reports nothing.
@@ -57,7 +57,7 @@ Nobody writes the object directly. You can repeat `setDrone`, for example after 
 
 ### Upgrading to version 0.3.0
 
-Profiles no longer carry conditions. Rights act at the room of the assignment. Do these steps together with the operator, in this order:
+Profiles no longer carry conditions. Rights act at the room of the assignment. Do these steps together with the operator, in this order. If the kernel is upgraded from a version before 0.12 at the same time, it does not load the old version of the module (`module.conditions_unsupported`); nothing is lost, and the module works again after step 3. Install `mail` 0.14 before the two modules of this repository, otherwise the kernel refuses them (`profile.unknown_type`).
 
 1. Stop the drone.
 2. Activate `mail-imap-proposal`, unless drafts are not to be deposited.
@@ -79,7 +79,7 @@ From version 0.1.0 of the module the following holds as well:
 | `postzugang:connector` | People, at a room | `create`, `read` and `write` on connections, `read` on rooms, at the room of the assignment and below. Whoever has it creates connections there, reads them and operates them through the operations. Whoever created a connection may disconnect and remove it, even without this profile. |
 | `postzugang:owner` | People, assigned by the module | Reads what lives in the person's own room in the module: their sign-ins and connections from version 0.1.0. The module assigns it at this room with the first `connect` or `signIn`. |
 | `postzugang:admin` | Administrators | Reads all connections in all rooms, all sign-ins and the settings. May call `setDrone`, `remove` and `forceRemove`. Whoever administers the tenant (`base:admin`) counts as well. |
-| `postzugang:signer` | The drone account, without a room | Reads all connections, sign-ins and settings. Reports only through operations. Reads no rooms and no accounts. Carries `create` on mailboxes and channels, which `mail` asks for before it creates the mailbox of a connection. |
+| `postzugang:signer` | The drone account, without a room | Reads all connections, sign-ins and settings. Reports only through operations. Reads the names of rooms, but no accounts. `mail` needs this and `create` on mailboxes before it creates the mailbox of a connection. |
 | `postzugang:keeper` | The carrier of the module (`postzugang:system`) | Writes all objects of the module, connections in every room. No human and no drone receives this profile. |
 | `postzugang:granter` | The carrier `postzugang:assigner` | Assigns `owner` to a person at that person's own room, nothing else. No human and no drone receives this profile. |
 
@@ -221,6 +221,7 @@ Whoever administers the tenant can bypass the safeguards of the module. Postzuga
 Whoever holds the token of the named drone account can send reports to the module. They can show a person the code of a sign-in flow of their own. Microsoft names "DavMail" then, too; the person does not recognise the difference by the name of the application. In this case, however, the notice mail is missing in the mailbox, or the connection in i3cm does not become "Connected". With the token of the drone account the following is also possible:
 
 - **Delivering mails.** With `mail:fetcher` the account sees which mailboxes exist at `mail` and can deliver messages into all of them. It cannot read the mails there.
+- **Creating empty mailboxes.** They can create mailboxes at `mail` in any room. `mail` asks for this right before it creates the mailbox of a connection.
 - **Reading pending deposits.** The drone collects every deposit order including the message from the `mail` module. Whoever has the token can do the same.
 - **Reporting results of deposits.** They can report deposits as done or failed without anything having been deposited.
 - **Forging reports of the drone.** They can report connections as disconnected, expired or connected and set the fetch state. The module trusts the named account. They do not obtain a token for a mailbox this way.

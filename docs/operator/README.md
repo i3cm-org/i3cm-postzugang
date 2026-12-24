@@ -249,8 +249,8 @@ When fetching, the drone talks to `work` only with these commands: `LIST`, `EXAM
 - **New messages first.** Per folder new UIDs come first, then due retries. A permanently refused message does not hold up new ones.
 - **Refused message.** It stays in the progress and is retried at growing intervals: after 1 hour, after 4 hours, then daily. It is never given up automatically. The same holds if the mail server refuses a single message (`NO`/`BAD`, no content). If the line breaks three times while fetching the same message, it likewise counts as refused (`imap.line`). As long as one is open, the drone reports `importState = fehler` with `import/pz.import_refused`. The code is in the log once ("abgewiesen, später erneut", refused, again later). A retry uploads the message anew, with new keys.
 - **Five identical errors in a row** with new messages end the pass: the cause is then not the message. The drone reports `importState = fehler`. The next attempt comes after 60 minutes.
-- **Missing rights, a missing mailbox or one that takes no mails** (`rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_paused`, `dms.channel_retired`, answer 401 or 403 of the kernel) likewise pause the fetching of the connection for 60 minutes.
-- **Network or kernel briefly gone** (timeout, answers 429 and 5xx, no room for uploads such as `upload.staging_full` or `ticket.too_many`, IMAP errors): the slice ends, nothing is recorded. It continues after 5 minutes. The reported state does not change.
+- **Missing rights, a missing mailbox or one that takes no mails** (`rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`, answer 401 or 403 of the kernel) likewise pause the fetching of the connection for 60 minutes.
+- **Network or kernel briefly gone** (timeout, answers 429 and 5xx, no room for uploads such as `upload.staging_full` or `ticket.too_many`, a paused mailbox (`dms.channel_paused`), IMAP errors): the slice ends, nothing is recorded. It continues after 5 minutes. The reported state does not change.
 - **A folder cannot be opened or searched:** the drone leaves it out in this pass and writes a line to the log.
 - **Deleted message.** A message that disappears between search and retrieval counts as done.
 
@@ -368,7 +368,7 @@ The values have the form `{"class":…,"code":…}`. The sign-in ends as `abgele
 | `import/pz.no_import_since` | stays `verbunden` | The connection has no valid `importSince`; nothing is fetched. |
 | `import/pz.mailbox_differs` | stays `verbunden` | The mailbox in the kernel is another one than that of the drone. Nothing is fetched. |
 | `import/rights.denied`, `import/object.not_found`, `import/pz.import_stopped` | stays `verbunden` | The drone account lacks the right at `mail`, or the mailbox is missing. The fetching rests for 60 minutes. Check the profile `mail:fetcher` (without a room) and the mailbox. |
-| `import/dms.channel_paused`, `import/dms.channel_retired`, `import/mail.…` | stays `verbunden` | The mailbox takes no mails at the moment. The fetching rests for 60 minutes; no message is skipped. |
+| `import/dms.channel_retired`, `import/mail.…` | stays `verbunden` | The mailbox takes no mails. The fetching rests for 60 minutes; no message is skipped. |
 | `import/pz.import` | stays `verbunden` | Stands in for a code from `mail` that was empty or unusable; the drone shows the code from `mail` itself otherwise. |
 | `import/pz.import_same_failure` | stays `verbunden` | Five new messages in a row failed with the same code. The fetching rests for 60 minutes. The code is in the log. |
 

@@ -166,7 +166,7 @@ minutes. The page `postzugang` holds the form for `connect`.
 | `owner` | People, assigned by the module (`assign: "data"`) | `read` on `Space`, `Connection`, `SignIn` | that of the assignment: the person's own room |
 | `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `base:Room` | that of the assignment and below |
 | `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang` | `postzugang`, `root` |
-| `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `create` on `mail:Mailbox` and `dms:Channel` in both | `postzugang`, `root` |
+| `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `create` on `mail:Mailbox` and `read` on `base:Room` in both | `postzugang`, `root` |
 | `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
 | `granter` | The carrier `postzugang:assigner` (`selfService`) | `grant` on `base:Assignment`; `read` on `Space`, `Connection`, `SignIn` | `postzugang` |
 
@@ -186,8 +186,8 @@ What the rights mean in the operations:
 
 `owner` and `connector` name no room in their rights, so they act at the room of the assignment and
 below; assigned without a room they give nothing. No profile carries a condition. On `signer`,
-`create` is only the mark that `mail:createConnectionMailbox` asks for: `mail` lets nobody but its
-own carrier create a mailbox.
+`create` is there because `mail:createConnectionMailbox` asks for it. `read` on `base:Room` is there because a view names only the rooms whose
+object the reader reads, and `mail` takes the room of the connection from the view of the drone.
 
 ## Carrier
 

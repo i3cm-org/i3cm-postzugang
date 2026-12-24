@@ -258,11 +258,11 @@ the failed attempt.
 
 | Answer of `mail` or the kernel | Counted as |
 |---|---|
-| success with `duplicateOf` set or `duplicate: true`; `mail.duplicate`; `integrity.not_unique` on `contentHash` | duplicate (done) |
+| success with `duplicateOf` set or `duplicate: true`; `mail.duplicate`; `integrity.not_unique` on `contentHash`; `idempotency.conflict` (the message was taken before, the progress got lost) | duplicate (done) |
 | success otherwise, also with `cut: "pending"` | imported |
 | `mail.too_large`, `mail.bad_params`, `module.content_too_large` | skipped (done) |
-| on the call `import`: `rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_paused`, `dms.channel_retired`; on upload or `import`: `401`/`403` without a code or with `auth.*` | stop fetching this connection for 60 minutes |
-| `429`, `5xx`, network; `upload.too_many`, `upload.staging_full`, `upload.completing`, `ticket.too_many`, `idempotency.in_progress` | end the slice, retry in the next cycle |
+| on the call `import`: `rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`; on upload or `import`: `401`/`403` without a code or with `auth.*` | stop fetching this connection for 60 minutes |
+| `429`, `5xx`, network; `upload.too_many`, `upload.staging_full`, `upload.completing`, `ticket.too_many`, `idempotency.in_progress`; `dms.channel_paused` (never reported as an error) | end the slice, retry in the next cycle |
 | any other code, including a refused upload | refused: retry after 1 hour, 4 hours, then daily |
 
 Limits: per slice 50 messages, 64 MiB and 30 seconds, across all connections. Messages over

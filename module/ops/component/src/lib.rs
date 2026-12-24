@@ -53,11 +53,11 @@ impl postzugang_logic::Host for Kernel<'_> {
         loop {
             let page: Vec<String> = serde_json::from_str(&sys.ends(id, end, offset, 500)?)
                 .map_err(|e| e.to_string())?;
-            let n = page.len();
-            out.extend(page);
-            if n < 500 || out.len() >= 5000 {
+            // a page may be short: the kernel leaves out what the carrier does not read
+            if page.is_empty() || offset >= 20_000 {
                 break;
             }
+            out.extend(page);
             offset += 500;
         }
         Ok(out)
