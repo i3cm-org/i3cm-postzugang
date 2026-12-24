@@ -51,6 +51,7 @@ and answers a JSON object. Parameters that are not JSON count as none. Every ope
 | [`setup`](#lifecycle-setup) | The kernel (activate, upgrade) | Bring the stock up to date, create the settings. |
 | [`expireSignIns`](#schedule-expiresignins) | The kernel (schedule) | End sign-ins that ran out. |
 | [`deleteEndedSignIns`](#schedule-deleteendedsignins) | The kernel (schedule) | Delete sign-ins that ended long ago. |
+| [`checkTasks`](#schedule-checktasks) | The kernel (schedule) | Keep the tasks of expired connections open and assigned. |
 
 "Administrator" means: a person who holds `write` on `postzugang:Config` (profile `admin`;
 tenant administrators count as well). See [types.md](types.md#profiles).
@@ -374,19 +375,23 @@ of the ends `Space.owner`, `Space.room`, `Connection.owner`, `SignIn.connection`
 The carrier `postzugang:system` passes. Every other identity, administrators included, gets
 `pz.write_via_operations` (403), params `{type, on}`.
 
+The task on a connection is the exception. An `update` that writes only types of `tasks` passes; the
+kernel then checks the right to write `tasks:Task`. The hook also runs on `attach` and `detach` at a
+connection and refuses types of `tasks` and `postzugang` there.
+
 A `move` of an object triggers no hook.
 
 ## Lifecycle `setup`
 
 Runs on `activate` and `upgrade`, only as the carrier (`pz.system_only`, 403, for anyone else).
 
-It works in sections of at most 50 objects. Until it is through it answers `{"more": true, "state": …}`,
+It works in sections of at most 20 connections or 50 spaces. Until it is through it answers `{"more": true, "state": …}`,
 and the kernel calls it again with this `state`. A section that runs twice does no harm.
 
 1. Every connection without `importSince` gets `importSince = now` and `importState = aus`: an
    update fetches only mails from the update on. A connection in `abgelaufen` or `fehler`, also one
    with a new sign-in running, gets the task ["sign in again"](types.md#task-sign-in-again) unless it
-   carries one. If the drone writes the connection at the same time, it is read again, up to three times.
+   carries one.
 2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
    there. A space without a person or a room, or of a deactivated account, is counted as skipped.
 3. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
@@ -419,6 +424,22 @@ If one of them cannot be deleted, for example because somebody holds a lock on i
 fails and the next one tries again.
 
 Answer: `{"deleted": [<ids>]}`.
+
+## Schedule `checkTasks`
+
+Runs every hour (`FREQ=HOURLY;INTERVAL=1`), only as the carrier (`pz.system_only`). It looks at the
+connections in `abgelaufen` and `fehler`, and at those in `anmeldung` that come from there, and puts
+their task ["sign in again"](types.md#task-sign-in-again) in order:
+
+- Without a task it attaches one.
+- A task that was closed is opened again.
+- A task without a role whose assignees are all gone or deactivated goes to the person who connected
+  the mailbox. If that account is not active either, it gets the role `postzugang:processOwner`.
+
+At most 20 connections change per run, in one order. If one of them cannot be written, the whole run
+fails and the next one tries again. Frozen connections stay.
+
+Answer: `{"changed": [<ids>]}`.
 
 ## State machine of a connection
 
@@ -538,5 +559,5 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.other_account` | 422 | `signInDone` |
 | `pz.mailbox_differs` | 409 | `mailboxCreated` |
 | `pz.write_via_operations` | 403 | hook `checkWrite` |
-| `pz.system_only` | 403 | `setup`, `expireSignIns`, `deleteEndedSignIns` |
+| `pz.system_only` | 403 | `setup`, `expireSignIns`, `deleteEndedSignIns`, `checkTasks` |
 | `pz.unknown_operation` | 422 | any unknown name |

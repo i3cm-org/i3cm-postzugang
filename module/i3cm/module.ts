@@ -94,9 +94,10 @@ export const operations: OperationDef[] = [
   { name: "setup", impersonates: ["system", "assigner"], hookOnly: true },
   { name: "expireSignIns", impersonates: ["system"] },
   { name: "deleteEndedSignIns", impersonates: ["system"] },
+  { name: "checkTasks", impersonates: ["system"] },
 ];
 
-/** Only the carrier writes the objects of the module: every other write, link and unlink is refused, for every identity. */
+/** Only the carrier writes the objects of the module: every other write, link and unlink is refused, for every identity. The exception is the content of the task on a connection (`tasks:Task`). */
 export const hooks: HookDef[] = [
   { type: "postzugang:Space", on: "create", phase: "before", op: "checkWrite" },
   { type: "postzugang:Space", on: "update", phase: "before", op: "checkWrite" },
@@ -104,6 +105,9 @@ export const hooks: HookDef[] = [
   { type: "postzugang:Connection", on: "create", phase: "before", op: "checkWrite" },
   { type: "postzugang:Connection", on: "update", phase: "before", op: "checkWrite" },
   { type: "postzugang:Connection", on: "delete", phase: "before", op: "checkWrite" },
+  /** only the module attaches the task "sign in again" and takes it off */
+  { type: "postzugang:Connection", on: "attach", phase: "before", op: "checkWrite" },
+  { type: "postzugang:Connection", on: "detach", phase: "before", op: "checkWrite" },
   { type: "postzugang:SignIn", on: "create", phase: "before", op: "checkWrite" },
   { type: "postzugang:SignIn", on: "update", phase: "before", op: "checkWrite" },
   { type: "postzugang:SignIn", on: "delete", phase: "before", op: "checkWrite" },
@@ -131,4 +135,6 @@ export const schedules: ScheduleDef[] = [
   { op: "expireSignIns", rrule: "FREQ=MINUTELY;INTERVAL=5" },
   /** Ended sign-ins are deleted 30 days after they were asked for. */
   { op: "deleteEndedSignIns", rrule: "FREQ=HOURLY;INTERVAL=1" },
+  /** Tasks of expired connections stay open and with somebody who has an active account. */
+  { op: "checkTasks", rrule: "FREQ=HOURLY;INTERVAL=1" },
 ];

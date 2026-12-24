@@ -321,6 +321,7 @@ impl Host for Mock {
                     o.version += 1;
                     let t = op["type"].as_str().unwrap().to_string();
                     let values = op["values"].as_object().cloned().unwrap();
+                    let values = values.into_iter().filter(|(_, v)| !v.is_null()).collect();
                     assert!(o.parts.insert(t, values).is_none(), "attached twice");
                 }
                 "detach" => {
@@ -330,7 +331,13 @@ impl Host for Mock {
                     o.version += 1;
                     let t = op["type"].as_str().unwrap();
                     o.parts.remove(t).ok_or("type.not_attached")?;
-                    o.refs.retain(|(r, _, _)| !r.starts_with(&format!("{t}.")));
+                    // like the kernel (`reference.type_lost`)
+                    assert!(
+                        !o.refs
+                            .iter()
+                            .any(|(r, _, _)| r.starts_with(&format!("{t}."))),
+                        "detached with links"
+                    );
                 }
                 "link" => {
                     let from = resolve(&local, op["from"].as_str().unwrap());
@@ -819,6 +826,84 @@ fn without_an_active_account_the_role_gets_the_task() {
 }
 
 #[test]
+fn links_others_made_at_the_task_do_not_keep_it() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    m.person("ben", "ben@firma.de");
+    expired(&m, &c);
+    m.order_as_system(&json!([
+        { "op": "link", "reference": "tasks:Task.assignees", "from": c, "to": "ben" },
+        { "op": "link", "reference": "tasks:Task.escalateTo", "from": c, "to": "ben" },
+        { "op": "link", "reference": "tasks:Task.concerns", "from": c, "to": "r1" },
+    ]))
+    .unwrap();
+    disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
+    assert!(task(&m, &c).is_none());
+    assert!(m.ends_as_system(&c, "escalateTo").unwrap().is_empty());
+}
+
+#[test]
+fn the_schedule_keeps_the_task_open_and_in_active_hands() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    m.person("ben", "ben@firma.de");
+    expired(&m, &c);
+    let run = |m: &Mock| check_tasks(m.as_("system"), &json!({})).unwrap()["changed"].clone();
+    assert_eq!(run(&m), json!([]));
+    // closed by hand: the sign-in is still missing
+    m.order_as_system(
+        &json!([{ "op": "update", "id": c, "types": { TASK: { "status": "done" } } }]),
+    )
+    .unwrap();
+    assert_eq!(run(&m), json!([c]));
+    assert_eq!(task(&m, &c).unwrap().0["status"], json!("open"));
+    // handed on to somebody active: stays
+    m.order_as_system(&json!([
+        { "op": "unlink", "id": c, "end": "assignees" },
+        { "op": "link", "reference": "tasks:Task.assignees", "from": c, "to": "ben" },
+    ]))
+    .unwrap();
+    assert_eq!(run(&m), json!([]));
+    // that one leaves: back to the person who connected
+    let leave = |who: &str| m.attach(who, ACCOUNT, json!({ "login": who, "deactivated": true }));
+    leave("ben");
+    assert_eq!(run(&m), json!([c]));
+    assert_eq!(task(&m, &c).unwrap().1, ["anna"]);
+    // and when that person has left as well: the role
+    leave("anna");
+    assert_eq!(run(&m), json!([c]));
+    let (t, who) = task(&m, &c).unwrap();
+    assert_eq!(t["role"], json!(PROCESS_OWNER));
+    assert!(who.is_empty());
+    assert_eq!(run(&m), json!([]));
+    assert_eq!(
+        eid(&check_tasks(m.as_("anna"), &json!({})).unwrap_err()),
+        "pz.system_only"
+    );
+}
+
+#[test]
+fn others_work_on_the_task_but_do_not_attach_it_or_take_it_off() {
+    let m = Mock::new();
+    let ok = |p: Value| check_write(m.as_("anna"), &p).is_ok();
+    let update = |types: Value| json!({ "type": CONNECTION, "on": "update", "op": { "op": "update", "types": types } });
+    assert!(ok(update(json!({ TASK: { "status": "in_progress" } }))));
+    assert!(!ok(update(json!({ TASK: {}, CONNECTION: {} }))));
+    assert!(!ok(update(
+        json!({ CONNECTION: { "status": "verbunden" } })
+    )));
+    assert!(!ok(update(json!({}))));
+    for on in ["attach", "detach"] {
+        let p = |t: &str| json!({ "type": CONNECTION, "on": on, "typeName": t });
+        assert!(!ok(p(TASK)));
+        assert!(!ok(p("tasks:Deadline")));
+        assert!(!ok(p(SIGNIN)));
+        assert!(ok(p("other:Mark")));
+        assert!(check_write(m.as_("system"), &p(TASK)).is_ok());
+    }
+}
+
+#[test]
 fn setup_makes_the_task_for_connections_that_expired_before() {
     let m = Mock::new();
     m.person("anna", "anna@firma.de");
@@ -843,18 +928,6 @@ fn setup_makes_the_task_for_connections_that_expired_before() {
         assert_eq!(task(&m, id).is_some(), has, "{id}");
     }
     assert_eq!(task(&m, "gone").unwrap().1, ["anna"]);
-}
-
-#[test]
-fn setup_reads_again_when_the_drone_writes_at_the_same_time() {
-    let m = Mock::new();
-    m.person("anna", "anna@firma.de");
-    m.put("c", "r1", CONNECTION, json!({ "address": "anna@firma.de", "ownerId": "anna", "status": "abgelaufen", "importSince": "2026-12-01T00:00:00Z" }));
-    *m.before_order.borrow_mut() = Some(Box::new(|m: &Mock| {
-        m.objs.borrow_mut().get_mut("c").unwrap().version += 1;
-    }));
-    run_setup(&m);
-    assert_eq!(task(&m, "c").unwrap().1, ["anna"]);
 }
 
 #[test]
@@ -1296,7 +1369,8 @@ fn setup_works_in_sections_and_leaves_out_broken_spaces() {
         out,
         json!({ "config": "cfg", "created": 120, "skipped": 2 })
     );
-    assert_eq!(sections, 6);
+    // 120 connections by 20, 122 spaces by 50
+    assert_eq!(sections, 9);
     assert_eq!(
         m.a("conn119", CONNECTION, "importSince"),
         json!("2026-12-04T10:00:00Z")

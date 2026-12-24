@@ -173,8 +173,11 @@ When a connection becomes `abgelaufen` or `fehler`, only a person can help. The 
 | `role` | `postzugang:processOwner`, only when that person has no active account; then nobody is assigned |
 
 - A connection carries at most one task. A sign-in that is cancelled or fails leaves it.
-- `signInDone`, `disconnect` and `remove` take it off. Its own status decides nothing: whoever sets it
-  to `done` has not signed in yet.
+- `signInDone`, `disconnect` and `remove` take it off, together with every link at it.
+- Whoever may write `tasks:Task` there works on it: status, notes, dates, assignees. Only the module
+  attaches it and takes it off (hook [`checkWrite`](operations.md#hook-checkwrite)).
+- Closing it does not replace the sign-in. The schedule [`checkTasks`](operations.md#schedule-checktasks)
+  opens it again and gives it a new responsible when the assigned accounts are no longer active.
 - Being assigned gives no right by itself in `tasks` 0.7.0-alpha.12. Until `tasks` files a task with
   its assignees, the person sees it only through a profile that reads `tasks:Task` in the room of
   the connection. The module gives none to `connector`, because it would show every task of the room.
@@ -186,7 +189,7 @@ When a connection becomes `abgelaufen` or `fehler`, only a person can help. The 
 | `owner` | People, assigned by the module (`assign: "data"`) | `read` on `Space`, `Connection`, `SignIn` | that of the assignment: the person's own room |
 | `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `base:Room` | that of the assignment and below |
 | `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang` | `postzugang`, `root` |
-| `processOwner` | People who look after connections without an active person | `read` on `Connection` and on `tasks:Task` (the tasks of every module) | `postzugang`, `root` |
+| `processOwner` | People who look after connections without an active person | `read` on `Connection` and on `tasks:Task` (every task of the tenant, also those people made for themselves) | `postzugang`, `root` |
 | `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `create` on `mail:Mailbox` and `read` on `base:Room` in both | `postzugang`, `root` |
 | `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read`, `create`, `write`, `delete` on `tasks:Task` in both; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
 | `granter` | The carrier `postzugang:assigner` (`selfService`) | `grant` on `base:Assignment`; `read` on `Space`, `Connection`, `SignIn` | `postzugang` |

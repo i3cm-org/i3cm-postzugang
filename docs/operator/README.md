@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.3.1) with its two tools, matching the module `postzugang` 0.3.0.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.3.1) with its two tools, matching the module `postzugang` 0.4.0.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 
@@ -395,7 +395,7 @@ Only the drone sees these codes. They are not on the connection, and only partly
 
 If the drone reports an error without a code, the module stores `pz.unknown`.
 
-Any caller can also receive `pz.unknown_operation` (no such operation) and `pz.system_only` (the operations `setup`, `expireSignIns` and `deleteEndedSignIns` run only by the module itself, on activation, upgrade and schedule).
+Any caller can also receive `pz.unknown_operation` (no such operation) and `pz.system_only` (the operations `setup`, `expireSignIns`, `deleteEndedSignIns` and `checkTasks` run only by the module itself, on activation, upgrade and schedule).
 
 ### Deposit (report to the `mail` module)
 

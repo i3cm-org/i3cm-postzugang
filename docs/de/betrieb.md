@@ -1,6 +1,6 @@
 # Postzugang für Betreiber
 
-Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.3.1) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.3.0.
+Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.3.1) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.4.0.
 
 ## Begriffe
 
@@ -437,7 +437,7 @@ Diese Kennungen sieht nur die Drohne. An der Verbindung stehen sie nicht, im Log
 
 Meldet die Drohne einen Fehler ohne Kennung, speichert das Modul `pz.unknown`.
 
-Jeder Aufrufer kann außerdem `pz.unknown_operation` (Operation gibt es nicht) und `pz.system_only` erhalten (die Operationen `setup`, `expireSignIns` und `deleteEndedSignIns` führt nur das Modul selbst aus, bei Aktivierung, Update und nach Zeitplan).
+Jeder Aufrufer kann außerdem `pz.unknown_operation` (Operation gibt es nicht) und `pz.system_only` erhalten (die Operationen `setup`, `expireSignIns`, `deleteEndedSignIns` und `checkTasks` führt nur das Modul selbst aus, bei Aktivierung, Update und nach Zeitplan).
 
 ### Ablage (Meldung an das Modul `mail`)
 

@@ -58,7 +58,7 @@ Nobody writes the object directly. You can repeat `setDrone`, for example after 
 
 ### Upgrading to version 0.4.0
 
-1. Upgrade the kernel to 0.13 and `tasks` to 0.7 first; otherwise the kernel refuses the module.
+1. Upgrade the kernel to 0.13 and `tasks` to 0.7 first. An older kernel refuses the module. It does not check the version of `tasks`: with an older one the drone cannot report an expired sign-in, and the update fails if a connection has already expired.
 2. Update the module. Connections that have already expired get their task during the update.
 3. Assign `processOwner` to whoever is to look after connections without an active person. Without a holder nobody sees these tasks through this role.
 
@@ -88,7 +88,7 @@ From version 0.1.0 of the module the following holds as well:
 | `postzugang:connector` | People, at a room | `create`, `read` and `write` on connections, `read` on rooms, at the room of the assignment and below. Whoever has it creates connections there, reads them and operates them through the operations. Whoever created a connection may disconnect and remove it, even without this profile. |
 | `postzugang:owner` | People, assigned by the module | Reads what lives in the person's own room in the module: their sign-ins and connections from version 0.1.0. The module assigns it at this room with the first `connect` or `signIn`. |
 | `postzugang:admin` | Administrators | Reads all connections in all rooms, all sign-ins and the settings. May call `setDrone`, `remove` and `forceRemove`. Whoever administers the tenant (`base:admin`) counts as well. |
-| `postzugang:processOwner` | People who look after connections whose person has no active account any more | Reads all connections and **all tasks of the tenant, also those of other modules**. Assign it sparingly. The task "sign in again" of such a connection goes to this role. The holder sees what is open; signing in again also needs `connector` at the room, and the password of the mailbox. |
+| `postzugang:processOwner` | People who look after connections whose person has no active account any more | Reads all connections and **all tasks of the tenant, also those of other modules and those people made for themselves**. Assign it sparingly. The task "sign in again" of such a connection goes to this role. The holder sees what is open; signing in again also needs `connector` at the room, and the password of the mailbox. |
 | `postzugang:signer` | The drone account, without a room | Reads all connections, sign-ins and settings. Reports only through operations. Reads the names of rooms, but no accounts. `mail` needs this and `create` on mailboxes before it creates the mailbox of a connection. |
 | `postzugang:keeper` | The carrier of the module (`postzugang:system`) | Writes all objects of the module, connections in every room. No human and no drone receives this profile. |
 | `postzugang:granter` | The carrier `postzugang:assigner` | Assigns `owner` to a person at that person's own room, nothing else. No human and no drone receives this profile. |
