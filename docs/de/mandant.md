@@ -32,7 +32,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
    - `mail:fetcher` für das Holen der Mails;
    - `mail-imap-proposal:depositor` für die Ablage von Entwürfen (entfällt mit `PZ_DEPOSIT=off`).
 
-   Die Drohne prüft beim Start und alle 10 Minuten, ob ihr Konto diese Profile hat. Fehlt eines, arbeitet sie nicht und nennt es im Log. Es zählen nur Profile, die dem Konto selbst zugeordnet sind, nicht die einer Gruppe. Ist ein Profil stattdessen an einem einzelnen Raum zugeordnet, besteht es diese Prüfung, aber die Drohne findet nichts.
+   Die Drohne prüft beim Start und jede Minute, ob ihr Konto diese Profile hat. Fehlt eines, arbeitet sie nicht und nennt es im Log. Es zählen nur Profile, die dem Konto selbst zugeordnet sind, nicht die einer Gruppe. Ist ein Profil stattdessen an einem einzelnen Raum zugeordnet, besteht es diese Prüfung, aber die Drohne findet nichts.
 
    Geben Sie das Token des Kontos nur dem Betreiber der Drohne.
 3. **Drohne benennen.** Rufen Sie als Verwaltung die Operation `setDrone` mit der ID des Drohnenkontos auf: `setDrone {"account": "<ID>"}`. Nur Meldungen dieses einen Kontos zählen. Ein zweites Konto mit `signer` meldet nichts.
@@ -55,6 +55,12 @@ Es gibt genau ein Einstellungsobjekt je Mandant.
 | `msTenant` | Ohne Bedeutung. Das Feld bleibt lesbar, wird aber nicht mehr gesetzt und nicht mehr geprüft. | Niemand. |
 
 Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nach einem Tausch des Drohnenkontos.
+
+### Die Drohne pausieren
+
+Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Schalter `paused`. Mit `paused: true` holt die Drohne keine Mails und legt keine Entwürfe ab. Sie fragt den Schalter etwa jede Minute ab und beendet den laufenden Umlauf noch; antwortet der Kern nicht, dauert es länger. Anmeldungen, neue Postfächer und das Vergessen der Token nach einem Trennen laufen weiter. Mit `paused: false` macht sie dort weiter, wo sie aufgehört hat. Die Bestätigung eines Entwurfs gilt 7 Tage, auch während einer Pause; danach muss der Entwurf neu bestätigt werden.
+
+Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
 ### Update auf die Fassung 0.4.0
 
@@ -174,7 +180,6 @@ Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht
 | `pz.bad_params` | Ein Parameter fehlt oder ist falsch. | Aufruf prüfen. |
 | `pz.bad_address` | Die Adresse folgt nicht dem unterstützten Muster. | Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen). |
 | `pz.write_via_operations` | Jemand wollte ein Objekt des Moduls direkt schreiben. | Die Operationen verwenden. |
-
 
 ## Was die Verwaltung sieht und was nicht
 

@@ -4,7 +4,7 @@ This documentation is also available in German, for the user, administrator and 
 
 Postzugang connects Microsoft 365 mailboxes to i3cm. A connection lives in a room. The drone fetches the mails of the mailbox read-only into the `mail` module. The `mail` module can deposit drafts in the mailbox. Every deposit is confirmed beforehand in `mail` by an account that may write the draft, a person or an agent; a draft sends nothing.
 
-This documentation describes what is built: the module `postzugang` in version 0.4.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.3.1. They need kernel 0.13 or later.
+This documentation describes what is built: the module `postzugang` in version 0.4.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.3.2. They need kernel 0.13 or later.
 
 | You want to | Read |
 |---|---|

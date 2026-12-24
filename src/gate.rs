@@ -13,12 +13,15 @@ pub const FETCHER: &str = "mail:fetcher";
 pub const DEPOSITOR: &str = "mail-imap-proposal:depositor";
 
 /// Time between two checks while everything is in place.
-pub const CHECK_EVERY: Duration = Duration::from_secs(600);
+pub const CHECK_EVERY: Duration = Duration::from_secs(60);
 
 #[derive(Debug, PartialEq, Eq, Clone)]
 pub enum Gate {
     /// Every profile is there.
     Ready,
+    /// Every profile is there, but the configuration of the drone says `paused`: nothing is fetched
+    /// or deposited; sign-ins and the dropping of tokens go on.
+    Paused,
     /// Nothing is signed in, fetched or deposited until a check passes; `forget`: the drone still
     /// drops the tokens of connections that end.
     Halted { why: String, forget: bool },
@@ -53,7 +56,13 @@ pub fn decide(answer: Result<Value, KernError>, deposit: bool) -> Gate {
     }
     need.retain(|p| !holds(p));
     if need.is_empty() {
-        return Gate::Ready;
+        // a kernel before 0.13 does not name the switch: not paused
+        let paused = v.pointer("/config/paused").and_then(Value::as_bool);
+        return if paused == Some(true) {
+            Gate::Paused
+        } else {
+            Gate::Ready
+        };
     }
     Gate::Halted {
         why: format!(
@@ -71,7 +80,7 @@ pub fn next_check(failed: u32) -> Duration {
         1 => Duration::from_secs(60),
         2 => Duration::from_secs(120),
         3 => Duration::from_secs(300),
-        _ => CHECK_EVERY,
+        _ => Duration::from_secs(600),
     }
 }
 
@@ -113,6 +122,23 @@ mod tests {
     }
 
     #[test]
+    fn the_switch_pauses_only_a_drone_that_could_work() {
+        let all = [SIGNER, FETCHER, DEPOSITOR];
+        let me = |held: &[&str], config: Value| Ok(json!({"profiles": held, "config": config}));
+        assert_eq!(
+            decide(me(&all, json!({"paused": true})), true),
+            Gate::Paused
+        );
+        for config in [Value::Null, json!({}), json!({"paused": false})] {
+            assert_eq!(decide(me(&all, config), true), Gate::Ready);
+        }
+        assert!(matches!(
+            decide(me(&[SIGNER], json!({"paused": true})), true),
+            Gate::Halted { forget: true, .. }
+        ));
+    }
+
+    #[test]
     fn other_answers() {
         assert_eq!(
             decide(
@@ -143,6 +169,6 @@ mod tests {
         assert_eq!(deposit_setting("off"), Ok(false));
         assert!(deposit_setting("both").is_err());
         let secs: Vec<u64> = (0..6).map(|n| next_check(n).as_secs()).collect();
-        assert_eq!(secs, [600, 60, 120, 300, 600, 600]);
+        assert_eq!(secs, [60, 60, 120, 300, 600, 600]);
     }
 }

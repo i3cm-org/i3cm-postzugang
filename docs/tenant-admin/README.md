@@ -32,7 +32,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
    - `mail:fetcher` for fetching the mails;
    - `mail-imap-proposal:depositor` for depositing drafts (not needed with `PZ_DEPOSIT=off`).
 
-   The drone checks at start and every 10 minutes whether its account holds these profiles. If one is missing, it does no work and names it in its log. Only profiles assigned to the account itself count, not those of a group. Assigned at a single room instead, a profile passes this check but the drone finds nothing.
+   The drone checks at start and every minute whether its account holds these profiles. If one is missing, it does no work and names it in its log. Only profiles assigned to the account itself count, not those of a group. Assigned at a single room instead, a profile passes this check but the drone finds nothing.
 
    Give the token of the account only to the operator of the drone.
 3. **Name the drone.** As an administrator, call the operation `setDrone` with the ID of the drone account: `setDrone {"account": "<ID>"}`. Only reports of this one account count. A second account with `signer` reports nothing.
@@ -55,6 +55,12 @@ There is exactly one settings object per tenant.
 | `msTenant` | No meaning. The field stays readable, but is no longer set and no longer checked. | Nobody. |
 
 Nobody writes the object directly. You can repeat `setDrone`, for example after replacing the drone account.
+
+### Pausing the drone
+
+From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has the switch `paused`. With `paused: true` the drone fetches no mails and deposits no drafts. It asks for the switch about once a minute and finishes the cycle it is in; while the kernel does not answer, it takes longer. Sign-ins, new mailboxes and the dropping of tokens after a disconnect go on. With `paused: false` it goes on where it stopped. A confirmation of a draft is valid for 7 days, also during a pause; after that the draft has to be confirmed again.
+
+A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
 ### Upgrading to version 0.4.0
 
