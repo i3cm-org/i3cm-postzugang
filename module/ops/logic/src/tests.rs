@@ -41,6 +41,16 @@ fn reverse(reference: &str) -> &'static str {
         "postzugang:SignIn.requestedBy" => "postzugangSignIns",
         "postzugang:Config.drone" => "postzugangDrone",
         "base:Assignment.holder" => "assignments",
+        _ => reverse_end(reference),
+    }
+}
+
+/// The other end of the references between tasks.
+fn reverse_end(reference: &str) -> &'static str {
+    match reference {
+        "tasks:Task.parent" => "subtasks",
+        "tasks:Task.series" => "occurrences",
+        "tasks:Task.current" => "currentOf",
         _ => "?",
     }
 }
@@ -353,6 +363,13 @@ impl Host for Mock {
                 "unlink" => {
                     let id = resolve(&local, op["id"].as_str().unwrap());
                     let end = op["end"].as_str().unwrap().to_string();
+                    // like the kernel: `parent` and `subtasks` are the two ends of one reference
+                    if let Some(r) = op.get("reference").and_then(Value::as_str) {
+                        assert!(
+                            r.ends_with(&format!(".{end}")) || reverse_end(r) == end,
+                            "{r} {end}"
+                        );
+                    }
                     if let Some(o) = self.objs.borrow_mut().get_mut(&id) {
                         o.refs.retain(|(r, _, _)| !r.ends_with(&format!(".{end}")));
                     }
@@ -883,6 +900,29 @@ fn the_schedule_keeps_the_task_open_and_in_active_hands() {
 }
 
 #[test]
+fn a_task_with_subtasks_gets_no_role_and_holds_up_nobody() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    expired(&m, &c);
+    m.put(
+        "sub",
+        "r1",
+        TASK,
+        json!({ "subject": "x", "status": "open" }),
+    );
+    m.order_as_system(
+        &json!([{ "op": "link", "reference": "tasks:Task.parent", "from": "sub", "to": c }]),
+    )
+    .unwrap();
+    m.attach("anna", ACCOUNT, json!({ "deactivated": true }));
+    assert_eq!(
+        check_tasks(m.as_("system"), &json!({})).unwrap()["changed"],
+        json!([])
+    );
+    assert_eq!(task(&m, &c).unwrap().0.get("role"), None);
+}
+
+#[test]
 fn others_work_on_the_task_but_do_not_attach_it_or_take_it_off() {
     let m = Mock::new();
     let ok = |p: Value| check_write(m.as_("anna"), &p).is_ok();
@@ -893,6 +933,13 @@ fn others_work_on_the_task_but_do_not_attach_it_or_take_it_off() {
         json!({ CONNECTION: { "status": "verbunden" } })
     )));
     assert!(!ok(update(json!({}))));
+    // what would make a series of it, or change what the module says
+    for name in ["recurrence", "subject", "origin", "role"] {
+        assert!(
+            !ok(update(json!({ TASK: { "status": "open", name: "x" } }))),
+            "{name}"
+        );
+    }
     for on in ["attach", "detach"] {
         let p = |t: &str| json!({ "type": CONNECTION, "on": on, "typeName": t });
         assert!(!ok(p(TASK)));

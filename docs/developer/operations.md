@@ -375,9 +375,11 @@ of the ends `Space.owner`, `Space.room`, `Connection.owner`, `SignIn.connection`
 The carrier `postzugang:system` passes. Every other identity, administrators included, gets
 `pz.write_via_operations` (403), params `{type, on}`.
 
-The task on a connection is the exception. An `update` that writes only types of `tasks` passes; the
-kernel then checks the right to write `tasks:Task`. The hook also runs on `attach` and `detach` at a
-connection and refuses types of `tasks` and `postzugang` there.
+The task on a connection is the exception. An `update` passes that writes only `tasks:Task`, and of it
+only `status`, `description`, `waitingFor`, `due`, `dueDate`, `deferredTo`, `followUpAt`, `plannedAt`,
+`doneAt`, `advancedAt` and `escalatedAt`; the kernel then checks the right to write `tasks:Task`. The
+hook also runs on `attach` and `detach` at a connection and refuses types of `tasks` (also
+`tasks:Deadline`) and `postzugang` there. It does not see links between tasks.
 
 A `move` of an object triggers no hook.
 
@@ -390,8 +392,8 @@ and the kernel calls it again with this `state`. A section that runs twice does 
 
 1. Every connection without `importSince` gets `importSince = now` and `importState = aus`: an
    update fetches only mails from the update on. A connection in `abgelaufen` or `fehler`, also one
-   with a new sign-in running, gets the task ["sign in again"](types.md#task-sign-in-again) unless it
-   carries one.
+   with a new sign-in running, gets the task ["sign in again"](types.md#task-sign-in-again); one it
+   already carries is put in order as [`checkTasks`](#schedule-checktasks) does.
 2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
    there. A space without a person or a room, or of a deactivated account, is counted as skipped.
 3. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
@@ -434,10 +436,12 @@ their task ["sign in again"](types.md#task-sign-in-again) in order:
 - Without a task it attaches one.
 - A task that was closed is opened again.
 - A task without a role whose assignees are all gone or deactivated goes to the person who connected
-  the mailbox. If that account is not active either, it gets the role `postzugang:processOwner`.
+  the mailbox. If that account is not active either, it gets the role `postzugang:processOwner`,
+  unless it has subtasks or belongs to a series: `tasks` refuses a role there.
 
-At most 20 connections change per run, in one order. If one of them cannot be written, the whole run
-fails and the next one tries again. Frozen connections stay.
+One run looks at the first 500 of these connections and changes at most 20, in one order. If one of
+them cannot be written, for example because somebody holds a lock on it, the whole run fails and the
+next one starts from the beginning. Frozen connections stay.
 
 Answer: `{"changed": [<ids>]}`.
 

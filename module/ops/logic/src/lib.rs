@@ -52,6 +52,8 @@ pub const SETUP_PER_SECTION: usize = 50;
 pub const CONNECTIONS_PER_SECTION: usize = 20;
 /// Connections whose task the schedule `checkTasks` changes per run.
 pub const TASKS_PER_RUN: usize = 20;
+/// Pages of 100 connections `checkTasks` looks at per run; the run has to fit the time limit.
+pub const TASK_PAGES: usize = 5;
 /// Days a connection must have been `trennen` or `entfernen` before `forceRemove`.
 pub const FORCE_REMOVE_DAYS: i64 = 7;
 /// Code kinds and the link the view shows for them; nothing else is accepted.
@@ -325,37 +327,59 @@ fn needs_sign_in(status: &str) -> bool {
     matches!(status, "abgelaufen" | "fehler")
 }
 
+fn deactivated(account: &Value) -> bool {
+    part(account, ACCOUNT)
+        .and_then(|p| p.get("deactivated"))
+        .and_then(Value::as_bool)
+        == Some(true)
+}
+
 /// Is it there and not a deactivated account? An assignee may also be a group.
 fn not_deactivated(host: &dyn Host, id: &str) -> bool {
-    host.get_as_system(id).is_ok_and(|v| {
-        part(&v, ACCOUNT)
-            .and_then(|p| p.get("deactivated"))
-            .and_then(Value::as_bool)
-            != Some(true)
-    })
+    host.get_as_system(id).is_ok_and(|v| !deactivated(&v))
 }
 
 /// Is this a person's account, there and active?
 fn active(host: &dyn Host, account: &str) -> bool {
-    not_deactivated(host, account)
-        && host
-            .get_as_system(account)
-            .is_ok_and(|v| part(&v, PERSON_ACCOUNT).is_some())
+    host.get_as_system(account)
+        .is_ok_and(|v| part(&v, PERSON_ACCOUNT).is_some() && !deactivated(&v))
 }
 
 /// The ends a task can be linked at. The kernel refuses to detach a type while one of them holds a
 /// link, whoever made it.
-const TASK_ENDS: [&str; 10] = [
-    "assignees",
-    "editor",
-    "concerns",
-    "escalateTo",
-    "parent",
-    "series",
-    "current",
-    "subtasks",
-    "occurrences",
-    "currentOf",
+const TASK_ENDS: [(&str, &str); 10] = [
+    ("assignees", "tasks:Task.assignees"),
+    ("editor", "tasks:Task.editor"),
+    ("concerns", "tasks:Task.concerns"),
+    ("escalateTo", "tasks:Task.escalateTo"),
+    ("parent", "tasks:Task.parent"),
+    ("subtasks", "tasks:Task.parent"),
+    ("series", "tasks:Task.series"),
+    ("occurrences", "tasks:Task.series"),
+    ("current", "tasks:Task.current"),
+    ("currentOf", "tasks:Task.current"),
+];
+
+/// Ends every link of the task at one end. The reference is named as well: a type of another module
+/// on the connection may have an end of the same name.
+fn unlink_all(id: &str, end: &str, reference: &str) -> Value {
+    json!({ "op": "unlink", "id": id, "end": end, "reference": reference })
+}
+
+/// What others may write of the task on a connection. Not the rest: its subject and origin are the
+/// module's, and a series would make tasks of its own beside the connection.
+const TASK_WORK: [&str; 11] = [
+    "status",
+    "description",
+    "waitingFor",
+    "due",
+    "dueDate",
+    "deferredTo",
+    "followUpAt",
+    "plannedAt",
+    "doneAt",
+    "advancedAt",
+    "escalatedAt",
 ];
 
 /// What brings the task "sign in again" on a connection that needs a new sign-in into order; empty
@@ -393,8 +417,16 @@ fn task_ops(host: &dyn Host, view: &Value, id: &str) -> Result<Vec<Value>, Strin
     }
     if text("role").is_empty() {
         let assignees = host.ends_as_system(id, "assignees")?;
-        if !assignees.iter().any(|a| not_deactivated(host, a)) {
-            ops.push(json!({ "op": "unlink", "id": id, "end": "assignees" }));
+        // `tasks` refuses a role on a task in a tree or a series; an order that fails would keep the
+        // others of the run waiting, so such a task stays as it is
+        let mut bound = false;
+        if owner.is_none() {
+            for (end, _) in TASK_ENDS.iter().skip(4) {
+                bound = bound || !host.ends_as_system(id, end)?.is_empty();
+            }
+        }
+        if !bound && !assignees.iter().any(|a| not_deactivated(host, a)) {
+            ops.push(unlink_all(id, "assignees", "tasks:Task.assignees"));
             match &owner {
                 Some(o) => ops.push(assign(o)),
                 None => {
@@ -416,7 +448,7 @@ fn task_done_ops(view: &Value, id: &str) -> Vec<Value> {
     }
     TASK_ENDS
         .iter()
-        .map(|end| json!({ "op": "unlink", "id": id, "end": end }))
+        .map(|(end, reference)| unlink_all(id, end, reference))
         .chain([json!({ "op": "detach", "id": id, "type": TASK })])
         .collect()
 }
@@ -1311,7 +1343,12 @@ pub fn check_write(host: &dyn Host, params: &Value) -> Result<Value, String> {
         Some("update") => params
             .pointer("/op/types")
             .and_then(Value::as_object)
-            .is_some_and(|t| !t.is_empty() && t.keys().all(|t| of_tasks(t))),
+            .is_some_and(|t| {
+                t.len() == 1
+                    && t.get(TASK)
+                        .and_then(Value::as_object)
+                        .is_some_and(|a| a.keys().all(|k| TASK_WORK.contains(&k.as_str())))
+            }),
         // types of other modules than `tasks` are none of our business
         Some("attach" | "detach") => params
             .get("typeName")
@@ -1375,7 +1412,7 @@ pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     let mut ops = Vec::new();
     let mut views = Vec::new();
     let mut after: Option<String> = None;
-    'pages: for _ in 0..20 {
+    'pages: for _ in 0..TASK_PAGES {
         let mut filter =
             json!({ "where": "status in ('abgelaufen', 'fehler', 'anmeldung')", "limit": 100 });
         if let Some(a) = &after {

@@ -95,7 +95,7 @@ From version 0.1.0 of the module the following holds as well:
 
 Principles:
 
-- **Writing happens only through operations.** A hook refuses every direct create, change, delete, link and unlink on the objects of the module. This holds for every identity except the carrier, including the administrators and people with `connector`. The code is `pz.write_via_operations`.
+- **Writing happens only through operations.** A hook refuses every direct create, change, delete, link and unlink on the objects of the module. This holds for every identity except the carrier, including the administrators and people with `connector`. The code is `pz.write_via_operations`. The exception is the task on a connection: whoever may write tasks there edits its status, notes, dates and assignees. Do not hang subtasks under it: one without a room of its own blocks signing in again, disconnecting and removing until it is deleted.
 - **The right to the room decides.** `connect` asks the kernel whether the calling person may create connections in the named room (`create`). `signIn`, `disconnect` and `remove` ask whether they may write the connection (`write`). In addition, `disconnect` and `remove` are always open to the person who created the connection. The write right only marks who may operate. The hook still does not allow direct writing.
 - **Sign-ins stay private.** The sign-in with the device code lives in the own room of the person who started it. `connect` and `signIn` create this room on the first call and give the person `owner` there. Other readers of the room of the connection do not see the code.
 - **The field `owner` of the connection** names who created it. No rights follow from it.

@@ -95,7 +95,7 @@ Von der Fassung 0.1.0 des Moduls gilt außerdem:
 
 Grundsätze:
 
-- **Geschrieben wird nur über Operationen.** Ein Hook lehnt jedes direkte Anlegen, Ändern, Löschen, Verknüpfen und Lösen an den Objekten des Moduls ab. Das gilt für jede Identität außer dem Träger, auch für die Verwaltung und für Personen mit `connector`. Die Kennung ist `pz.write_via_operations`.
+- **Geschrieben wird nur über Operationen.** Ein Hook lehnt jedes direkte Anlegen, Ändern, Löschen, Verknüpfen und Lösen an den Objekten des Moduls ab. Das gilt für jede Identität außer dem Träger, auch für die Verwaltung und für Personen mit `connector`. Die Kennung ist `pz.write_via_operations`. Ausgenommen ist die Aufgabe an einer Verbindung: Wer dort Aufgaben schreiben darf, ändert Status, Notizen, Termine und Zuständige. Hängen Sie keine Unteraufgaben darunter: Eine ohne eigenen Raum blockiert neues Anmelden, Trennen und Entfernen, bis sie gelöscht ist.
 - **Das Recht am Raum entscheidet.** `connect` fragt den Kern, ob die aufrufende Person im genannten Raum Verbindungen anlegen darf (`create`). `signIn`, `disconnect` und `remove` fragen, ob sie die Verbindung schreiben darf (`write`). `disconnect` und `remove` stehen außerdem immer der Person offen, die die Verbindung angelegt hat. Das Schreibrecht markiert nur, wer bedienen darf. Direkt schreiben lässt der Hook trotzdem nicht.
 - **Anmeldungen bleiben privat.** Die Anmeldung mit dem Gerätecode liegt im eigenen Raum der Person, die sie gestartet hat. `connect` und `signIn` legen diesen Raum beim ersten Aufruf an und geben der Person dort `owner`. Andere Leser des Raums der Verbindung sehen den Code nicht.
 - **Das Feld `owner` der Verbindung** nennt, wer sie angelegt hat. Rechte folgen daraus nicht.
