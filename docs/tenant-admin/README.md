@@ -62,6 +62,10 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading to version 0.6.0
+
+Update the module and the drone (0.5.0) together. An older drone does not give the sign of life: after six hours it would be in the failure list as silent. The watch starts with the update.
+
 ### Upgrading to version 0.5.0
 
 Update the module and the drone (0.4.0) together: stop the drone, update the module, start the new drone. An older drone does not find the tokens to delete, and a newer one needs this version of the module. Connections that were being disconnected or removed go on by themselves. If the drone is updated late, the people concerned get the task to revoke the access after a day.
@@ -97,7 +101,7 @@ From version 0.1.0 of the module the following holds as well:
 |---|---|---|
 | `postzugang:connector` | People, at a room | `create`, `read` and `write` on connections, `read` on rooms, at the room of the assignment and below. Whoever has it creates connections there, reads them and operates them through the operations. Whoever created a connection may disconnect and remove it, even without this profile. |
 | `postzugang:owner` | People, assigned by the module | Reads what lives in the person's own room in the module: their sign-ins and connections from version 0.1.0. The module assigns it at this room with the first `connect` or `signIn`. |
-| `postzugang:admin` | Administrators | Reads all connections in all rooms, all sign-ins and the settings. May call `setDrone`, `remove` and `forceRemove`. Sees tokens the drone could not delete in the failure list and may retry them. Whoever administers the tenant (`base:admin`) counts as well. |
+| `postzugang:admin` | Administrators | Reads all connections in all rooms, all sign-ins and the settings. May call `setDrone`, `remove` and `forceRemove`. Sees in the failure list tokens the drone could not delete and mailboxes that are no longer fetched, and may retry them. Whoever administers the tenant (`base:admin`) counts as well. |
 | `postzugang:processOwner` | People who look after connections whose person has no active account any more | Reads all connections and **all tasks of the tenant, also those of other modules and those people made for themselves**. Assign it sparingly. The task "sign in again" of such a connection goes to this role. The holder sees what is open; signing in again also needs `connector` at the room, and the password of the mailbox. |
 | `postzugang:signer` | The drone account, without a room | Reads all connections, sign-ins and settings. Reports through operations. On tokens to delete it may also write, to lock them and to report failed attempts. Reads the names of rooms, but no accounts. `mail` needs this and `create` on mailboxes before it creates the mailbox of a connection. |
 | `postzugang:keeper` | The carrier of the module (`postzugang:system`) | Writes all objects of the module, connections in every room. No human and no drone receives this profile. |
@@ -131,9 +135,11 @@ Principles:
 
 All these operations are only for person accounts, not for drone or agent accounts. Other accounts receive `pz.person_required`.
 
-The drone reports through operations of its own: `signInStart`, `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `mailboxCreated` and `importState`. Only the named drone account may call them.
+The drone reports through operations of its own: `signInStart`, `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `mailboxCreated`, `importState` and `alive`. Only the named drone account may call them.
 
 **When the drone cannot delete a token,** it tries for about 14 hours. Then the connection is in the failure list under "forget", with the step that failed. Have the operator repair the drone, then choose "retry". "Discard" is refused (`pz.token_not_dropped`), because the token would stay in the drone unnoticed. The profile `postzugang:admin` sees the list and may retry. Independently of that, the person who connected the mailbox gets the task to revoke the access at Microsoft after 24 hours.
+
+**When fetching stands still** for six hours, it is in the failure list under "fetch". One entry on the settings of the module means that the drone as a whole is silent: have the operator look at it. An entry on a connection means that only this mailbox is not fetched; the log names the error. After the repair choose "retry"; the entry does not go by itself. If fetching still stands, it is back within half an hour. "Discard" is refused (`pz.still_watched`). For a mailbox nobody needs any more, disconnect it, then "retry" clears the entry. A paused drone is not reported.
 
 After `forceRemove` the token can still be in the store of the drone. The drone removes the entry during reconciliation, at the earliest 24 hours after it first noticed that the connection is missing. In this case have the access revoked at Microsoft. The same holds after every `remove`: the connection is deleted afterwards, and i3cm no longer reminds of the revocation.
 
@@ -180,6 +186,7 @@ There is no account check any more. **When a person leaves, nothing happens by i
 | `pz.not_allowed` | `connect` without the right to create connections in the room. | Assign `connector`. |
 | `pz.mailbox_connected` | The address is already connected in the tenant. | Grant rights to the room of the existing connection, or remove it. |
 | `pz.token_not_dropped` | "Discard" in the failure list for a token that is not deleted. | Repair the drone and retry. After 7 days `forceRemove` is possible. |
+| `pz.still_watched` | "Discard" in the failure list for a standstill of fetching. | Repair the cause and retry. Disconnect a mailbox nobody needs. |
 | `pz.not_stuck` | `forceRemove` before the 7 days have passed, or no token is waiting to be deleted. | Use `remove`. The drone confirms within minutes. |
 | `pz.not_found` | The object does not exist, or the caller may not operate it. Both cases deliberately have the same answer. | Check ID and rights. |
 | `pz.person_required` | The caller is not a person account, or the account is deactivated. | Call as a person. |

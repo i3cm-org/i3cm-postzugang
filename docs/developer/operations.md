@@ -47,11 +47,13 @@ and answers a JSON object. Parameters that are not JSON count as none. Every ope
 | [`forgotten`](#forgotten) | The drone | Report that the token is dropped. |
 | [`mailboxCreated`](#mailboxcreated) | The drone | Record the mailbox at `mail`. |
 | [`importState`](#importstate) | The drone | Report the state of fetching. |
+| [`alive`](#alive) | The drone | Say that it is there and which connections it fetches without trouble. |
 | [`checkWrite`](#hook-checkwrite) | The kernel (hook) | Refuse direct writes. |
 | [`setup`](#lifecycle-setup) | The kernel (activate, upgrade) | Bring the stock up to date, create the settings. |
 | [`expireSignIns`](#schedule-expiresignins) | The kernel (schedule) | End sign-ins that ran out. |
 | [`deleteEndedSignIns`](#schedule-deleteendedsignins) | The kernel (schedule) | Delete sign-ins that ended long ago. |
 | [`checkTasks`](#schedule-checktasks) | The kernel (schedule) | Keep the tasks of expired connections open and assigned. |
+| [`checkFetching`](#schedule-checkfetching) | The kernel (schedule) | Bring a standstill of fetching into the failure list. |
 
 "Administrator" means: a person who holds `write` on `postzugang:Config` (profile `admin`;
 tenant administrators count as well). See [types.md](types.md#profiles).
@@ -375,6 +377,22 @@ State change: `importState = state`, `importAt = now`, `importError` = the error
 
 Answer: `{"connection": "<id>", "importState": "<state>"}`.
 
+### `alive`
+
+```json
+{"connections": ["<connection id>"]}
+```
+
+The drone calls it about once an hour, also without connections. It names at most 50
+(`pz.bad_params`) whose fetching is in order or paused on purpose.
+
+State change: `contactAt = now` on the settings, unless that was less than 10 minutes ago; with
+`backAt = now` after a silence of at least three hours. `okAt = now` on every connection named that is
+`verbunden`; others are left out without an error. See
+[`FetchCheck` and `DroneCheck`](types.md#fetchcheck-and-dronecheck).
+
+Answer: `{"connections": [<ids noted>]}`.
+
 ## Hook `checkWrite`
 
 Phase `before`, on `create`, `update` and `delete` of all four types, and on `link` and `unlink`
@@ -389,7 +407,9 @@ only `status`, `description`, `waitingFor`, `due`, `dueDate`, `deferredTo`, `fol
 `doneAt`, `advancedAt` and `escalatedAt`; the kernel then checks the right to write `tasks:Task`. The
 hook also runs on `attach` and `detach` at a connection and refuses types of `tasks` (also
 `tasks:Deadline`) and `postzugang` there. It does not see links between tasks. Taking `ForgetToken` off,
-which is what "discard" in the failure list does, answers `pz.token_not_dropped` (409).
+which is what "discard" in the failure list does, answers `pz.token_not_dropped` (409); taking
+`FetchCheck` or `DroneCheck` off answers `pz.still_watched` (409). The failure types of the module pass:
+the kernel writes them, and it refuses everybody else itself.
 
 A `move` of an object triggers no hook.
 
@@ -405,10 +425,12 @@ and the kernel calls it again with this `state`. A section that runs twice does 
    with a new sign-in running, gets the task ["sign in again"](types.md#task-sign-in-again); one it
    already carries is put in order as [`checkTasks`](#schedule-checktasks) does. A connection in
    `trennen` or `entfernen` (before 0.5.0) becomes `getrennt` with [`ForgetToken`](types.md#forgettoken);
-   `requestedAt` is the time it got that status.
+   `requestedAt` is the time it got that status. A connection in `verbunden` without `FetchCheck` gets
+   one, with `okAt = now`.
 2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
    there. A space without a person or a room, or of a deactivated account, is counted as skipped.
 3. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
+   Settings without `DroneCheck` get one: the drone has its time from now on.
 
 Answer: `{"config": "<id>", "created": <assignments>, "skipped": <spaces>}`.
 
@@ -458,6 +480,21 @@ them cannot be written, for example because somebody holds a lock on it, the who
 next one starts from the beginning. Frozen connections stay.
 
 Answer: `{"changed": [<ids>]}`.
+
+## Schedule `checkFetching`
+
+Runs every 30 minutes (`FREQ=MINUTELY;INTERVAL=30`), only as the carrier (`pz.system_only`). Without a
+connection in `verbunden` it does nothing. It reports with the kernel's `fail` and `final`:
+
+1. The drone has not called `alive` for six hours: one failure on the settings, and nothing else.
+2. Otherwise, when the drone has been back for six hours: every connection in `verbunden` whose `okAt`
+   is six hours old. `importError` goes into the log of the failure.
+
+A connection in another status waits for a person and has a [task](types.md#task-sign-in-again)
+instead. What is in the list already, frozen, or locked by somebody is left out. One run looks at the
+first 500 and reports at most 50. A failure counts at once, also when the run fails afterwards.
+
+Answer: `{"failed": [<ids>]}`.
 
 ## State machine of a connection
 
@@ -556,6 +593,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.busy` | 409 | `signIn` |
 | `pz.not_stuck` | 409 | `forceRemove` |
 | `pz.token_not_dropped` | 409 | hook `checkWrite` ("discard" in the failure list) |
+| `pz.still_watched` | 409 | hook `checkWrite` ("discard" in the failure list) |
 | `pz.admin_required` | 403 | `setDrone` |
 | `pz.not_a_drone` | 422 | `setDrone` |
 | `pz.not_the_drone` | 403 | drone operations |

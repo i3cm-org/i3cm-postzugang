@@ -65,6 +65,16 @@ export class ForgetToken {
 }
 
 /**
+ * Watches the fetching of a connection: `okAt` is when the drone last said that it is in order. It
+ * stays as long as the connection. The schedule `checkFetching` reports a standstill of six hours
+ * as a failure, under "fetch" in the failure list.
+ */
+@ns("postzugang") @requires(Connection) @noFreeze @retries(1) @failureContext("fetch")
+export class FetchCheck {
+  @indexed okAt!: DateTime;
+}
+
+/**
  * A sign-in asked for by a person who may write the connection; it lies in her own room, so only
  * she (and administrators and the drone) sees the code. The
  * drone starts a short sign-in process, writes the code (`userCode`, `codeKind`, `expiresAt`) and
@@ -91,4 +101,15 @@ export class Config {
   @unique purpose!: string;
   drone?: Ref<DroneAccount, "postzugangDrone", "0..1">;
   msTenant?: string;
+}
+
+/**
+ * Watches the drone as a whole, on the settings: a drone that is silent for six hours is one failure
+ * and not one per connection. `contactAt`: its last word; `backAt`: when it came back after a
+ * silence, from then on the connections are watched again.
+ */
+@ns("postzugang") @requires(Config) @noFreeze @retries(1) @failureContext("fetch")
+export class DroneCheck {
+  contactAt!: DateTime;
+  backAt?: DateTime;
 }

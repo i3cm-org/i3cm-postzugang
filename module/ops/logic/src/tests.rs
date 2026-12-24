@@ -29,6 +29,8 @@ struct Mock {
     connectors: RefCell<Vec<(String, String)>>,
     /// assignments made, each as the operations of its order
     assigned: RefCell<Vec<Value>>,
+    /// failed attempts reported, as (object, request)
+    failed: RefCell<Vec<(String, Value)>>,
 }
 
 /// Reverse end names of the references the module uses.
@@ -67,6 +69,7 @@ impl Mock {
             admins: vec!["admin".into()],
             connectors: RefCell::new(Vec::new()),
             assigned: RefCell::new(Vec::new()),
+            failed: RefCell::new(Vec::new()),
         };
         m.put("r1", "root", ROOM, json!({ "name": "Buchhaltung" }));
         m.put("r2", "root", ROOM, json!({ "name": "Verein" }));
@@ -403,6 +406,20 @@ impl Host for Mock {
         assert_eq!(ops[1]["reference"], json!("base:Assignment.holder"));
         self.assigned.borrow_mut().push(order.clone());
         self.order_as_system(order)
+    }
+    /// Every type checked here has one attempt or reports `final`: the failure is there at once.
+    fn fail_as_system(&self, id: &str, request: &Value) -> Result<Value, String> {
+        let t = request["type"].as_str().unwrap();
+        let mut objs = self.objs.borrow_mut();
+        let o = objs.get_mut(id).ok_or("object.not_found")?;
+        assert!(o.parts.contains_key(t), "failure.not_attached");
+        let failure = format!("{t}Failure");
+        assert!(!o.parts.contains_key(&failure), "failure.open");
+        o.parts.insert(failure, Default::default());
+        self.failed
+            .borrow_mut()
+            .push((id.to_string(), request.clone()));
+        Ok(json!({ "failed": true }))
     }
     fn now(&self) -> DateTime<Utc> {
         *self.now.borrow()
@@ -915,6 +932,103 @@ fn nobody_discards_the_work_of_dropping_a_token() {
         "pz.token_not_dropped"
     );
     check_write(m.as_("system"), &p).unwrap();
+}
+
+fn still(m: &Mock) -> Value {
+    check_fetching(m.as_("system"), &json!({})).unwrap()["failed"].clone()
+}
+
+fn beat(m: &Mock, connections: Value) -> Value {
+    alive(m.as_("drone"), &json!({ "connections": connections })).unwrap()["connections"].clone()
+}
+
+#[test]
+fn nobody_misses_a_drone_without_connections() {
+    let m = Mock::new();
+    run_setup(&m);
+    m.later(7 * 60);
+    assert_eq!(still(&m), json!([]));
+}
+
+#[test]
+fn a_silent_drone_is_one_failure_for_all_connections() {
+    let m = Mock::new();
+    run_setup(&m);
+    let (c, _) = connected(&m);
+    assert_eq!(beat(&m, json!([c])), json!([c]));
+    m.later(5 * 60);
+    assert_eq!(still(&m), json!([]));
+    m.later(60);
+    assert_eq!(still(&m), json!(["cfg"]));
+    // it stands in the list once
+    assert_eq!(still(&m), json!([]));
+    assert_eq!(m.failed.borrow().len(), 1);
+    // back again: the connections get their time before they count
+    beat(&m, json!([]));
+    assert_eq!(still(&m), json!([]));
+    for _ in 0..5 {
+        m.later(60);
+        beat(&m, json!([]));
+        assert_eq!(still(&m), json!([]));
+    }
+    m.later(60);
+    beat(&m, json!([]));
+    assert_eq!(still(&m), json!([c]));
+}
+
+#[test]
+fn a_connection_that_is_not_fetched_is_a_failure_of_its_own() {
+    let m = Mock::new();
+    run_setup(&m);
+    let (c, _) = connected(&m);
+    beat(&m, json!([c]));
+    let error = json!({ "class": "import", "code": "mail.refused" });
+    import_state(
+        m.as_("drone"),
+        &json!({ "id": c, "state": "fehler", "error": error }),
+    )
+    .unwrap();
+    for _ in 0..6 {
+        assert_eq!(still(&m), json!([]));
+        m.later(60);
+        beat(&m, json!([]));
+    }
+    assert_eq!(still(&m), json!([c]));
+    let failed = m.failed.borrow()[0].1.clone();
+    assert_eq!(failed["type"], json!(FETCH_CHECK));
+    assert_eq!(failed["final"], json!(true));
+    assert!(failed["log"].as_str().unwrap().contains("mail.refused"));
+}
+
+#[test]
+fn a_connection_waiting_for_a_person_is_no_standstill() {
+    let m = Mock::new();
+    run_setup(&m);
+    let (c, _) = connected(&m);
+    m.person("ben", "ben@firma.de");
+    beat(&m, json!([c]));
+    expired(&m, &c);
+    // an expired connection is not noted either
+    assert_eq!(beat(&m, json!([c, "gone"])), json!([]));
+    for _ in 0..8 {
+        m.later(60);
+        beat(&m, json!([]));
+    }
+    assert_eq!(still(&m), json!([]));
+}
+
+#[test]
+fn nobody_ends_the_watch_by_discarding() {
+    let m = Mock::new();
+    for (type_, t) in [(CONNECTION, FETCH_CHECK), (CONFIG, DRONE_CHECK)] {
+        let p = json!({ "type": type_, "on": "detach", "typeName": t });
+        assert_eq!(
+            eid(&check_write(m.as_("kernel"), &p).unwrap_err()),
+            "pz.still_watched"
+        );
+        let p = json!({ "type": type_, "on": "attach", "typeName": format!("{t}Failure") });
+        check_write(m.as_("kernel"), &p).unwrap();
+    }
 }
 
 /// The hooks also run when the kernel writes a failure, and the kernel is not the carrier.

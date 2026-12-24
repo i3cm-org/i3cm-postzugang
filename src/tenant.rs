@@ -78,6 +78,13 @@ pub struct FetchCtl {
     reported: HashMap<String, String>,
     /// seit wann das Holen einer Verbindung an Netz oder Kern scheitert
     infra_since: HashMap<String, Instant>,
+    /// Verbindungen, deren Holen zuletzt in Ordnung war
+    fine: std::collections::HashSet<String>,
+    /// wann der Kern das zuletzt erfuhr
+    told: HashMap<String, Instant>,
+    /// letztes Lebenszeichen, das ankam; und frühestens das nächste nach einem Fehlschlag
+    contact: Option<Instant>,
+    alive_after: Option<Instant>,
     turn: usize,
 }
 
@@ -85,6 +92,10 @@ pub struct FetchCtl {
 const FETCH_SLICE: Duration = Duration::from_secs(30);
 /// Abstand der Durchgänge einer Verbindung, wenn nichts mehr offen ist.
 const FETCH_IDLE: Duration = Duration::from_secs(5 * 60);
+/// So oft sagt die Drohne dem Kern, dass sie da ist und welches Holen in Ordnung ist.
+const ALIVE_EVERY: Duration = Duration::from_secs(60 * 60);
+/// So viele Verbindungen nennt sie je Aufruf.
+const ALIVE_MAX: usize = 50;
 /// Nach einem Fehler, der den Durchgang beendet.
 const FETCH_AFTER_ERROR: Duration = Duration::from_secs(60 * 60);
 
@@ -1187,6 +1198,7 @@ impl Tenant {
             log.push(format!("Holen {c}: später: {why}"));
             // somebody paused the mailbox: no failure, nothing to report
             if why == fetch::PAUSED {
+                self.note_fetch(c, true);
                 return FETCH_IDLE;
             }
             // hält es über eine Stunde an, erfährt es der Kern
@@ -1197,6 +1209,7 @@ impl Tenant {
                 .infra_since
                 .entry(c.clone())
                 .or_insert_with(Instant::now);
+            self.note_fetch(c, false);
             if since.elapsed() >= FETCH_AFTER_ERROR {
                 self.report_import(c, "fehler", Some("pz.import_infra"), log);
             }
@@ -1210,8 +1223,83 @@ impl Tenant {
         } else {
             ("fertig", None, FETCH_IDLE)
         };
+        // eine abgewiesene Mail hält die übrigen nicht auf: das ist kein Stillstand
+        self.note_fetch(
+            c,
+            state != "fehler" || error.as_deref() == Some("pz.import_refused"),
+        );
         self.report_import(c, state, error.as_deref(), log);
         next
+    }
+
+    /// Merkt sich, ob das Holen in Ordnung ist. Nach einem Fehler erfährt der Kern sofort, dass es
+    /// wieder geht, nicht erst nach einer Stunde.
+    fn note_fetch(&self, c: &str, fine: bool) {
+        let mut f = self.fetch.lock().unwrap_or_else(|p| p.into_inner());
+        if fine {
+            f.fine.insert(c.to_string());
+        } else {
+            f.fine.remove(c);
+            f.told.remove(c);
+        }
+    }
+
+    /// Das Lebenszeichen: Der Kern merkt sonst nicht, dass die Drohne steht, denn sie meldet den
+    /// Zustand des Holens nur, wenn er sich ändert. In der Pause ist das Ruhen gewollt und gilt als
+    /// in Ordnung.
+    fn tell_alive(&self, paused: bool, log: &mut Vec<String>) {
+        let entries: Vec<String> = self
+            .store
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .entries
+            .iter()
+            .filter(|e| e.confirmed)
+            .map(|e| e.connection.clone())
+            .collect();
+        let old = |t: Option<&Instant>| t.is_none_or(|t| t.elapsed() >= ALIVE_EVERY);
+        let due: Vec<String> = {
+            let mut f = self.fetch.lock().unwrap_or_else(|p| p.into_inner());
+            if f.alive_after.is_some_and(|t| Instant::now() < t) {
+                return;
+            }
+            f.told.retain(|c, _| entries.contains(c));
+            f.fine.retain(|c| entries.contains(c));
+            let due: Vec<String> = entries
+                .into_iter()
+                .filter(|c| (paused || f.fine.contains(c)) && old(f.told.get(c)))
+                .collect();
+            if due.is_empty() && !old(f.contact.as_ref()) {
+                return;
+            }
+            due
+        };
+        let mut calls: Vec<Vec<String>> = due.chunks(ALIVE_MAX).map(<[String]>::to_vec).collect();
+        if calls.is_empty() {
+            calls.push(Vec::new());
+        }
+        while let Some(some) = calls.pop() {
+            let r = self.op("alive", json!({"connections": some}));
+            let mut f = self.fetch.lock().unwrap_or_else(|p| p.into_inner());
+            match r {
+                Ok(_) => {
+                    f.contact = Some(Instant::now());
+                    f.told.extend(some.into_iter().map(|c| (c, Instant::now())));
+                }
+                // eine gesperrte Verbindung hält die anderen nicht auf
+                Err(e) if some.len() > 1 && e.contains("lock.held") => {
+                    calls.extend(some.into_iter().map(|c| vec![c]));
+                }
+                Err(e) => {
+                    f.alive_after = Some(Instant::now() + FETCH_IDLE);
+                    log.push(format!("Lebenszeichen: {e}"));
+                    // ein Fehler des Kerns gilt auch für die übrigen Aufrufe
+                    if !e.contains("lock.held") {
+                        return;
+                    }
+                }
+            }
+        }
     }
 
     /// Löscht den Stand des Holens von Verbindungen, die es im Kern nicht mehr gibt (entfernt,
@@ -1886,6 +1974,7 @@ impl Tenant {
         if !paused {
             self.fetch_round(log);
         }
+        self.tell_alive(paused, log);
         self.housekeeping(log);
         if c.last_reconcile
             .is_none_or(|t| t.elapsed() >= RECONCILE_EVERY)
@@ -2265,8 +2354,15 @@ mod tests {
         mail.mailbox = Some("mb1".into());
         t.store.lock().unwrap().entries.push(mail);
         let before = turns();
+        let told = || t.fetch.lock().unwrap().told.contains_key("c1");
+        assert!(!told());
         paused.store(true, Ordering::SeqCst);
         let k = cycle(&mut c);
+        // the kernel learns that this rest is on purpose
+        let alive = "POST /v1/modules/postzugang/ops/alive";
+        assert!(k.iter().any(|p| p == alive) && told(), "{k:?}");
+        // and not in every cycle
+        assert!(!cycle(&mut c).iter().any(|p| p == alive));
         assert_eq!((c.failed, &c.gate), (0, &Gate::Paused));
         assert_eq!(locks(&k), 0, "{k:?}");
         assert_eq!(turns(), before);
