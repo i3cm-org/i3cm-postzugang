@@ -262,7 +262,7 @@ After the end of a sign-in i3cm deletes the code from the object.
 | `pz.not_found` | The object does not exist, or you may not operate it. Both cases deliberately have the same answer. | Check ID and rights. |
 | `pz.no_drone` | No drone is named for the tenant. | Ask the administrators. |
 | `pz.sign_in_running` | A sign-in is already running for this mailbox. | Enter the code or cancel. |
-| `pz.busy` | The connection is being disconnected or removed. | Wait briefly. |
+| `pz.busy` | The connection is being disconnected or removed, or the same call ran twice at once. | Wait briefly. |
 | `pz.too_many_signins` | More than 5 sign-ins in one hour. | Wait an hour. |
 | `pz.broken_space` | Your own room for sign-ins is missing. | Ask the administrators. |
 | `pz.upn_differs` | A Microsoft account other than that of the address was signed in. | Sign in again with the right account. Remove DavMail at Microsoft for the wrong account. |

@@ -338,6 +338,16 @@ impl Host for Mock {
                             409,
                         ));
                     }
+                    // @unique ownerId of a space
+                    if let Some(who) = o.parts.get(SPACE).and_then(|p| p.get("ownerId"))
+                        && self
+                            .objs
+                            .borrow()
+                            .values()
+                            .any(|x| x.parts.get(SPACE).and_then(|p| p.get("ownerId")) == Some(who))
+                    {
+                        return Err(error_status("value.not_unique", "ownerId", json!({}), 409));
+                    }
                     self.objs.borrow_mut().insert(id.clone(), o);
                     local.insert(op["ref"].as_str().unwrap().into(), id);
                 }
@@ -1883,4 +1893,28 @@ fn setup_leaves_out_the_space_of_a_deleted_account() {
     let (out, _) = run_setup(&m);
     assert_eq!(out["skipped"], json!(1));
     assert_eq!(out["created"], json!(0));
+}
+
+#[test]
+fn two_first_calls_at_once_make_one_space() {
+    let m = Mock::new();
+    m.person("anna", "anna@firma.de");
+    m.allow("anna", "r1");
+    *m.before_order.borrow_mut() = Some(Box::new(|m| {
+        m.put("other", "modroom", SPACE, json!({ "ownerId": "anna" }));
+    }));
+    let e = connect(m.as_("anna"), &cp("eins@firma.de")).unwrap_err();
+    assert_eq!(eid(&e), "pz.busy");
+    assert_eq!(m.count(SPACE), 1);
+}
+
+#[test]
+fn a_frozen_object_keeps_its_reference_and_is_still_found() {
+    let m = Mock::new();
+    let (_, _, si) = before_plain_ids(&m);
+    let mut view = m.view(&si).unwrap();
+    assert_eq!(plain_person_ops(&view, &si, SIGNIN).len(), 2);
+    view["frozen"] = json!(true);
+    assert!(plain_person_ops(&view, &si, SIGNIN).is_empty());
+    assert_eq!(person_of(&view, SIGNIN).as_deref(), Some("anna"));
 }

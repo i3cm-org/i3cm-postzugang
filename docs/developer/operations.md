@@ -426,10 +426,11 @@ and the kernel calls it again with this `state`. A section that runs twice does 
    `trennen` or `entfernen` (before 0.5.0) becomes `getrennt` with [`ForgetToken`](types.md#forgettoken);
    `requestedAt` is the time it got that status. A connection in `verbunden`, also
    one with a new sign-in running, that is not frozen and has no `FetchCheck` gets one, with `okAt = now`.
-2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
+   The reference `Connection.owner` from before 0.8.0 is taken off.
+2. For every `Space` the reference `owner` from before 0.8.0 becomes `ownerId`. Then the assignment of `owner` to its person at its room is created, unless it is
    there. A space without a person or a room, or of a deactivated or deleted account, is counted as skipped.
-3. References to persons from before 0.8.0 (`Connection.owner`, `Space.owner`, `SignIn.requestedBy`)
-   become plain ids (`ownerId`, `requestedById`), except at frozen objects.
+3. For every `SignIn` the reference `requestedBy` from before 0.8.0 becomes `requestedById`. Frozen
+   objects keep their references in all three steps.
 4. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
    Settings without `DroneCheck` get one: the drone has its time from now on.
 
@@ -595,7 +596,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.mailbox_connected` | 409 | `connect` |
 | `pz.broken_space` | 409 | `connect`, `signIn` |
 | `pz.sign_in_running` | 409 | `signIn` |
-| `pz.busy` | 409 | `signIn` |
+| `pz.busy` | 409 | `connect`, `signIn`; also when two calls at once make the own room of a person or connect the same mailbox |
 | `pz.not_stuck` | 409 | `forceRemove` |
 | `pz.token_not_dropped` | 409 | hook `checkWrite` ("discard" in the failure list) |
 | `pz.still_watched` | 409 | hook `checkWrite` ("discard" in the failure list) |

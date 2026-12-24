@@ -246,7 +246,7 @@ Nach dem Ende einer Anmeldung löscht i3cm den Code aus dem Objekt.
 | `pz.not_found` | Das Objekt gibt es nicht, oder Sie dürfen es nicht bedienen. Beide Fälle haben absichtlich dieselbe Antwort. | ID und Rechte prüfen. |
 | `pz.no_drone` | Für den Mandanten ist keine Drohne benannt. | Verwaltung fragen. |
 | `pz.sign_in_running` | Für dieses Postfach läuft schon eine Anmeldung. | Code eingeben oder abbrechen. |
-| `pz.busy` | Die Verbindung wird gerade getrennt oder entfernt. | Kurz warten. |
+| `pz.busy` | Die Verbindung wird gerade getrennt oder entfernt, oder derselbe Aufruf lief zweimal zugleich. | Kurz warten. |
 | `pz.too_many_signins` | Mehr als 5 Anmeldungen in einer Stunde. | Eine Stunde warten. |
 | `pz.broken_space` | Ihr eigener Raum für Anmeldungen fehlt. | Verwaltung fragen. |
 | `pz.upn_differs` | Angemeldet wurde ein anderes Microsoft-Konto als das der Adresse. | Mit dem richtigen Konto neu anmelden. DavMail bei Microsoft für das falsche Konto entfernen. |

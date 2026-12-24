@@ -135,6 +135,19 @@ fn or_busy(e: String, id: &str) -> String {
     e
 }
 
+/// Two calls at once wrote the same unique value: the own room of a person, or the address.
+fn or_at_once(e: String) -> String {
+    if is_error(&e, "value.not_unique") || is_error(&e, "integrity.not_unique") {
+        return error_status(
+            "pz.busy",
+            "another call did the same at this moment",
+            json!({ "hint": "try again" }),
+            409,
+        );
+    }
+    e
+}
+
 fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
@@ -820,7 +833,9 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
     }
     ops.push(json!({ "op": "create", "ref": "c", "room": room, "types": { CONNECTION: attrs } }));
     sign_in_ops(host, &me, "c", &mut ops)?;
-    let done = host.order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>()))?;
+    let done = host
+        .order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>()))
+        .map_err(or_at_once)?;
     sync_own_space(host, &me)?;
     Ok(
         json!({ "connection": done.get("c").cloned().unwrap_or(Value::Null), "signIn": done.get("si").cloned().unwrap_or(Value::Null) }),
@@ -854,7 +869,9 @@ pub fn sign_in(host: &dyn Host, params: &Value) -> Result<Value, String> {
         json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "anmeldung", "statusBefore": st, "statusAt": ts(host.now()) } } }),
     ];
     sign_in_ops(host, &me, &id, &mut ops)?;
-    let done = host.order_as_system(&guarded(ops, &[&v]))?;
+    let done = host
+        .order_as_system(&guarded(ops, &[&v]))
+        .map_err(or_at_once)?;
     sync_own_space(host, &me)?;
     Ok(json!({ "connection": id, "signIn": done.get("si").cloned().unwrap_or(Value::Null) }))
 }
