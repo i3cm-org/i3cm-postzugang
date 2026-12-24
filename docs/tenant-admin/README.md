@@ -57,7 +57,7 @@ Nobody writes the object directly. You can repeat `setDrone`, for example after 
 
 ### Pausing the drone
 
-From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has the switch `paused`. With `paused: true` the drone fetches no mails and deposits no drafts, at the latest a minute after its current cycle. Sign-ins, new mailboxes and the dropping of tokens after a disconnect go on. With `paused: false` it goes on where it stopped. A confirmation of a draft is valid for 7 days, also during a pause; after that the draft has to be confirmed again.
+From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has the switch `paused`. With `paused: true` the drone fetches no mails and deposits no drafts. It asks for the switch about once a minute and finishes the cycle it is in; while the kernel does not answer, it takes longer. Sign-ins, new mailboxes and the dropping of tokens after a disconnect go on. With `paused: false` it goes on where it stopped. A confirmation of a draft is valid for 7 days, also during a pause; after that the draft has to be confirmed again.
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 

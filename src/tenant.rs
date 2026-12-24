@@ -1688,6 +1688,11 @@ impl Tenant {
             Gate::Paused => {
                 if *gate != Gate::Paused {
                     log.push("paused: the configuration of the drone says so; nothing is fetched or deposited".into());
+                    // no tokens in a tool that has nothing to do; a later sign-in starts it again
+                    let mut w = self.w.lock().unwrap_or_else(|p| p.into_inner());
+                    if let Err(e) = self.stop_work(&mut w, false) {
+                        log.push(format!("paused: {e}"));
+                    }
                 }
                 *failed = 0;
             }
