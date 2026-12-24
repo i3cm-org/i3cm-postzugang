@@ -62,6 +62,10 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading to version 0.8.0
+
+Update the module; the drone stays at 0.5.0. Connections, sign-ins and the own rooms of persons name their person only by the account id from now on. The update converts the stock, so these objects no longer keep the account of a person from being deleted. A connection stays when the account of its person is deleted: it goes on fetching, and when it needs a new sign-in, the task goes to `processOwner`.
+
 ### Upgrading to version 0.7.0
 
 It brings the right on channels (`dms:Channel`) that `mail` asks of the drone from 0.15 on. Update `dms` and `mail` first, then this module: the kernel refuses it while `dms` does not know the type. Between the two updates new connections get no mailbox; the drone tries again by itself. Mailboxes that exist go on. The drone stays at 0.5.0.
@@ -116,7 +120,7 @@ Principles:
 - **Writing happens only through operations.** A hook refuses every direct create, change, delete, link and unlink on the objects of the module. This holds for every identity except the carrier, including the administrators and people with `connector`. The code is `pz.write_via_operations`. The exception is the task on a connection: whoever may write tasks there edits its status, notes, dates and assignees. Do not hang subtasks under it: one without a room of its own blocks signing in again, disconnecting and removing until it is deleted.
 - **The right to the room decides.** `connect` asks the kernel whether the calling person may create connections in the named room (`create`). `signIn`, `disconnect` and `remove` ask whether they may write the connection (`write`). In addition, `disconnect` and `remove` are always open to the person who created the connection. The write right only marks who may operate. The hook still does not allow direct writing.
 - **Sign-ins stay private.** The sign-in with the device code lives in the own room of the person who started it. `connect` and `signIn` create this room on the first call and give the person `owner` there. Other readers of the room of the connection do not see the code.
-- **The field `owner` of the connection** names who created it. No rights follow from it.
+- **The field `ownerId` of the connection** names who created it. No rights follow from it.
 - **The profile `admin` carries a write right on the settings.** It only marks who administers.
 
 ### Rights per room

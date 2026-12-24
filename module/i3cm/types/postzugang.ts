@@ -5,10 +5,13 @@ import { Room, PersonAccount, DroneAccount } from "@i3cm/base";
  * The room of one person in the module: it holds the person's sign-ins (and connections from
  * before rooms were chosen). The
  * operation `connect` creates it on the first call; only the module writes it. Whoever is `owner`
- * reads what lies in `room` (profile `owner`).
+ * reads what lies in `room` (profile `owner`). `ownerId` is the account id of the person, a plain
+ * string: a reference would keep the account from being deleted.
  */
 @ns("postzugang")
 export class Space {
+  @unique @indexed ownerId?: string;
+  /** No longer set (before 0.8.0); `setup` turns it into `ownerId`. */
   owner?: Ref<PersonAccount, "postzugangSpace", "0..1">;
   room!: Ref<Room, "roomSpace", "0..1">;
 }
@@ -17,15 +20,16 @@ export class Space {
  * A connection to one Microsoft 365 mailbox. It lies in a room; whoever may create connections
  * there connects every mailbox whose sign-in he manages, and the rights of the room decide who
  * sees and uses it. `address` is the sign-in name of the mailbox, given at `connect` (lower case,
- * unique in the tenant, never changed). `owner`/`ownerId` name who created it. `generation` counts
+ * unique in the tenant, never changed). `ownerId` names who created it. `generation` counts
  * successful sign-ins. `msTenant` and `signedInAs` (`oid` and account name) come from the drone
  * after the sign-in; `mailbox` is the id of the mail mailbox the drone fetches into. The token
  * never lies here: only the drone keeps it. Only the module writes connections (hook `checkWrite`).
  */
 @ns("postzugang")
 export class Connection {
+  /** No longer set (before 0.8.0); `setup` removes it. */
   owner?: Ref<PersonAccount, "postzugangConnections">;
-  /** Account id of `owner`, a plain string: readable for whoever reads the connection (Mail, the drone), also without the right to read accounts; set only by the module, it does not change. */
+  /** Account id of who created it, a plain string, so it does not keep the account from being deleted: readable for whoever reads the connection (Mail, the drone), also without the right to read accounts; set only by the module, it does not change. */
   @indexed ownerId!: string;
   @unique @indexed address!: string;
   /** `trennen` and `entfernen` are no longer set (before 0.5.0); see `ForgetToken`. */
@@ -83,6 +87,9 @@ export class FetchCheck {
 @ns("postzugang")
 export class SignIn {
   connection!: Ref<Connection, "signIns">;
+  /** Account id of who asked for it, a plain string. */
+  @indexed requestedById?: string;
+  /** No longer set (before 0.8.0); `setup` turns it into `requestedById`. */
   requestedBy?: Ref<PersonAccount, "postzugangSignIns">;
   @indexed status!: Enum<"wartet" | "angefordert" | "code" | "fertig" | "abgelaufen" | "abgelehnt" | "abgebrochen">;
   requestedAt!: DateTime;

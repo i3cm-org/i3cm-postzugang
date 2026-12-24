@@ -98,13 +98,12 @@ Checks, in this order:
 
 State changes, in one order:
 
-- On the caller's first call: a `base:Room` named `Postzugang` in the room `postzugang`, a `postzugang:Space` in it with `owner` = caller and `room` = the new room. If
+- On the caller's first call: a `base:Room` named `Postzugang` in the room `postzugang`, a `postzugang:Space` in it with `ownerId` = caller and `room` = the new room. If
   the space exists but has no room: `pz.broken_space` (409).
 - A connection in `room`: `status = anmeldung`, `statusBefore = getrennt`, `statusAt = now`,
-  `generation = 0`, `importState = aus`, `address`, `ownerId`, `importSince`, `label`; `owner`
-  linked to the caller.
-- A sign-in in the caller's own room: `status = wartet`, `requestedAt = now`; `connection` and
-  `requestedBy` linked.
+  `generation = 0`, `importState = aus`, `address`, `ownerId`, `importSince`, `label`.
+- A sign-in in the caller's own room: `status = wartet`, `requestedAt = now`,
+  `requestedById` = caller; `connection` linked.
 
 After that, in the same transaction, as `postzugang:assigner`: the assignment of `owner` to the caller at
 the own room, unless it is there.
@@ -141,7 +140,7 @@ Answer: `{"connection": "<id>", "signIn": "<id>"}`.
 {"id": "<sign-in id>"}
 ```
 
-Caller: the person in `requestedBy`. Anyone else gets `pz.not_found`.
+Caller: the person in `requestedById`. Anyone else gets `pz.not_found`.
 
 - If the sign-in is no longer open, nothing changes. Answer `{"signIn": "<id>", "status": "<current>"}`.
 - Otherwise the sign-in becomes `abgebrochen`, `userCode` is cleared, `result` is
@@ -253,7 +252,7 @@ Answer:
 | `address` | `Connection.address` |
 | `generation` | `Connection.generation` before this sign-in |
 | `owner` | `Connection.ownerId` |
-| `login`, `name` | Login and name of the person in `requestedBy`, for the notice mail (the drone reads no accounts) |
+| `login`, `name` | Login and name of the person in `requestedById`, for the notice mail (the drone reads no accounts) |
 | `roomName` | Name of the connection's room, for the notice mail |
 | `mailbox` | `Connection.mailbox`, if set |
 
@@ -417,7 +416,7 @@ A `move` of an object triggers no hook.
 
 Runs on `activate` and `upgrade`, only as the carrier (`pz.system_only`, 403, for anyone else).
 
-It works in sections of at most 20 connections or 50 spaces. Until it is through it answers `{"more": true, "state": …}`,
+It works in sections of at most 20 connections, 50 spaces or 50 sign-ins. Until it is through it answers `{"more": true, "state": …}`,
 and the kernel calls it again with this `state`. A section that runs twice does no harm.
 
 1. Every connection without `importSince` gets `importSince = now` and `importState = aus`: an
@@ -428,8 +427,10 @@ and the kernel calls it again with this `state`. A section that runs twice does 
    `requestedAt` is the time it got that status. A connection in `verbunden`, also
    one with a new sign-in running, that is not frozen and has no `FetchCheck` gets one, with `okAt = now`.
 2. For every `Space` the assignment of `owner` to its person at its room is created, unless it is
-   there. A space without a person or a room, or of a deactivated account, is counted as skipped.
-3. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
+   there. A space without a person or a room, or of a deactivated or deleted account, is counted as skipped.
+3. References to persons from before 0.8.0 (`Connection.owner`, `Space.owner`, `SignIn.requestedBy`)
+   become plain ids (`ownerId`, `requestedById`), except at frozen objects.
+4. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
    Settings without `DroneCheck` get one: the drone has its time from now on.
 
 Answer: `{"config": "<id>", "created": <assignments>, "skipped": <spaces>}`.

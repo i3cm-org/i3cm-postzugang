@@ -62,6 +62,10 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Update auf die Fassung 0.8.0
+
+Aktualisieren Sie das Modul; die Drohne bleibt bei 0.5.0. Verbindungen, Anmeldungen und die eigenen Räume der Personen nennen ihre Person ab jetzt nur noch mit der Kennung des Kontos. Das Update stellt den Bestand um; danach verhindern diese Objekte nicht mehr, dass das Konto einer Person gelöscht wird. Eine Verbindung bleibt bestehen, wenn das Konto ihrer Person gelöscht wird: Sie holt weiter, und wenn eine neue Anmeldung nötig ist, geht die Aufgabe an `processOwner`.
+
 ### Update auf die Fassung 0.7.0
 
 Sie bringt das Recht an Kanälen (`dms:Channel`) mit, nach dem `mail` ab 0.15 bei der Drohne fragt. Aktualisieren Sie zuerst `dms` und `mail`, dann dieses Modul: Der Kern lehnt es ab, solange `dms` den Typ nicht kennt. Zwischen den beiden Updates erhalten neue Verbindungen kein Postfach; die Drohne versucht es von selbst erneut. Bestehende Postfächer laufen weiter. Die Drohne bleibt bei 0.5.0.
@@ -116,7 +120,7 @@ Grundsätze:
 - **Geschrieben wird nur über Operationen.** Ein Hook lehnt jedes direkte Anlegen, Ändern, Löschen, Verknüpfen und Lösen an den Objekten des Moduls ab. Das gilt für jede Identität außer dem Träger, auch für die Verwaltung und für Personen mit `connector`. Die Kennung ist `pz.write_via_operations`. Ausgenommen ist die Aufgabe an einer Verbindung: Wer dort Aufgaben schreiben darf, ändert Status, Notizen, Termine und Zuständige. Hängen Sie keine Unteraufgaben darunter: Eine ohne eigenen Raum blockiert neues Anmelden, Trennen und Entfernen, bis sie gelöscht ist.
 - **Das Recht am Raum entscheidet.** `connect` fragt den Kern, ob die aufrufende Person im genannten Raum Verbindungen anlegen darf (`create`). `signIn`, `disconnect` und `remove` fragen, ob sie die Verbindung schreiben darf (`write`). `disconnect` und `remove` stehen außerdem immer der Person offen, die die Verbindung angelegt hat. Das Schreibrecht markiert nur, wer bedienen darf. Direkt schreiben lässt der Hook trotzdem nicht.
 - **Anmeldungen bleiben privat.** Die Anmeldung mit dem Gerätecode liegt im eigenen Raum der Person, die sie gestartet hat. `connect` und `signIn` legen diesen Raum beim ersten Aufruf an und geben der Person dort `owner`. Andere Leser des Raums der Verbindung sehen den Code nicht.
-- **Das Feld `owner` der Verbindung** nennt, wer sie angelegt hat. Rechte folgen daraus nicht.
+- **Das Feld `ownerId` der Verbindung** nennt, wer sie angelegt hat. Rechte folgen daraus nicht.
 - **Das Profil `admin` trägt ein Schreibrecht an den Einstellungen.** Es markiert nur, wer verwaltet.
 
 ### Rechte je Raum
