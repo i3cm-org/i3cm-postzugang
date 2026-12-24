@@ -16,7 +16,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 - **Kernel 0.13 or later.**
 - **Module `tasks` 0.7 or later.** An expired sign-in becomes a task at the connection.
-- **Modules `mail` 0.15 or later and `dms` 0.6 or later.** The module `postzugang` requires `base`, `dms`, `mail` and `tasks`. With `mail` 0.14 use `postzugang` 0.6. `mail` also runs without `postzugang`.
+- **Modules `mail` 0.16 or later and `dms` 0.6 or later.** The module `postzugang` requires `base`, `dms`, `mail` and `tasks`. With an older `mail` use `postzugang` 0.6. `mail` also runs without `postzugang`.
 - **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
 - **Accounts of organisations.** Every mailbox belongs to a Microsoft 365 account of an organisation. Any directory works; renewing tokens of accounts from two directories in the same tool is not yet proven. The drone refuses personal Microsoft accounts.
 - **Supported addresses.** See [Unsupported addresses](#unsupported-addresses).

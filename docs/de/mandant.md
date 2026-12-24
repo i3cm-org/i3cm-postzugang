@@ -16,7 +16,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 - **Kern 0.13 oder neuer.**
 - **Modul `tasks` 0.7 oder neuer.** Eine abgelaufene Anmeldung wird eine Aufgabe an der Verbindung.
-- **Module `mail` 0.15 oder neuer und `dms` 0.6 oder neuer.** Das Modul `postzugang` verlangt `base`, `dms`, `mail` und `tasks`. Mit `mail` 0.14 verwenden Sie `postzugang` 0.6. `mail` läuft auch ohne `postzugang`.
+- **Module `mail` 0.16 oder neuer und `dms` 0.6 oder neuer.** Das Modul `postzugang` verlangt `base`, `dms`, `mail` und `tasks`. Mit einem älteren `mail` verwenden Sie `postzugang` 0.6. `mail` läuft auch ohne `postzugang`.
 - **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
 - **Konten von Organisationen.** Jedes Postfach gehört zu einem Microsoft-365-Konto einer Organisation. Das Verzeichnis ist beliebig. Private Microsoft-Konten lehnt die Drohne ab.
 - **Unterstützte Adressen.** Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen).
