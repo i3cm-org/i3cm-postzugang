@@ -255,7 +255,7 @@ Wer den Mandanten verwaltet, kann die Schutzmaßnahmen des Moduls umgehen. Postz
 Wer das Token des benannten Drohnenkontos besitzt, kann dem Modul Meldungen schicken. Er kann einer Person den Code eines eigenen Anmeldeablaufs zeigen. Microsoft nennt auch dann „DavMail“; am Namen der Anwendung erkennt die Person den Unterschied nicht. In diesem Fall fehlt aber die Hinweis-Mail im Postfach, oder die Verbindung in i3cm wird nicht „Verbunden“. Mit dem Token des Drohnenkontos lässt sich außerdem Folgendes tun:
 
 - **Mails einliefern.** Mit `mail:fetcher` sieht das Konto, welche Postfächer es bei `mail` gibt, und kann in alle Nachrichten einliefern. Die Mails dort lesen kann es nicht.
-- **Leere Postfächer anlegen.** Er kann bei `mail` in jedem Raum Postfächer anlegen. Nach diesem Recht fragt `mail`, bevor es das Postfach einer Verbindung anlegt.
+- **Leere Postfächer und Kanäle anlegen.** Er kann bei `mail` Postfächer und bei `dms` Eingangskanäle in jedem Raum anlegen, sie danach aber weder lesen noch ändern. `mail` fragt nach beiden Rechten, bevor es das Postfach einer Verbindung anlegt.
 - **Anstehende Ablagen lesen.** Die Drohne holt jeden Ablageauftrag samt Nachricht beim Modul `mail` ab. Wer das Token hat, kann dasselbe.
 - **Ergebnisse von Ablagen melden.** Er kann Ablagen als erledigt oder gescheitert melden, ohne dass etwas abgelegt wurde.
 - **Meldungen der Drohne fälschen.** Er kann Verbindungen als getrennt, abgelaufen oder verbunden melden und den Zustand des Holens setzen. Das Modul vertraut dem benannten Konto. Ein Token für ein Postfach erhält er so nicht.
