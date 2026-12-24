@@ -11,6 +11,7 @@
 
 use crate::deposit::{self, Kern, Opened, Opener, Refusal};
 use crate::fetch;
+use crate::gate::{self, Gate};
 use crate::imap;
 use crate::store::{Entry, Store};
 use crate::tool::{self, Tool};
@@ -61,6 +62,8 @@ pub struct Tenant {
     /// Leerlauf, nach dem der Arbeitsprozess endet; `None`: nie
     pub idle: Option<Duration>,
     pub tenant_name: String,
+    /// Deposit drafts (`PZ_DEPOSIT`)
+    pub deposit: bool,
     signin_busy: AtomicBool,
     fetch: Mutex<FetchCtl>,
 }
@@ -337,6 +340,7 @@ impl Tenant {
         store: Store,
         idle: Option<Duration>,
         tenant_name: String,
+        deposit: bool,
     ) -> Tenant {
         Tenant {
             k,
@@ -356,6 +360,7 @@ impl Tenant {
             }),
             idle,
             tenant_name,
+            deposit,
             signin_busy: AtomicBool::new(false),
             fetch: Mutex::new(FetchCtl::default()),
         }
@@ -801,12 +806,29 @@ impl Tenant {
             {
                 continue;
             }
-            let r = self.k.op_in(
-                "mail",
-                "createConnectionMailbox",
-                json!({"connection": c}),
-                None,
-            );
+            let create = || {
+                self.k.op_in(
+                    "mail",
+                    "createConnectionMailbox",
+                    json!({"connection": c}),
+                    None,
+                )
+            };
+            let mut r = create();
+            // someone changed the mailbox at the same moment: the next call finds what they made
+            for _ in 0..2 {
+                if !r.as_ref().is_err_and(|e| e.ends_with(": version.changed")) {
+                    break;
+                }
+                r = create();
+            }
+            if r.as_ref().is_ok_and(|v| {
+                v.get("result").unwrap_or(v).get("stockPending") == Some(&json!(true))
+            }) {
+                log.push(format!(
+                    "connection {c}: took over an existing mailbox; its earlier mails stay in their room until an administrator runs mail:prepareStock"
+                ));
+            }
             let id = r.as_ref().ok().and_then(|v| {
                 v.get("result")
                     .unwrap_or(v)
@@ -1623,16 +1645,62 @@ impl Tenant {
         self.end_stale_signins(log);
     }
 
+    /// One check of the profiles. False when the kernel did not answer: what held before goes on.
+    fn check(&self, gate: &mut Gate, failed: &mut u32, log: &mut Vec<String>) -> bool {
+        let answer = fetch::kern_error(self.k.req("GET", "/v1/drones/me").call());
+        let seen = gate::decide(answer, self.deposit);
+        match &seen {
+            Gate::Unknown(e) => {
+                log.push(format!("check of the profiles: {e}"));
+                return false;
+            }
+            Gate::Ready => {
+                if *gate != Gate::Ready {
+                    log.push("all profiles are there, working".into());
+                }
+                *failed = 0;
+            }
+            Gate::Halted { why, .. } => {
+                log.push(format!("halted: {why}"));
+                *failed += 1;
+                if *gate == Gate::Ready {
+                    let _ = self.signin.stop();
+                }
+                // also when an earlier attempt did not bring the tokens back
+                let mut w = self.w.lock().unwrap_or_else(|p| p.into_inner());
+                if let Err(e) = self.stop_work(&mut w, false) {
+                    log.push(format!("halted: {e}"));
+                }
+            }
+        }
+        *gate = seen;
+        true
+    }
+
     pub fn run(self: Arc<Self>, poll: Duration) {
         let mut log = Vec::new();
         self.startup(&mut log);
         let mut last_reconcile: Option<Instant> = None;
         let mut backoff = deposit::new_backoff();
+        let mut gate = Gate::Unknown("not checked yet".into());
+        let mut check_at = Instant::now();
+        let mut failed = 0;
         loop {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if Instant::now() >= check_at {
+                    let seen = self.check(&mut gate, &mut failed, &mut log);
+                    check_at = Instant::now() + if seen { gate::next_check(failed) } else { poll };
+                }
+                match &gate {
+                    Gate::Ready => {}
+                    Gate::Halted { forget: true, .. } => return self.forget_pending(&mut log),
+                    Gate::Halted { .. } | Gate::Unknown(_) => return,
+                }
                 self.forget_pending(&mut log);
                 self.start_signin(&mut log);
-                deposit::round(self.as_ref(), &self.k, &mut backoff, &mut log);
+                if self.deposit {
+                    deposit::round(self.as_ref(), &self.k, &mut backoff, &mut log);
+                }
                 self.ensure_mailboxes(&mut log);
                 self.fetch_round(&mut log);
                 self.housekeeping(&mut log);
