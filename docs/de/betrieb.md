@@ -274,7 +274,7 @@ Die Drohne spricht `work` beim Holen nur mit diesen Befehlen an: `LIST`, `EXAMIN
 - **Schlüssel.** Der Import trägt einen Idempotenzschlüssel aus Verbindung, Postfach, Ordner, UIDVALIDITY und UID. Eine Wiederholung erzeugt kein zweites Objekt.
 - **Dubletten.** Weist `mail` eine Nachricht als Dublette ab, gilt sie als erledigt.
 - **Große Nachrichten.** Eine Nachricht über 16 MiB geht beim Lesen in Teilen von 8 MiB an den Kern; die Drohne hält sie nie ganz im Speicher. Es gilt die Grenze des Kerns. `mail` speichert eine solche Nachricht ungeschnitten; damit Betreff, Texte und Anlagen erscheinen, muss die Schneide-Drohne von `mail` laufen.
-- **Früher ausgelassene große Nachrichten.** Bis Fassung 0.3.0 ließ die Drohne Nachrichten über 16 MiB aus. Beim ersten Durchgang nach dem Update sucht sie diese je Ordner einmal heraus und holt sie. Das Log nennt ihre Zahl.
+- **Früher ausgelassene große Nachrichten.** Bis Fassung 0.3.0 ließ die Drohne Nachrichten über 16 MiB aus. Nach dem Update sucht sie diese je Ordner einmal heraus und holt sie. Dafür fragt sie die Größen aller Nachrichten seit dem gewählten Beginn ab, in den üblichen Zeitscheiben; bei einem großen Postfach sind es mehrere. Das Log nennt ihre Zahl. Nachrichten zwischen 10 und 16 MiB können dabei noch einmal gelesen werden und zählen als schon vorhanden. Andere Ordner der Verbindung warten, solange ein Ordner nachholt.
 - **Abgewiesene Nachrichten.** Was `mail` oder der Kern abweist, wird gemeldet (`import/pz.import_refused`) und nach 1 Stunde, 4 Stunden, dann täglich erneut versucht. Im Log stehen Ordner, UID und Grund, kein Betreff.
 - **Voraussetzung.** Geholt wird nur, wenn die Verbindung `verbunden` ist, der Zähler der Anmeldung zum Eintrag passt und das Postfach bei `mail` bekannt ist.
 

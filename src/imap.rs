@@ -365,8 +365,14 @@ impl Session {
             .map_err(|e| FetchError::Line(format!("IMAP schreiben: {e}")))?;
         let mut found: Option<Fetched> = None;
         let mut answered = false;
+        let mut large = false;
         loop {
             let (text, lits, streamed) = self.raw_line(sink).map_err(FetchError::Line)?;
+            if streamed.is_some() && std::mem::replace(&mut large, true) {
+                // the sink holds one message; two of them in one answer would be mixed up
+                self.broken = true;
+                return Err(FetchError::Line("zweiter großer Inhalt".into()));
+            }
             if let Some(rest) = text.strip_prefix(&format!("{tag} ")) {
                 if !rest.starts_with("OK") {
                     return Err(FetchError::Msg(format!(

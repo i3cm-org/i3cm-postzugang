@@ -16,7 +16,8 @@ use sha2::{Digest, Sha256};
 use crate::imap::{Fetched, Folder, Session};
 
 /// The drone up to 0.3.0 left out messages over 16 MiB. They are looked up once more by the size the
-/// server names; for DavMail that is the size in Exchange, below the one of the message itself.
+/// server names; DavMail is set to name the size in Exchange (`imapAlwaysApproxMsgSize`), below the one
+/// of the message itself. Asked for the exact size it would load every message as a whole.
 const ONCE_LEFT_OUT: u64 = 10 << 20;
 /// A read waits this long for a large message, else as long as the session was opened with.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(300);
@@ -57,6 +58,9 @@ pub struct FolderState {
     /// Large messages an earlier version left out are noted in `retry`.
     #[serde(default)]
     pub large_seen: bool,
+    /// How far the looking for them has come: the UIDs below are done.
+    #[serde(default)]
+    pub large_next: u64,
 }
 
 /// So oft darf das Holen einer Nachricht die Leitung abbrechen, bevor sie als abgewiesen gilt.
@@ -795,7 +799,7 @@ pub fn pass(
             // the ones left out get a place among the retries, due at once
             let mut old = Vec::new();
             if fs.next > 1 {
-                match sess.uid_search_from(1, since_imap.as_deref()) {
+                match sess.uid_search_from(fs.large_next.max(1), since_imap.as_deref()) {
                     Ok(u) => old = u,
                     Err(e) => {
                         log(format!("Suche im Ordner: {e}"));
@@ -804,33 +808,65 @@ pub fn pass(
                     }
                 }
             }
-            old.retain(|u| *u < fs.next && !fs.retry.contains_key(u));
-            let mut large = Vec::new();
-            for chunk in old.chunks(500) {
+            old.retain(|u| *u < fs.next && *u >= fs.large_next);
+            old.sort_unstable();
+            for chunk in old.chunks(50) {
+                if full(&p) {
+                    st.cursor = Some(name);
+                    return p;
+                }
+                let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
                 match sess.uid_sizes(chunk) {
-                    Ok(z) => large.extend(
-                        z.iter()
-                            .filter(|(_, z)| *z > ONCE_LEFT_OUT)
-                            .map(|(u, _)| *u),
-                    ),
+                    Ok(z) => {
+                        let mut n = 0;
+                        for (u, _) in z.iter().filter(|(_, z)| *z > ONCE_LEFT_OUT) {
+                            fs.retry.entry(*u).or_insert_with(|| {
+                                n += 1;
+                                Retry::default()
+                            });
+                        }
+                        if n > 0 {
+                            log(format!(
+                                "Ordner {name}: {n} große Nachrichten werden nachgeholt"
+                            ));
+                        }
+                    }
                     // no sizes from this server: nothing to go by
-                    Err(crate::imap::FetchError::Msg(_)) => break,
+                    Err(crate::imap::FetchError::Msg(e)) => {
+                        log(format!(
+                            "Ordner {name}: große Nachrichten nicht gesucht, Größen abgelehnt: {e}"
+                        ));
+                        break;
+                    }
                     Err(e) => {
-                        p.infra = Some(format!("Größen: {e}"));
+                        // the same messages must not hold up the folder for ever; no UID is 0
+                        let n = fs.line_fails.entry(0).or_default();
+                        *n += 1;
+                        if *n >= LINE_TRIES {
+                            fs.line_fails.remove(&0);
+                            fs.large_next = chunk.last().map_or(0, |u| u + 1);
+                            log(format!(
+                                "Ordner {name}: UID {} bis {} nicht nach großen Nachrichten durchsucht",
+                                chunk[0],
+                                fs.large_next - 1
+                            ));
+                        }
+                        p.infra = Some(match save(st) {
+                            Ok(()) => format!("Größen: {e}"),
+                            Err(e) => e,
+                        });
                         st.cursor = Some(name);
                         return p;
                     }
                 }
+                fs.line_fails.remove(&0);
+                fs.large_next = chunk.last().map_or(0, |u| u + 1);
+                if let Err(e) = save(st) {
+                    p.infra = Some(e);
+                    return p;
+                }
             }
-            if !large.is_empty() {
-                log(format!(
-                    "Ordner {name}: {} große Nachrichten werden nachgeholt",
-                    large.len()
-                ));
-            }
-            for u in large {
-                fs.retry.insert(u, Retry::default());
-            }
+            let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
             fs.large_seen = true;
             if let Err(e) = save(st) {
                 p.infra = Some(e);
@@ -908,7 +944,16 @@ pub fn pass(
                 } else {
                     match got {
                         Ok(Some(m)) if m.streamed => match parts.finish() {
-                            Ok(ticket) => import_ticket(imp, &key, mailbox, &name, &m, ticket),
+                            Ok(ticket) => {
+                                let o =
+                                    import_ticket(imp, &key, mailbox, &name, &m, ticket.clone());
+                                // nobody uses it again: the next try reads and sends the message
+                                // anew. An import that still runs takes it first or fails.
+                                if matches!(o, Outcome::Infra(_) | Outcome::Stop(_)) {
+                                    imp.release(&ticket);
+                                }
+                                o
+                            }
                             Err(e) => upload_outcome(e),
                         },
                         Ok(Some(m)) => {
@@ -1440,6 +1485,8 @@ mod tests {
         got: std::cell::RefCell<Vec<u8>>,
         log: std::cell::RefCell<Vec<String>>,
         refuse: Option<(u32, &'static str)>,
+        /// Answer of the import.
+        away: bool,
     }
 
     impl Importer for PartKern {
@@ -1477,6 +1524,9 @@ mod tests {
             self.log.borrow_mut().push(format!("{session} abandon"));
         }
         fn import(&self, body: &Value, key: &str) -> Result<Value, KernError> {
+            if self.away {
+                return Err(KernError::Infra("import away".into()));
+            }
             self.small.import(body, key)
         }
         fn release(&self, ticket: &str) {
@@ -1485,6 +1535,10 @@ mod tests {
     }
 
     fn large_pass(k: &PartKern, st: &mut State) -> Pass {
+        large_pass_until(k, st, &|| false)
+    }
+
+    fn large_pass_until(k: &PartKern, st: &mut State, stop: &dyn Fn() -> bool) -> Pass {
         let (addr, _) = fake_imap_with(LARGE);
         let lim = Limits {
             messages: 50,
@@ -1501,7 +1555,7 @@ mod tests {
             st,
             &lim,
             1000,
-            &|| false,
+            stop,
             &mut |_| Ok(()),
             &mut |_| {},
         );
@@ -1570,6 +1624,50 @@ mod tests {
         assert_eq!(*k.log.borrow(), ["open", "s1 1", "s1 1", "s1 abandon"]);
         assert_eq!(st.folders["INBOX"].retry[&1].tries, 0);
         assert!(st.folders["INBOX"].line_fails.is_empty());
+        // uploaded, but no answer to the import: the ticket is given back, nothing is booked
+        let k = PartKern {
+            away: true,
+            ..Default::default()
+        };
+        let mut st = state_of_0_3_0();
+        let p = large_pass(&k, &mut st);
+        assert_eq!(p.infra.as_deref(), Some("import away"));
+        assert_eq!(*k.small.released.borrow(), ["up-large"]);
+        assert_eq!(st.folders["INBOX"].retry[&1].tries, 0);
+    }
+
+    #[test]
+    fn a_stop_in_the_middle_of_a_large_message() {
+        let k = PartKern::default();
+        let mut st = state_of_0_3_0();
+        // as soon as the first part is there
+        let p = large_pass_until(&k, &mut st, &|| k.log.borrow().len() >= 2);
+        assert!(p.infra.is_some(), "{p:?}");
+        assert_eq!(*k.log.borrow(), ["open", "s1 1", "s1 abandon"]);
+        assert_eq!(st.folders["INBOX"].retry[&1].tries, 0);
+        // the next pass goes on with it
+        k.log.borrow_mut().clear();
+        k.got.borrow_mut().clear();
+        assert_eq!(large_pass(&k, &mut st).imported, 1);
+    }
+
+    #[test]
+    fn looking_for_large_messages_stops_and_goes_on() {
+        let k = PartKern::default();
+        let mut st = state_of_0_3_0();
+        // stopped once the folder is open: nothing is taken for done
+        let calls = std::cell::Cell::new(0);
+        let p = large_pass_until(&k, &mut st, &|| {
+            calls.set(calls.get() + 1);
+            calls.get() > 1
+        });
+        assert!(!p.complete && p.infra.is_none(), "{p:?}");
+        assert!(!st.folders["INBOX"].large_seen);
+        // an earlier slice came past UID 1: it is not looked at again
+        st.folders.get_mut("INBOX").unwrap().large_next = 2;
+        let p = large_pass(&k, &mut st);
+        assert!(p.complete && st.folders["INBOX"].large_seen);
+        assert_eq!(p.imported, 0);
     }
 
     #[test]

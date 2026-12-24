@@ -232,7 +232,7 @@ When fetching, the drone talks to `work` only with these commands: `LIST`, `EXAM
 - **Key.** The import carries an idempotency key made of connection, mailbox, folder, UIDVALIDITY and UID. A repetition creates no second object.
 - **Duplicates.** If `mail` rejects a message as a duplicate, it counts as done.
 - **Large messages.** A message over 16 MiB goes to the kernel in parts of 8 MiB while it is read, so the drone never holds it as a whole. The limit is the one of the kernel. `mail` stores such a message uncut; the cutting drone of `mail` has to run so that subject, texts and attachments appear.
-- **Large messages left out before.** Up to version 0.3.0 the drone left out messages over 16 MiB. On the first pass after the update it looks them up once per folder and fetches them. The log names their number.
+- **Large messages left out before.** Up to version 0.3.0 the drone left out messages over 16 MiB. After the update it looks them up once per folder and fetches them. For this it asks for the sizes of all messages since the chosen start, in the usual time slices; a large mailbox takes several. The log names their number. Messages between 10 and 16 MiB can be read once more and count as already present. Other folders of the connection wait while a folder catches up.
 - **Refused messages.** What `mail` or the kernel refuses is reported (`import/pz.import_refused`) and tried again after 1 hour, 4 hours, then daily. The log contains folder, UID and reason, no subject.
 - **Precondition.** The drone fetches only if the connection is `verbunden`, the sign-in counter matches the entry and the mailbox at `mail` is known.
 

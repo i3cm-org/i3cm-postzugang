@@ -234,6 +234,7 @@ fn props(t: &Tool, signin: Option<&str>, tid: &str) -> Result<String, String> {
          davmail.allowRemote=true\n\
          davmail.bindAddress=\n\
          davmail.enableKeepAlive=false\n\
+         davmail.imapAlwaysApproxMsgSize=true\n\
          davmail.oauth.persistToken=true\n\
          davmail.oauth.tokenFilePath={w}/oauth.properties\n\
          davmail.userWhiteList={white}\n\
