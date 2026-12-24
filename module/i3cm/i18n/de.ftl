@@ -57,6 +57,7 @@ postzugang-connections--label-userCode = Code
 postzugang-connections--label-expiresAt = Gültig bis
 postzugang-connections--label-requestedAt = Angefordert
 postzugang-connections--label-result = Ergebnis
+postzugang-connections--label-forgettingHint = Die Drohne löscht das Token noch. Bis dahin ist keine neue Anmeldung möglich; eine zu entfernende Verbindung verschwindet danach.
 postzugang-connections--label-signInHint = Eine laufende Anmeldung mit ihrem Code steht im Baum unter dieser Verbindung.
 postzugang-connections--label-revokeHintText = Nach dem Trennen auch die App „DavMail“ bei Microsoft entfernen (Mein Konto, Apps), damit alte Kopien der Anmeldung nicht mehr gelten.
 postzugang-connections--label-codeHint = Den Code bei Microsoft eingeben und mit dem Konto anmelden, das dieses Postfach öffnen darf:

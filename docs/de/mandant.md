@@ -99,7 +99,7 @@ Von der Fassung 0.1.0 des Moduls gilt außerdem:
 | `postzugang:owner` | Personen, vom Modul zugeordnet | Liest, was im eigenen Raum der Person im Modul liegt: ihre Anmeldungen und Verbindungen aus der Fassung 0.1.0. Das Modul ordnet es an diesem Raum zu, beim ersten `connect` oder `signIn`. |
 | `postzugang:admin` | Verwaltung | Liest alle Verbindungen in allen Räumen, alle Anmeldungen und die Einstellungen. Darf `setDrone`, `remove` und `forceRemove` aufrufen. Sieht in der Fehlerliste Token, die die Drohne nicht löschen konnte, und darf es erneut versuchen lassen. Wer den Mandanten verwaltet (`base:admin`), zählt ebenfalls. |
 | `postzugang:processOwner` | Wer sich um Verbindungen kümmert, deren Person kein aktives Konto mehr hat | Liest alle Verbindungen und **alle Aufgaben des Mandanten, auch die anderer Module und die, die Personen für sich selbst angelegt haben**. Sparsam zuweisen. Die Aufgabe „neu anmelden“ einer solchen Verbindung geht an diese Rolle. Wer sie hat, sieht, was offen ist; für die neue Anmeldung braucht es auch `connector` am Raum und das Passwort des Postfachs. |
-| `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet nur über Operationen. Liest die Namen von Räumen, aber keine Konten. Das und `create` an Postfächern braucht `mail`, bevor es das Postfach einer Verbindung anlegt. |
+| `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet über Operationen. An zu löschenden Token darf es auch schreiben, um sie zu sperren und Fehlversuche zu melden. Liest die Namen von Räumen, aber keine Konten. Das und `create` an Postfächern braucht `mail`, bevor es das Postfach einer Verbindung anlegt. |
 | `postzugang:keeper` | Der Träger des Moduls (`postzugang:system`) | Schreibt alle Objekte des Moduls, Verbindungen in jedem Raum. Kein Mensch und keine Drohne erhält dieses Profil. |
 | `postzugang:granter` | Der Träger `postzugang:assigner` | Ordnet einer Person `owner` an ihrem eigenen Raum zu, sonst nichts. Kein Mensch und keine Drohne erhält dieses Profil. |
 
@@ -124,7 +124,7 @@ Grundsätze:
 | `connect {room, address, importSince, label?}` | Wer im Raum Verbindungen anlegen darf | Legt die Verbindung im Raum an und startet eine Anmeldung. Höchstens 5 Anmeldungen je Person und Stunde. |
 | `signIn {id}` | Wer die Verbindung schreiben darf | Startet eine neue Anmeldung für eine vorhandene Verbindung. |
 | `cancelSignIn {id}` | Die Person, die die Anmeldung gestartet hat | Bricht die Anmeldung ab. |
-| `disconnect {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat | Die Drohne löscht das Token. Die Verbindung wird `getrennt`. |
+| `disconnect {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat | Die Verbindung wird sofort `getrennt`. Die Drohne löscht das Token. |
 | `remove {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat, oder die Verwaltung | Die Drohne löscht das Token. Danach löscht das Modul die Verbindung. Die Verwaltung darf das in jedem Zustand. |
 | `forceRemove {id}` | Nur die Verwaltung | Löscht eine Verbindung, deren Token die Drohne seit mindestens 7 Tagen nicht gelöscht hat. Für den Fall, dass die Drohne nicht mehr antwortet. |
 | `setDrone {account}` | Nur die Verwaltung | Benennt das Drohnenkonto. |

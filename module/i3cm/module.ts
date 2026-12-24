@@ -12,17 +12,19 @@ export const rooms: string[] = ["postzugang"];
 export const profiles: ProfileDef[] = [
   /** A person at the own room in the module: reads the sign-ins (and older connections) there. The module assigns it at that room when it makes the room; nobody assigns it by hand. */
   { name: "owner", assign: "data", rights: [
-    { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn"] } ] },
+    { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:ForgetToken"] } ] },
   /** Whoever connects mailboxes in a room, assigned at that room (it acts there and below): creates connections, reads and uses them through the operations. Assigned without a room it gives nothing. */
   { name: "connector", assign: "person", rights: [
     /** write marks who may use a connection (signIn, disconnect, remove); direct writes are still refused by the hook */
     { sign: "+", art: ["create", "read", "write"], types: ["postzugang:Connection"] },
+    /** shows that the drone still has to drop the token */
+    { sign: "+", art: ["read"], types: ["postzugang:ForgetToken"] },
     /** the kernel answers `may` on a room only for whoever can read it; the form lists the rooms */
     { sign: "+", art: ["read"], types: ["base:Room"] } ] },
   /** Administrators of the tenant: read all connections, sign-ins and the settings; set the drone with `setDrone`, remove connections with `remove` and `forceRemove`. Tenant administrators (`base:admin`) count as well. */
   { name: "admin", assign: "person", rights: [
-    { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:Config"], room: "postzugang" },
-    { sign: "+", art: ["read"], types: ["postzugang:Connection"], room: "root" },
+    { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:Config", "postzugang:ForgetToken"], room: "postzugang" },
+    { sign: "+", art: ["read"], types: ["postzugang:Connection", "postzugang:ForgetToken"], room: "root" },
     /** the failure list: tokens the drone could not drop; delete is the right to retry */
     { sign: "+", art: ["read", "delete"], types: ["postzugang:ForgetTokenFailure"], room: "root" },
     /** marks administrators for `setDrone`, `remove` and `forceRemove`; direct writes are still refused by the hook */
@@ -54,6 +56,9 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:Connection", "postzugang:SignIn"], room: "root" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:ForgetToken"], room: "postzugang" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:ForgetToken"], room: "root" },
+    /** a connection the drone has given up on is deleted together with its failure */
+    { sign: "+", art: ["delete"], types: ["postzugang:ForgetTokenFailure"], room: "postzugang" },
+    { sign: "+", art: ["delete"], types: ["postzugang:ForgetTokenFailure"], room: "root" },
     /** the task "sign in again" on a connection: attached and taken off with its status */
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "postzugang" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "root" },
@@ -65,7 +70,7 @@ export const profiles: ProfileDef[] = [
   { name: "granter",
     selfService: "only the carrier assigner holds this profile; the module assigns `owner` at the room of a person to that person, nothing else", rights: [
     { sign: "+", art: ["grant"], types: ["base:Assignment"], room: "postzugang" },
-    { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn"], room: "postzugang" } ] },
+    { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:ForgetToken"], room: "postzugang" } ] },
 ];
 
 export const carriers: CarrierDef[] = [ { name: "system", profiles: ["keeper"] }, { name: "assigner", profiles: ["granter"] } ];

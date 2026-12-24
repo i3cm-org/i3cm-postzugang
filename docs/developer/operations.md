@@ -180,6 +180,7 @@ Caller: as for `disconnect`, or an administrator.
 - Otherwise every open sign-in becomes `abgebrochen` with `result`
   `{"class":"user","code":"pz.removed"}`, and the connection becomes `getrennt` and carries
   `ForgetToken` with `then = delete`.
+- While the drone holds its lock on the connection: `pz.busy` (409); try again in a moment.
 
 The drone drops the token and reports `forgotten`; the module then deletes the connection.
 
@@ -335,7 +336,9 @@ Answer: `{"connection": "<id>", "status": "<status now>"}`.
 {"id": "<connection id>"}
 ```
 
-The caller presents its lock on the connection (header `I3cm-Lock`).
+The caller presents its lock on the connection (header `I3cm-Lock`). While a failure is open, `keep`
+is refused by the kernel (`integrity.violated`): the failure needs `ForgetToken`. A retry in the failure
+list clears that.
 
 | `ForgetToken` on the connection | Effect | Answer |
 |---|---|---|
@@ -450,9 +453,8 @@ their task ["sign in again"](types.md#task-sign-in-again) in order:
   the mailbox. If that account is not active either, it gets the role `postzugang:processOwner`,
   unless it has subtasks or belongs to a series: `tasks` refuses a role there.
 
-One run looks at the first 500 of each kind and changes at most 20, in one order. If one of
-them cannot be written, for example because somebody holds a lock on it, the whole run fails and the
-next one starts from the beginning. Frozen connections stay.
+One run looks at the first 500 of each kind and changes at most 20, each in an order of its own. One
+that somebody else is writing or has locked waits for the next run. Frozen connections stay.
 
 Answer: `{"changed": [<ids>]}`.
 

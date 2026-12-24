@@ -915,6 +915,26 @@ fn nobody_discards_the_work_of_dropping_a_token() {
     check_write(m.as_("system"), &p).unwrap();
 }
 
+/// The hooks also run when the kernel writes a failure, and the kernel is not the carrier.
+#[test]
+fn the_kernel_writes_failures_and_retries_them() {
+    let m = Mock::new();
+    let kernel = m.as_("kernel");
+    for on in ["attach", "detach"] {
+        let p = json!({ "type": CONNECTION, "on": on, "typeName": FORGET_FAILURE });
+        check_write(kernel, &p).unwrap();
+    }
+    let update =
+        |types: Value| json!({ "type": CONNECTION, "on": "update", "op": { "types": types } });
+    let noted = json!({ "resolution": "retried" });
+    check_write(kernel, &update(json!({ FORGET_FAILURE: noted }))).unwrap();
+    let both = update(json!({ FORGET_FAILURE: noted, CONNECTION: { "status": "verbunden" } }));
+    assert_eq!(
+        eid(&check_write(kernel, &both).unwrap_err()),
+        "pz.write_via_operations"
+    );
+}
+
 #[test]
 fn without_an_active_account_the_role_gets_the_task() {
     let m = Mock::new();

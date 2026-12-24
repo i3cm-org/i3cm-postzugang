@@ -157,7 +157,7 @@ rooms, each with the sign-ins they may read (their own; administrators and the d
 
 The UI templates (`ui/postzugang.html`) show buttons for `signIn`, `disconnect` and `remove` on a
 connection and `cancelSignIn` on an open sign-in. While a connection is in `anmeldung` or
-`getrennt`, or a sign-in is open, the node is shown again every 5 seconds, for at most 20
+carries `ForgetToken` (which the page then says), or a sign-in is open, the node is shown again every 5 seconds, for at most 20
 minutes. The page `postzugang` holds the form for `connect`.
 
 ## Filters
@@ -212,13 +212,13 @@ also comes when the drone does not run at all. Once it is closed it stays closed
 
 | Profile | For | Rights | Room |
 |---|---|---|---|
-| `owner` | People, assigned by the module (`assign: "data"`) | `read` on `Space`, `Connection`, `SignIn` | that of the assignment: the person's own room |
-| `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `base:Room` | that of the assignment and below |
-| `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang`; `read` and `delete` on `ForgetTokenFailure` in `root` (the failure list and its retry) | `postzugang`, `root` |
+| `owner` | People, assigned by the module (`assign: "data"`) | `read` on `Space`, `Connection`, `SignIn`, `ForgetToken` | that of the assignment: the person's own room |
+| `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `ForgetToken` and `base:Room` | that of the assignment and below |
+| `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config`, `ForgetToken` in `postzugang`; `read` on `Connection` and `ForgetToken` in `root`; `write` on `Config` in `postzugang`; `read` and `delete` on `ForgetTokenFailure` in `root` (the failure list and its retry) | `postzugang`, `root` |
 | `processOwner` | People who look after connections without an active person | `read` on `Connection` and on `tasks:Task` (every task of the tenant, also those people made for themselves) | `postzugang`, `root` |
 | `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `read` and `write` on `ForgetToken` in both (to lock the work and to report failed attempts); `create` on `mail:Mailbox` and `read` on `base:Room` in both | `postzugang`, `root` |
-| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read`, `create`, `write`, `delete` on `ForgetToken` and `tasks:Task` in both; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
-| `granter` | The carrier `postzugang:assigner` (`selfService`) | `grant` on `base:Assignment`; `read` on `Space`, `Connection`, `SignIn` | `postzugang` |
+| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read`, `create`, `write`, `delete` on `ForgetToken` and `tasks:Task` in both; `delete` on `ForgetTokenFailure` in both; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
+| `granter` | The carrier `postzugang:assigner` (`selfService`) | `grant` on `base:Assignment`; `read` on `Space`, `Connection`, `SignIn`, `ForgetToken` | `postzugang` |
 
 Short names stand for `postzugang:<Type>`.
 

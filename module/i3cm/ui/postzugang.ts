@@ -200,7 +200,10 @@ class Refresh extends I3cmElement {
     this.stop();
     const wanted = (this.getAttribute("status") ?? "").split(/\s+/).filter(Boolean);
     const id = String(this.context?.id ?? "");
-    if (!id || !wanted.includes(attr(this, "status"))) return;
+    if (id && wanted.includes(attr(this, "status"))) this.again(id);
+  }
+
+  protected again(id: string): void {
     const first = Refresh.started.get(id) ?? Date.now();
     Refresh.started.set(id, first);
     if (Date.now() - first > 20 * 60 * 1000) return;
@@ -215,10 +218,35 @@ class Refresh extends I3cmElement {
     this.stop();
   }
 
-  private stop(): void {
+  protected stop(): void {
     if (this.timer) clearTimeout(this.timer);
     this.timer = null;
   }
 }
 
 customElements.define("postzugang-refresh", Refresh);
+
+/**
+ * <postzugang-forgetting>…</postzugang-forgetting>: shows its content while the shown connection
+ * carries `postzugang:ForgetToken` (an aspect has no path to it), and shows the node again until
+ * the drone has dropped the token, with the limits of <postzugang-refresh>.
+ */
+class Forgetting extends Refresh {
+  override update(): void {
+    this.stop();
+    this.hidden = true;
+    const id = String(this.context?.id ?? "");
+    if (!id || !this.api || attr(this, "status") !== "getrennt") return;
+    void this.api(`/v1/objects/${encodeURIComponent(id)}`)
+      .then((r) => r.json())
+      .then((v: { parts?: { type: string }[] }) => {
+        if (!this.isConnected || String(this.context?.id ?? "") !== id) return;
+        if (!v.parts?.some((p) => p.type === "postzugang:ForgetToken")) return;
+        this.hidden = false;
+        this.again(id);
+      })
+      .catch(() => undefined);
+  }
+}
+
+customElements.define("postzugang-forgetting", Forgetting);

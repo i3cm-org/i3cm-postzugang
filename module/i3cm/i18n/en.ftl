@@ -57,6 +57,7 @@ postzugang-connections--label-userCode = Code
 postzugang-connections--label-expiresAt = Valid until
 postzugang-connections--label-requestedAt = Requested
 postzugang-connections--label-result = Result
+postzugang-connections--label-forgettingHint = The drone is still deleting the token. Until then no new sign-in is possible; a connection to be removed goes afterwards.
 postzugang-connections--label-signInHint = A running sign-in with its code is in the tree below this connection.
 postzugang-connections--label-revokeHintText = After disconnecting, also remove the app "DavMail" at Microsoft (My Account, Apps), so that old copies of the sign-in no longer hold.
 postzugang-connections--label-codeHint = Enter the code at Microsoft and sign in with the account that may open this mailbox:
