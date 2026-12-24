@@ -14,7 +14,9 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 ## Prerequisites
 
-- **Module `mail`.** The module `postzugang` requires `base` and `mail`. `mail` also runs without `postzugang`. `mail` must offer the operation `createConnectionMailbox`.
+- **Kernel 0.12.8 or later.**
+- **Module `mail` 0.14.** The module `postzugang` requires `base` and `mail`. From 0.15 on `mail` asks for one more right of the drone before it creates the mailbox of a connection; a later version of `postzugang` brings it. `mail` also runs without `postzugang`.
+- **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
 - **Accounts of organisations.** Every mailbox belongs to a Microsoft 365 account of an organisation. Any directory works; renewing tokens of accounts from two directories in the same tool is not yet proven. The drone refuses personal Microsoft accounts.
 - **Supported addresses.** See [Unsupported addresses](#unsupported-addresses).
 - **Consent at Microsoft.** People consent to the application DavMail during the sign-in. Depending on the settings of the respective Microsoft directory, its administration has to allow this consent.
@@ -23,19 +25,22 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 ## Setup
 
-1. **Activate the module.** Activate `mail` and then `postzugang`. On activation the module creates its settings object (`postzugang:Config`).
-2. **Create the drone account.** Create a drone account. Assign it three profiles:
+1. **Activate the modules.** Activate `mail`, then `mail-imap-proposal`, then `postzugang`. On activation the module creates its settings object (`postzugang:Config`).
+2. **Create the drone account.** Create a drone account. Assign it three profiles, each **without a room**:
    - `postzugang:signer`;
-   - `mail:depositor` for depositing drafts;
-   - `mail:importer` for fetching the mails.
+   - `mail:fetcher` for fetching the mails;
+   - `mail-imap-proposal:depositor` for depositing drafts (not needed with `PZ_DEPOSIT=off`).
+
+   The drone checks at start and every 10 minutes whether its account holds these profiles. If one is missing, it does no work and names it in its log. Only profiles assigned to the account itself count, not those of a group. Assigned at a single room instead, a profile passes this check but the drone finds nothing.
 
    Give the token of the account only to the operator of the drone.
 3. **Name the drone.** As an administrator, call the operation `setDrone` with the ID of the drone account: `setDrone {"account": "<ID>"}`. Only reports of this one account count. A second account with `signer` reports nothing.
-4. **Authorise people.** Every person who is to connect mailboxes needs three profiles:
-   - `postzugang:connector`: create, read and operate connections;
-   - `postzugang:owner`: read their own sign-ins and the device code;
-   - the read profile of the `mail` module for mailboxes (see the documentation of the `mail` module). Before kernel 0.12, `mail` enters the person who created the connection as reader.
-5. **Choose the room.** Decide which mailbox lives in which room. The room must hang in the room tree (with a parent room). Whoever has rights to the room reads the mails of every mailbox connected there.
+4. **Authorise people.** Every person who is to connect mailboxes needs, **at the room** in which the mailbox is to live:
+   - `postzugang:connector`: create, read and operate connections in this room and below;
+   - `mail:reader`: read the fetched mails (see the documentation of the `mail` module).
+
+   Assigned without a room, `connector` gives nothing. Do not assign `postzugang:owner`: the module does that itself.
+5. **Choose the room.** Decide which mailbox lives in which room. The room must hang in the room tree (with a parent room). Rooms that a module brings along and the own room of another person are refused (`pz.bad_room`). Whoever has rights to the room reads the mails of every mailbox connected there.
 
 Without a named drone, `connect` and `signIn` refuse with `pz.no_drone`.
 
@@ -50,49 +55,47 @@ There is exactly one settings object per tenant.
 
 Nobody writes the object directly. You can repeat `setDrone`, for example after replacing the drone account.
 
-### Upgrading from version 0.1.0
+### Upgrading to version 0.3.0
 
-Version 0.1.0 kept every connection in the room of the person who created it. On update the module takes over existing connections:
+Profiles no longer carry conditions. Rights act at the room of the assignment. Do these steps together with the operator, in this order. If the kernel is upgraded from a version before 0.12 at the same time, it does not load the old version of the module (`module.conditions_unsupported`); nothing is lost, and the module works again after step 3. Install `mail` 0.14 before the two modules of this repository, otherwise the kernel refuses them (`profile.unknown_type`).
 
-- They stay in the person's own room. The person keeps reading them there with the profile `owner`.
+1. Stop the drone.
+2. Activate `mail-imap-proposal`, unless drafts are not to be deposited.
+3. Update the module. It works through the stock in sections and assigns `owner` to every person who already has an own room in the module. Connections, mailboxes and tokens stay as they are; nobody signs in again.
+4. Assign the drone account `mail:fetcher` and `mail-imap-proposal:depositor` without a room, and end its assignments of `mail:importer` and `mail:depositor`.
+5. Assign `connector` at a room to everyone who has held it without one. **Until then these people can neither connect mailboxes nor sign in again.**
+6. End assignments of `postzugang:owner` made by hand without a room. They no longer give anything.
+7. Have the operator start the drone in version 0.3.0. Drone 0.1.0 does not work with this version.
+
+From version 0.1.0 of the module the following holds as well:
+
+- Connections stay in the person's own room. The person keeps reading them there.
 - `importSince` becomes the time of the update. So the drone fetches only mails from the update on.
-- The entries of the drone stay valid. Nobody has to sign in again.
-- In the next cycle the drone has `mail` create the mailbox and starts fetching.
-- The drone account needs the profile `mail:importer` for this. Assign it before the update.
 
 ## Rights and profiles
 
 | Profile | For whom | What it allows |
 |---|---|---|
-| `postzugang:connector` | People | `create`, `read` and `write` on connections, `read` on rooms. Whoever has it creates connections, reads them and operates them through the operations. Whoever created a connection may disconnect and remove it, even without this profile. |
-| `postzugang:owner` | People | Reads what lives in the person's own room in the module: their sign-ins and connections from version 0.1.0. The name has stayed; it now means "has requested". |
+| `postzugang:connector` | People, at a room | `create`, `read` and `write` on connections, `read` on rooms, at the room of the assignment and below. Whoever has it creates connections there, reads them and operates them through the operations. Whoever created a connection may disconnect and remove it, even without this profile. |
+| `postzugang:owner` | People, assigned by the module | Reads what lives in the person's own room in the module: their sign-ins and connections from version 0.1.0. The module assigns it at this room with the first `connect` or `signIn`. |
 | `postzugang:admin` | Administrators | Reads all connections in all rooms, all sign-ins and the settings. May call `setDrone`, `remove` and `forceRemove`. Whoever administers the tenant (`base:admin`) counts as well. |
-| `postzugang:signer` | The drone account | Reads all connections, sign-ins and settings. Reports only through operations. Reads no rooms and no accounts. |
+| `postzugang:signer` | The drone account, without a room | Reads all connections, sign-ins and settings. Reports only through operations. Reads the names of rooms, but no accounts. `mail` needs this and `create` on mailboxes before it creates the mailbox of a connection. |
 | `postzugang:keeper` | The carrier of the module (`postzugang:system`) | Writes all objects of the module, connections in every room. No human and no drone receives this profile. |
+| `postzugang:granter` | The carrier `postzugang:assigner` | Assigns `owner` to a person at that person's own room, nothing else. No human and no drone receives this profile. |
 
 Principles:
 
 - **Writing happens only through operations.** A hook refuses every direct create, change, delete, link and unlink on the objects of the module. This holds for every identity except the carrier, including the administrators and people with `connector`. The code is `pz.write_via_operations`.
 - **The right to the room decides.** `connect` asks the kernel whether the calling person may create connections in the named room (`create`). `signIn`, `disconnect` and `remove` ask whether they may write the connection (`write`). In addition, `disconnect` and `remove` are always open to the person who created the connection. The write right only marks who may operate. The hook still does not allow direct writing.
-- **Sign-ins stay private.** The sign-in with the device code lives in the own room of the person who started it. `connect` and `signIn` create this room on the first call. Other readers of the room of the connection do not see the code.
+- **Sign-ins stay private.** The sign-in with the device code lives in the own room of the person who started it. `connect` and `signIn` create this room on the first call and give the person `owner` there. Other readers of the room of the connection do not see the code.
 - **The field `owner` of the connection** names who created it. No rights follow from it.
 - **The profile `admin` carries a write right on the settings.** It only marks who administers.
 
-### Transition: before and from kernel 0.12
+### Rights per room
 
-Assigning a profile at a single room is planned for kernel 0.12.
-
-**Before kernel 0.12:**
-
-- `connector` holds in the whole tenant. Whoever has the profile creates connections in every room and sees and operates all connections of the tenant.
-- Therefore give `connector` only to people whom you trust with all connected mailboxes.
-- The mailboxes live at `mail` in the room of the `mail` module. `mail` governs who reads the fetched mails through the readers of the mailbox (`readers`). On creation `mail` enters one reader and names it to the drone.
-- With `mail:importer` the drone account reads all mailboxes in the room of the `mail` module.
-
-**From kernel 0.12 on (planned):**
-
-- You assign `connector` at a room, and likewise the read profile of `mail`.
-- The mailbox at `mail` lives under the room of the connection. `readers` stays empty. The rights of the room apply.
+- You assign `connector` and `mail:reader` at a room. They act there and in the rooms below.
+- The mailbox at `mail` lives under the room of the connection. The rights of the room apply.
+- Assigned at the topmost room by its id, `connector` holds in the whole tenant. Do this only for people whom you trust with all connected mailboxes.
 
 ### Who calls which operation
 
@@ -170,7 +173,7 @@ There is no account check any more. **When a person leaves, nothing happens by i
 - all sign-ins with status and result. While a sign-in waits for the code to be entered, also the device code. After the end the module deletes the code;
 - the settings.
 
-The view `connections` shows every person the connections they may read. With the profile `admin` you see all connections of the tenant there. With `connector` a person likewise sees all of them before kernel 0.12, and from kernel 0.12 on (planned) the ones in the rooms where they hold the profile.
+The view `connections` shows every person the connections they may read. With the profile `admin` you see all connections of the tenant there. With `connector` a person sees the ones in the rooms where they hold the profile, and below.
 
 **Through Postzugang you do not see:**
 
@@ -201,7 +204,6 @@ Whoever may create connections can get any user of Microsoft 365 to pull their o
 Whoever has rights to the room reads the mails of every mailbox connected there. Whoever may write the connection can disconnect it, remove it and sign it in again; whoever created it can disconnect and remove it. Whoever may confirm in `mail` has drafts deposited in the mailbox.
 
 - The drone cannot check room rights and does not try. It relies on the kernel and on `mail`.
-- Before kernel 0.12, `connector` holds in the whole tenant (see [Transition](#transition-before-and-from-kernel-012)).
 - Whoever can change the rights of a room thereby widens the circle of readers of all mailboxes connected there. The owner of the mailbox learns nothing of it.
 
 ### The tenant administrators are trusted
@@ -209,7 +211,7 @@ Whoever has rights to the room reads the mails of every mailbox connected there.
 Whoever administers the tenant can bypass the safeguards of the module. Postzugang assumes that these people are trustworthy.
 
 - **Granting rights.** The administrators can give themselves rights to every room and then read the mails of the mailboxes connected there.
-- **Token for the carrier of the module.** The administrators can issue a token for the carrier account `postzugang:system`. The hook recognises only the identity, not the path. With such a token the objects of the module can be written directly, past all hooks.
+- **Token for the carrier of the module.** The administrators can issue a token for the carrier account `postzugang:system`. The hook recognises only the identity, not the path. The carrier `postzugang:assigner` can only hand on what `postzugang:owner` allows, below the room of the module. With such a token the objects of the module can be written directly, past all hooks.
 - **`move` bypasses the hooks.** Moving an object into another room triggers no hook. Whoever may move a connection thereby changes who sees and operates it. The notice mail keeps naming the room at the time of the sign-in. Do not move objects of the module.
 - **View of device codes.** The administrators read the code of a running sign-in. With another Microsoft account it is of no use: the drone demands the account of the address.
 - **Installed modules.** Hooks of other modules run in orders of the carrier with its rights. Installed modules count as trusted.
@@ -218,7 +220,8 @@ Whoever administers the tenant can bypass the safeguards of the module. Postzuga
 
 Whoever holds the token of the named drone account can send reports to the module. They can show a person the code of a sign-in flow of their own. Microsoft names "DavMail" then, too; the person does not recognise the difference by the name of the application. In this case, however, the notice mail is missing in the mailbox, or the connection in i3cm does not become "Connected". With the token of the drone account the following is also possible:
 
-- **Reading and delivering mails.** With `mail:importer` the account reads the mailboxes at `mail` and can deliver messages into them. Before kernel 0.12 this holds for all mailboxes in the room of the `mail` module.
+- **Delivering mails.** With `mail:fetcher` the account sees which mailboxes exist at `mail` and can deliver messages into all of them. It cannot read the mails there.
+- **Creating empty mailboxes.** They can create mailboxes at `mail` in any room. `mail` asks for this right before it creates the mailbox of a connection.
 - **Reading pending deposits.** The drone collects every deposit order including the message from the `mail` module. Whoever has the token can do the same.
 - **Reporting results of deposits.** They can report deposits as done or failed without anything having been deposited.
 - **Forging reports of the drone.** They can report connections as disconnected, expired or connected and set the fetch state. The module trusts the named account. They do not obtain a token for a mailbox this way.

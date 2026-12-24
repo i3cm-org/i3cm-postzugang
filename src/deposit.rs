@@ -22,7 +22,12 @@ pub struct Kern {
     base: String,
     token: String,
     agent: ureq::Agent,
+    pub(crate) uploads: std::sync::Mutex<crate::fetch::Uploads>,
 }
+
+/// Lists of the way module `mail-imap-proposal`.
+const READY_TO_DEPOSIT: &str = "@mail-imap-proposal:readyToDeposit";
+const WITHOUT_DRAFTS_FOLDER: &str = "@mail-imap-proposal:mailboxesWithoutDraftsFolder";
 
 impl Kern {
     pub fn from_env() -> Option<Kern> {
@@ -32,14 +37,26 @@ impl Kern {
         if token.is_empty() {
             return None;
         }
-        Some(Kern {
+        Some(Kern::new(base, token))
+    }
+
+    pub(crate) fn new(base: String, token: String) -> Kern {
+        Kern {
             base,
             token,
             agent: ureq::AgentBuilder::new()
                 .timeout(Duration::from_secs(60))
                 .redirects(0)
                 .build(),
-        })
+            uploads: Default::default(),
+        }
+    }
+
+    /// A request to the upload address: with its own token, never with the one of the account.
+    pub(crate) fn upload_req(&self, path: &str, token: &str) -> ureq::Request {
+        self.agent
+            .request("POST", &format!("{}{}", self.base, path))
+            .set("Authorization", &format!("Upload {token}"))
     }
 
     pub fn req(&self, method: &str, path: &str) -> ureq::Request {
@@ -355,7 +372,7 @@ fn backoff_fail(b: &mut Backoff, id: &str) {
 
 /// Postfächer ohne bekannten Entwurfsordner: Ordner suchen und melden.
 fn resolve_folders(op: &dyn Opener, k: &Kern, b: &mut Backoff, log: &mut Vec<String>) {
-    let ids = match k.list("mail:Mailbox", "@mail:mailboxesWithoutDraftsFolder") {
+    let ids = match k.list("mail:Mailbox", WITHOUT_DRAFTS_FOLDER) {
         Ok(x) => x,
         Err(e) => {
             log.push(format!("Postfächer: {e}"));
@@ -684,9 +701,7 @@ fn deposits(opener: &dyn Opener, k: &Kern, log: &mut Vec<String>) {
     let taken = Instant::now();
     let lock = match k.call(
         k.req("POST", "/v1/locks"),
-        Some(
-            json!({"filter": "@mail:readyToDepositImap", "limit": 1, "mode": "write", "ttl": TTL}),
-        ),
+        Some(json!({"filter": READY_TO_DEPOSIT, "limit": 1, "mode": "write", "ttl": TTL})),
     ) {
         Ok(l) => l,
         Err(e) => {

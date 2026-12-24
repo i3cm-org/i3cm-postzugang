@@ -1,6 +1,6 @@
 # Postzugang für Betreiber
 
-Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.1.0) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.2.0.
+Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.3.0) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.3.0.
 
 ## Begriffe
 
@@ -16,7 +16,7 @@ Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.1
 
 1. **Netze anlegen.** Ein eigenes Netz für den Mandanten und der Weg der Drohne zum Kern (siehe [Netze](#netze)).
 2. **Secret erzeugen** (siehe [Das Secret](#das-secret)).
-3. **Token des Drohnenkontos ablegen.** Die Verwaltung des Mandanten legt das Drohnenkonto an und gibt Ihnen das Token. Das Konto trägt die Profile `postzugang:signer`, `mail:depositor` und `mail:importer`. Legen Sie das Token als Datei ab, die nur die Drohne liest.
+3. **Token des Drohnenkontos ablegen.** Die Verwaltung des Mandanten legt das Drohnenkonto an und gibt Ihnen das Token. Das Konto trägt die Profile `postzugang:signer`, `mail:fetcher` und `mail-imap-proposal:depositor`, jedes ohne Raum; das letzte entfällt mit `PZ_DEPOSIT=off`. Legen Sie das Token als Datei ab, die nur die Drohne liest.
 4. **Variablen setzen** (siehe [Umgebungsvariablen](#umgebungsvariablen-der-drohne)).
 5. **Werkzeuge starten,** dann die Drohne. Das Programm der Drohne ist ohne Testbausatz gebaut.
 6. **Startzeile prüfen.** Sie nennt die Version und den Namen des Mandanten. Sie enthält nicht „TESTBAUSATZ“.
@@ -107,6 +107,7 @@ Die Drohne liest ihre Einstellung beim Start aus der Umgebung. Fehlt eine Pflich
 | `PZ_IDLE_MINUTES` | nein | `20` | Leerlauf in Minuten, nach dem `work` endet. `0` heißt nie. Das Holen nutzt `work` etwa alle 5 Minuten; mit einer verbundenen Verbindung tritt der Leerlauf daher nicht ein. |
 | `PZ_IDLE_MAX` | nein | `240` | Obergrenze für `PZ_IDLE_MINUTES`. Größere Werte kappt die Drohne. |
 | `PZ_POLL` | nein | `15` | Abstand der Umläufe in Sekunden. |
+| `PZ_DEPOSIT` | nein | – | `off`: Die Drohne legt keine Entwürfe ab, sucht keine Entwurfsordner und braucht das Profil `mail-imap-proposal:depositor` nicht. Sie sagt das beim Start. Jeder andere Wert außer leer ist ein Fehler, und die Drohne startet nicht. |
 
 Hinweise:
 
@@ -203,6 +204,20 @@ Der Abgleich bringt Kern und Ablage zusammen:
 - Einträge, die jünger als eine Stunde sind, gelten nie als fehlend.
 - Meldet der Kern gar keine Verbindungen, obwohl Einträge da sind, bricht der Abgleich ab und löscht nichts.
 
+## Die Prüfung der Profile
+
+Vor dem ersten Umlauf und danach alle 10 Minuten fragt die Drohne den Kern, welche Profile ihr Konto hat (`GET /v1/drones/me`). Ein fehlendes Profil fiele sonst nicht auf: Die Drohne fände einfach nichts zu tun.
+
+| Zeile im Log | Was sie bedeutet | Was zu tun ist |
+|---|---|---|
+| `all profiles are there, working` | Die Prüfung ist zum ersten Mal bestanden, oder wieder nach einem Halt. | – |
+| `halted: pz.profile_missing: …` | Dem Konto fehlen die genannten Profile. Die Drohne meldet nichts an, holt nichts und legt nichts ab. Solange sie noch `postzugang:signer` hat, vergisst sie weiter die Token endender Verbindungen. | Die Verwaltung des Mandanten ordnet das Profil ohne Raum zu. Die Drohne macht ohne Neustart weiter, nach höchstens 10 Minuten. |
+| `halted: pz.auth: …` | Der Kern lehnt das Token der Drohne ab. | Neues Token ablegen und die Drohne neu starten. |
+| `halted: pz.check_failed: …` | Das Konto ist kein Drohnenkonto, oder der Kern nennt dessen Profile nicht. | Konto und Version des Kerns prüfen (0.12.8 oder neuer). |
+| `check of the profiles: …` | Der Kern hat nicht geantwortet. Es gilt weiter, was vorher galt. | – |
+
+Beim Anhalten holt die Drohne die Token aus `work` zurück und hält die Werkzeuge an. Der Prozess läuft weiter, damit der Zustand im Log steht und nicht in einer Neustartschleife. Die Prüfung sieht die Namen der Profile, nicht die Räume, an denen sie zugeordnet sind.
+
 ## Was die Drohne regelmäßig tut
 
 | Vorgang | Takt |
@@ -255,10 +270,10 @@ Die Drohne spricht `work` beim Holen nur mit diesen Befehlen an: `LIST`, `EXAMIN
 
 - **Ordner.** Alle außer nicht wählbaren Ordnern, Papierkorb, Junk, Entwürfen und Postausgang samt Unterordnern. Die Drohne erkennt sie an den Special-Use-Flags und an festen Namen, deutsch und englisch.
 - **Ab wann.** `UID SEARCH` mit `SINCE` aus `importSince` der Verbindung. Es zählt nur das Datum.
-- **Übergabe.** Je Nachricht ein Upload an den Kern, dann die Operation `import` von `mail` mit Postfach, Ordner, Eingangszeit und Markierungen.
-- **Schlüssel.** Upload und Import tragen einen Idempotenzschlüssel aus Verbindung, Postfach, Ordner, UIDVALIDITY und UID. Eine Wiederholung erzeugt kein zweites Objekt.
+- **Übergabe.** Je Nachricht ein Upload an den Kern, mit einem eigenen Upload-Token, das die Drohne holt und erneuert, dann die Operation `import` von `mail` mit Postfach, Ordner, Eingangszeit und Markierungen.
+- **Schlüssel.** Der Import trägt einen Idempotenzschlüssel aus Verbindung, Postfach, Ordner, UIDVALIDITY und UID. Eine Wiederholung erzeugt kein zweites Objekt.
 - **Dubletten.** Weist `mail` eine Nachricht als Dublette ab, gilt sie als erledigt.
-- **Große Nachrichten.** Nachrichten über 16 MiB holt die Drohne nicht. Ebenso überspringt sie, was `mail` mit `mail.too_large` oder `mail.too_many_parts` abweist. Im Log stehen Ordner, UID und Grund, kein Betreff.
+- **Große Nachrichten.** Nachrichten über 16 MiB holt die Drohne nicht. Ebenso überspringt sie, was `mail` mit `mail.too_large`, `mail.bad_params` oder `module.content_too_large` abweist. Im Log stehen Ordner, UID und Grund, kein Betreff.
 - **Voraussetzung.** Geholt wird nur, wenn die Verbindung `verbunden` ist, der Zähler der Anmeldung zum Eintrag passt und das Postfach bei `mail` bekannt ist.
 
 ### Zeitscheiben
@@ -276,8 +291,8 @@ Die Drohne spricht `work` beim Holen nur mit diesen Befehlen an: `LIST`, `EXAMIN
 - **Neue Nachrichten zuerst.** Je Ordner kommen zuerst neue UIDs, dann fällige Wiederholungen. Eine dauerhaft abgewiesene Nachricht hält neue nicht auf.
 - **Abgewiesene Nachricht.** Sie bleibt im Stand und wird mit wachsendem Abstand erneut versucht: nach 1 Stunde, nach 4 Stunden, danach täglich. Sie wird nie von selbst aufgegeben. Lehnt der Mailserver eine einzelne Nachricht ab (`NO`/`BAD`, kein Inhalt), gilt dasselbe. Bricht die Leitung dreimal beim Holen derselben Nachricht ab, gilt sie ebenso als abgewiesen (`imap.line`). Solange eine offen ist, meldet die Drohne `importState = fehler` mit `import/pz.import_refused`. Die Kennung steht einmal im Log („abgewiesen, später erneut“). Eine Wiederholung lädt die Nachricht neu hoch, mit neuen Schlüsseln.
 - **Fünf gleiche Fehler in Folge** bei neuen Nachrichten beenden den Durchgang: Die Ursache ist dann nicht die Nachricht. Die Drohne meldet `importState = fehler`. Der nächste Versuch kommt nach 60 Minuten.
-- **Fehlende Rechte oder fehlendes Postfach** (`rights.denied`, `object.not_found`, Antwort 401 oder 403 des Kerns) halten das Holen der Verbindung ebenso für 60 Minuten an.
-- **Netz oder Kern kurz weg** (Zeitüberschreitung, Antworten 429 und 5xx, Fehler von IMAP): Die Scheibe endet, nichts wird gebucht. Nach 5 Minuten geht es weiter. Der gemeldete Zustand ändert sich nicht.
+- **Fehlende Rechte, ein fehlendes Postfach oder eines, das keine Mails annimmt** (`rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`, Antwort 401 oder 403 des Kerns) halten das Holen der Verbindung ebenso für 60 Minuten an.
+- **Netz oder Kern kurz weg** (Zeitüberschreitung, Antworten 429 und 5xx, kein Platz für Uploads wie `upload.staging_full` oder `ticket.too_many`, ein pausiertes Postfach (`dms.channel_paused`), Fehler von IMAP): Die Scheibe endet, nichts wird gebucht. Nach 5 Minuten geht es weiter. Der gemeldete Zustand ändert sich nicht.
 - **Ein Ordner lässt sich nicht öffnen oder durchsuchen:** Die Drohne lässt ihn in diesem Durchgang aus und schreibt eine Zeile ins Log.
 - **Gelöschte Nachricht.** Eine Nachricht, die zwischen Suche und Abruf verschwindet, gilt als erledigt.
 
@@ -394,7 +409,8 @@ Die Werte haben die Form `{"class":…,"code":…}`. Die Anmeldung endet als `ab
 | `import/pz.import_folder` | bleibt `verbunden` | Ein Ordner ließ sich nicht öffnen oder durchsuchen. Das Log nennt ihn. |
 | `import/pz.no_import_since` | bleibt `verbunden` | Die Verbindung hat kein gültiges `importSince`; es wird nichts geholt. |
 | `import/pz.mailbox_differs` | bleibt `verbunden` | Das Postfach im Kern ist ein anderes als das der Drohne. Es wird nichts geholt. |
-| `import/rights.denied`, `import/object.not_found`, `import/pz.import_stopped` | bleibt `verbunden` | Dem Drohnenkonto fehlt das Recht bei `mail`, oder das Postfach fehlt. Das Holen ruht 60 Minuten. Profil `mail:importer` und das Postfach prüfen. |
+| `import/rights.denied`, `import/object.not_found`, `import/pz.import_stopped` | bleibt `verbunden` | Dem Drohnenkonto fehlt das Recht bei `mail`, oder das Postfach fehlt. Das Holen ruht 60 Minuten. Profil `mail:fetcher` (ohne Raum) und das Postfach prüfen. |
+| `import/dms.channel_retired`, `import/mail.…` | bleibt `verbunden` | Das Postfach nimmt keine Mails an. Das Holen ruht 60 Minuten; keine Nachricht wird übersprungen. |
 | `import/pz.import` | bleibt `verbunden` | Ersatz für eine Kennung von `mail`, die leer oder unbrauchbar war; sonst zeigt die Drohne die Kennung von `mail` selbst. |
 | `import/pz.import_same_failure` | bleibt `verbunden` | Fünf neue Nachrichten in Folge scheiterten mit derselben Kennung. Das Holen ruht 60 Minuten. Die Kennung steht im Log. |
 

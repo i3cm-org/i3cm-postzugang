@@ -1,6 +1,6 @@
 #!/bin/sh
 # Einmalig je Mandant: Geheimnisse ablegen. Aufruf: sh einrichten.sh PFAD_ZUM_TOKEN_DER_DROHNE
-# Das Token der Drohne (Konto mit Profil postzugang:signer, mail:depositor und mail:importer) wird kopiert, nicht
+# Das Token der Drohne (Konto mit Profil postzugang:signer, mail:fetcher und mail-imap-proposal:depositor) wird kopiert, nicht
 # ausgegeben. Das Secret der Ablage entsteht hier aus /dev/urandom und verlässt den Host nie.
 set -eu
 [ $# -eq 1 ] && [ -s "$1" ] || { echo "Aufruf: sh einrichten.sh PFAD_ZUM_TOKEN_DER_DROHNE"; exit 1; }

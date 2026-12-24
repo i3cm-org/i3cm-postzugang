@@ -11,6 +11,7 @@
 
 use crate::deposit::{self, Kern, Opened, Opener, Refusal};
 use crate::fetch;
+use crate::gate::{self, Gate};
 use crate::imap;
 use crate::store::{Entry, Store};
 use crate::tool::{self, Tool};
@@ -61,6 +62,8 @@ pub struct Tenant {
     /// Leerlauf, nach dem der Arbeitsprozess endet; `None`: nie
     pub idle: Option<Duration>,
     pub tenant_name: String,
+    /// Deposit drafts (`PZ_DEPOSIT`)
+    pub deposit: bool,
     signin_busy: AtomicBool,
     fetch: Mutex<FetchCtl>,
 }
@@ -329,6 +332,27 @@ pub fn notice(address: &str, f: &NoticeFacts, when: u64) -> Vec<u8> {
     .into_bytes()
 }
 
+/// What the loop keeps from one cycle to the next.
+struct Cycle {
+    last_reconcile: Option<Instant>,
+    backoff: deposit::Backoff,
+    gate: Gate,
+    check_at: Instant,
+    failed: u32,
+}
+
+impl Cycle {
+    fn new() -> Cycle {
+        Cycle {
+            last_reconcile: None,
+            backoff: deposit::new_backoff(),
+            gate: Gate::Unknown("not checked yet".into()),
+            check_at: Instant::now(),
+            failed: 0,
+        }
+    }
+}
+
 impl Tenant {
     pub fn new(
         k: Kern,
@@ -337,6 +361,7 @@ impl Tenant {
         store: Store,
         idle: Option<Duration>,
         tenant_name: String,
+        deposit: bool,
     ) -> Tenant {
         Tenant {
             k,
@@ -356,6 +381,7 @@ impl Tenant {
             }),
             idle,
             tenant_name,
+            deposit,
             signin_busy: AtomicBool::new(false),
             fetch: Mutex::new(FetchCtl::default()),
         }
@@ -801,12 +827,29 @@ impl Tenant {
             {
                 continue;
             }
-            let r = self.k.op_in(
-                "mail",
-                "createConnectionMailbox",
-                json!({"connection": c}),
-                None,
-            );
+            let create = || {
+                self.k.op_in(
+                    "mail",
+                    "createConnectionMailbox",
+                    json!({"connection": c}),
+                    None,
+                )
+            };
+            let mut r = create();
+            // someone changed the mailbox at the same moment: the next call finds what they made
+            for _ in 0..2 {
+                if !r.as_ref().is_err_and(|e| e.ends_with(": version.changed")) {
+                    break;
+                }
+                r = create();
+            }
+            if r.as_ref().is_ok_and(|v| {
+                v.get("result").unwrap_or(v).get("stockPending") == Some(&json!(true))
+            }) {
+                log.push(format!(
+                    "connection {c}: took over an existing mailbox; its earlier mails stay in their room until an administrator runs mail:prepareStock"
+                ));
+            }
             let id = r.as_ref().ok().and_then(|v| {
                 v.get("result")
                     .unwrap_or(v)
@@ -1017,6 +1060,10 @@ impl Tenant {
             ("fehler", Some(code), FETCH_AFTER_ERROR)
         } else if let Some(why) = &p.infra {
             log.push(format!("Holen {c}: später: {why}"));
+            // somebody paused the mailbox: no failure, nothing to report
+            if why == fetch::PAUSED {
+                return FETCH_IDLE;
+            }
             // hält es über eine Stunde an, erfährt es der Kern
             let since = *self
                 .fetch
@@ -1623,25 +1670,79 @@ impl Tenant {
         self.end_stale_signins(log);
     }
 
+    /// One check of the profiles. False when the kernel did not answer: what held before goes on.
+    fn check(&self, gate: &mut Gate, failed: &mut u32, log: &mut Vec<String>) -> bool {
+        let answer = fetch::kern_error(self.k.req("GET", "/v1/drones/me").call());
+        let seen = gate::decide(answer, self.deposit);
+        match &seen {
+            Gate::Unknown(e) => {
+                log.push(format!("check of the profiles: {e}"));
+                return false;
+            }
+            Gate::Ready => {
+                if *gate != Gate::Ready {
+                    log.push("all profiles are there, working".into());
+                }
+                *failed = 0;
+            }
+            Gate::Halted { why, .. } => {
+                log.push(format!("halted: {why}"));
+                *failed += 1;
+                if *gate == Gate::Ready {
+                    let _ = self.signin.stop();
+                }
+                // also when an earlier attempt did not bring the tokens back
+                let mut w = self.w.lock().unwrap_or_else(|p| p.into_inner());
+                if let Err(e) = self.stop_work(&mut w, false) {
+                    log.push(format!("halted: {e}"));
+                }
+            }
+        }
+        *gate = seen;
+        true
+    }
+
+    /// One cycle: the check of the profiles when it is due, then the work it allows.
+    fn cycle(self: &Arc<Self>, c: &mut Cycle, poll: Duration, log: &mut Vec<String>) {
+        if Instant::now() >= c.check_at {
+            let seen = self.check(&mut c.gate, &mut c.failed, log);
+            let next = if seen {
+                gate::next_check(c.failed)
+            } else {
+                poll
+            };
+            c.check_at = Instant::now() + next;
+        }
+        match &c.gate {
+            Gate::Ready => {}
+            Gate::Halted { forget: true, .. } => return self.forget_pending(log),
+            Gate::Halted { .. } | Gate::Unknown(_) => return,
+        }
+        self.forget_pending(log);
+        self.start_signin(log);
+        if self.deposit {
+            deposit::round(self.as_ref(), &self.k, &mut c.backoff, log);
+        }
+        self.ensure_mailboxes(log);
+        self.fetch_round(log);
+        self.housekeeping(log);
+        if c.last_reconcile
+            .is_none_or(|t| t.elapsed() >= RECONCILE_EVERY)
+        {
+            match self.reconcile(log) {
+                Ok(()) => c.last_reconcile = Some(Instant::now()),
+                Err(e) => log.push(format!("Abgleich abgebrochen, nichts gelöscht: {e}")),
+            }
+        }
+    }
+
     pub fn run(self: Arc<Self>, poll: Duration) {
         let mut log = Vec::new();
         self.startup(&mut log);
-        let mut last_reconcile: Option<Instant> = None;
-        let mut backoff = deposit::new_backoff();
+        let mut c = Cycle::new();
         loop {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                self.forget_pending(&mut log);
-                self.start_signin(&mut log);
-                deposit::round(self.as_ref(), &self.k, &mut backoff, &mut log);
-                self.ensure_mailboxes(&mut log);
-                self.fetch_round(&mut log);
-                self.housekeeping(&mut log);
-                if last_reconcile.is_none_or(|t| t.elapsed() >= RECONCILE_EVERY) {
-                    match self.reconcile(&mut log) {
-                        Ok(()) => last_reconcile = Some(Instant::now()),
-                        Err(e) => log.push(format!("Abgleich abgebrochen, nichts gelöscht: {e}")),
-                    }
-                }
+                self.cycle(&mut c, poll, &mut log)
             }));
             if r.is_err() {
                 log.push("Umlauf abgebrochen (Panic)".into());
@@ -1744,6 +1845,92 @@ mod tests {
 
     fn target() -> Value {
         json!({"access": "davmail", "connection": "c1", "generation": 2, "address": "anna@firma.de", "account": "Anna@Firma.de", "owner": "acc-anna"})
+    }
+
+    /// The kernel and both runners in one small server; notes every call.
+    fn fake_kernel(profiles: Arc<Mutex<Vec<&'static str>>>) -> (String, Arc<Mutex<Vec<String>>>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let calls: Arc<Mutex<Vec<String>>> = Default::default();
+        let seen = calls.clone();
+        std::thread::spawn(move || {
+            for r in server.incoming_requests() {
+                let path = r.url().split('?').next().unwrap_or("").to_string();
+                let answer = match path.as_str() {
+                    "/v1/drones/me" => json!({ "profiles": *profiles.lock().unwrap() }),
+                    "/health" => json!({"ok": true, "busy": false}),
+                    "/v1/locks" => json!({"lock": null, "objects": []}),
+                    p if p.starts_with("/v1/types/") => json!([]),
+                    _ => json!({}),
+                };
+                seen.lock().unwrap().push(format!("{} {path}", r.method()));
+                let _ = r.respond(tiny_http::Response::from_string(answer.to_string()));
+            }
+        });
+        (base, calls)
+    }
+
+    #[test]
+    fn halted_does_no_work_and_goes_on_without_a_restart() {
+        let profiles = Arc::new(Mutex::new(vec![gate::SIGNER, gate::DEPOSITOR]));
+        let (base, calls) = fake_kernel(profiles.clone());
+        let tool = |name| Tool {
+            name,
+            runner: base.clone(),
+            imap: "127.0.0.1:1".into(),
+            workdir: "/work/pz".into(),
+            davmail: "/davmail/entrypoint.sh".into(),
+        };
+        let dir = std::env::temp_dir().join(format!("pz-halt-{}", crate::random_hex(8)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store =
+            Store::open_with(dir.join("store").to_str().unwrap(), &[7u8; 48], None, true).unwrap();
+        let t = Arc::new(Tenant::new(
+            Kern::new(base.clone(), "account".into()),
+            tool("signin"),
+            tool("work"),
+            store,
+            None,
+            "demo".into(),
+            true,
+        ));
+        let mut c = Cycle::new();
+        let mut log = Vec::new();
+        let mut cycle = |c: &mut Cycle| {
+            calls.lock().unwrap().clear();
+            c.check_at = Instant::now();
+            t.cycle(c, Duration::from_secs(1), &mut log);
+            let kernel: Vec<String> = calls
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|p| p.contains(" /v1/"))
+                .cloned()
+                .collect();
+            kernel
+        };
+        let lists = "GET /v1/types/postzugang:Connection/objects";
+
+        // without the fetcher: the check and the list of connections to forget, nothing else
+        assert_eq!(cycle(&mut c), ["GET /v1/drones/me", lists]);
+        // without the signer not even that
+        *profiles.lock().unwrap() = vec![gate::FETCHER, gate::DEPOSITOR];
+        assert_eq!(cycle(&mut c), ["GET /v1/drones/me"]);
+        assert_eq!(c.failed, 2);
+        // complete: it works
+        *profiles.lock().unwrap() = vec![gate::SIGNER, gate::FETCHER, gate::DEPOSITOR];
+        let k = cycle(&mut c);
+        assert!(k.iter().any(|p| p == "POST /v1/locks"), "{k:?}");
+        assert!(
+            k.iter()
+                .any(|p| p == "GET /v1/types/postzugang:SignIn/objects"),
+            "{k:?}"
+        );
+        assert_eq!((c.failed, &c.gate), (0, &Gate::Ready));
+        // taken away again: halted
+        *profiles.lock().unwrap() = vec![gate::SIGNER, gate::FETCHER];
+        assert_eq!(cycle(&mut c), ["GET /v1/drones/me", lists]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

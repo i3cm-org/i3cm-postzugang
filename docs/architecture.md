@@ -54,10 +54,10 @@ flowchart LR
 - **Tokens only at the drone.** The store is encrypted with a key derived from a secret that only the drone reads. In the tools tokens exist only in memory and on a tmpfs while DavMail runs.
 - **The runner has no authentication.** Its protection is the network: one stack per tenant, no published port, no address of the host in the tool network, no way out except through `ausgang`. See [Networks](operator/README.md#networks).
 - **Writing only through operations.** A hook of the module refuses every direct write to its objects, for every identity except the module's own carrier.
-- **The kernel decides rights.** The drone cannot see rooms and relies on the kernel and on `mail` for who may connect, read and confirm.
+- **The kernel decides rights.** The drone does not judge rights and relies on the kernel and on `mail` for who may connect, read and confirm.
 - **Drone to kernel without TLS.** This path must stay inside the host or an internal network.
 
-## Planned
+## Rights and the way module
 
-- **Rights per room (kernel 0.12).** Profiles can be assigned at a single room. `connector` and the read profile of `mail` then apply per room, and the mailbox at `mail` lives under the room of the connection. See [Transition](tenant-admin/README.md#transition-before-and-from-kernel-012).
-- **Deposit through a path module (kernel 0.12).** The flow of a deposit stays in `mail`; a separate module for the IMAP path brings the workspace, the profile and the filter for orders that go through Postzugang. The drone will check at start that this module is active and its profile is enough, and will not fall back silently to the current path.
+- **Rights per room.** `connector` and the read profile of `mail` are assigned at a room; the mailbox at `mail` lives under the room of the connection. See [Rights per room](tenant-admin/README.md#rights-per-room).
+- **Deposits through a way module.** The flow of a deposit stays in `mail`; the module `mail-imap-proposal` brings the profile and the lists for the drone that deposits. The drone checks its profiles before and during work and never falls back silently. See [decision 0010](decisions/0010-deposit-through-a-path-module.md).

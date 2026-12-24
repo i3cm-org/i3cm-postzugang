@@ -1,23 +1,17 @@
 # 0010 — Deposits through a separate path module, without silent fallback
 
-- Status: planned
+- Status: accepted
 - Date: 2026-12-06
 
 ## Context
 
-Depositing drafts is a flow of `mail`. Postzugang is one path among others to a mailbox. With kernel 0.12 the parts of a path move out of `mail`.
+Depositing drafts is a flow of `mail`. Postzugang is one path among others to a mailbox. The parts of a path therefore live outside `mail`, in a way module.
 
 ## Decision
 
-1. The flow of a deposit stays in `mail`. A separate module for the IMAP path brings the workspace, the profile and the filter for the orders that go through Postzugang.
-2. At start the drone checks which module offers the deposit and whether its profile is enough. If something is missing, depositing does not start and the drone says what to do.
-3. The drone never falls back silently to the earlier path. A transition with both paths is only an explicit setting that the log names at start.
-
-## Open
-
-- Whether the path module can steer deposit orders into its own room (a placement rule or a filter hook on deposits of `mail`) is not yet proven; the safe fallback keeps the workspaces in `mail`.
-- Not built: a field naming the path of each deposit, and rights of the path module's profile on deposits of `mail`.
-- Point 3 (no silent fallback) is the design intent; it is not built yet.
+1. The flow of a deposit stays in `mail`. A separate module for the IMAP path (`mail-imap-proposal`) brings the profile and the lists for the orders that go through Postzugang. The work room stays in `mail`, which puts the orders there.
+2. Before and during work the drone checks whether its account holds the profile. If it is missing, the drone halts and says what to do.
+3. The drone never falls back silently to the earlier path. Working without deposits is only an explicit setting (`PZ_DEPOSIT=off`) that the log names at start.
 
 ## Alternatives considered
 
@@ -25,4 +19,4 @@ Depositing drafts is a flow of `mail`. Postzugang is one path among others to a 
 
 ## Consequences
 
-Upgrading to kernel 0.12 needs the path module to be active and the drone account to carry its profile.
+Upgrading to version 0.3.0 needs the path module to be active and the drone account to carry its profile.

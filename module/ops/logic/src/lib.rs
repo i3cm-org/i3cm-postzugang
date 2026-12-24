@@ -23,6 +23,11 @@ pub const ROOM: &str = "base:Room";
 pub const PERSON_ACCOUNT: &str = "base:PersonAccount";
 pub const ACCOUNT: &str = "base:Account";
 pub const DRONE_ACCOUNT: &str = "base:DroneAccount";
+pub const ASSIGNMENT: &str = "base:Assignment";
+/// Marks the rooms and carriers a module declares.
+pub const REGISTERED: &str = "base:Registered";
+/// The profile a person holds at the own room; only `sync_owner` assigns it.
+pub const OWNER_PROFILE: &str = "postzugang:owner";
 pub const MODULE_ROOM: &str = "postzugang";
 pub const SETTINGS: &str = "settings";
 
@@ -38,13 +43,16 @@ pub const MAX_PENDING_MINUTES: i64 = 30;
 pub const KEEP_ENDED_DAYS: i64 = 30;
 /// Sign-ins deleted per run; the whole run has to fit the time limit of an operation.
 pub const DELETE_PER_RUN: usize = 50;
+/// Objects one section of `setup` works on; each section is an order of its own.
+pub const SETUP_PER_SECTION: usize = 50;
 /// Days a connection must have been `trennen` or `entfernen` before `forceRemove`.
 pub const FORCE_REMOVE_DAYS: i64 = 7;
 /// Code kinds and the link the view shows for them; nothing else is accepted.
 pub const CODE_KINDS: &[&str] = &["ms-devicelogin"];
 
 /// What the operations need from the kernel. `get`, `may` and `me` act in the caller's identity;
-/// the `_as_system` functions act as the carrier `system`.
+/// the `_as_system` functions act as the carrier `system`, `order_as_assigner` as the carrier
+/// `assigner`, the only one that may assign a profile.
 pub trait Host {
     fn me(&self) -> Result<String, String>;
     fn is_system(&self) -> Result<bool, String>;
@@ -54,6 +62,7 @@ pub trait Host {
     fn query_as_system(&self, type_: &str, filter: &Value) -> Result<Value, String>;
     fn ends_as_system(&self, id: &str, end: &str) -> Result<Vec<String>, String>;
     fn order_as_system(&self, ops: &Value) -> Result<Value, String>;
+    fn order_as_assigner(&self, ops: &Value) -> Result<Value, String>;
     fn now(&self) -> DateTime<Utc>;
 }
 
@@ -351,15 +360,93 @@ fn space_room(host: &dyn Host, me: &str, ops: &mut Vec<Value>) -> Result<String,
         None => {
             let parent = module_room(host)?;
             ops.push(json!({ "op": "create", "ref": "r", "room": parent, "types": { ROOM: { "name": "Postzugang" } } }));
-            ops.push(
-                json!({ "op": "link", "reference": "base:Room.parent", "from": "r", "to": parent }),
-            );
             ops.push(json!({ "op": "create", "ref": "s", "room": "r", "types": { SPACE: {} } }));
             ops.push(json!({ "op": "link", "reference": "postzugang:Space.owner", "from": "s", "to": me }));
             ops.push(json!({ "op": "link", "reference": "postzugang:Space.room", "from": "s", "to": "r" }));
             Ok("r".into())
         }
     }
+}
+
+/// The rooms an object lies in, as the kernel's view lists them.
+fn rooms_of(view: &Value) -> Vec<&str> {
+    view.get("rooms")
+        .and_then(Value::as_array)
+        .map(|a| a.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default()
+}
+
+/// What `sync_owner` found or did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OwnerSync {
+    Created,
+    Present,
+    /// the space has no owner or no room, or the account is deactivated
+    Skipped,
+}
+
+/// Lets the owner of a space read what lies in its room: assigns `postzugang:owner` at the room,
+/// once. The only place that writes an assignment; it never ends or changes one. `local` names the
+/// assignment in the open order: the kernel keeps such names across the orders of an operation.
+fn sync_owner(host: &dyn Host, space: &str, local: &str) -> Result<OwnerSync, String> {
+    let v = host.get_as_system(space)?;
+    let (Some(owner), Some(room)) = (reference(&v, "owner"), reference(&v, "room")) else {
+        return Ok(OwnerSync::Skipped);
+    };
+    let account = host.get_as_system(&owner)?;
+    if part(&account, ACCOUNT)
+        .and_then(|p| p.get("deactivated"))
+        .and_then(Value::as_bool)
+        == Some(true)
+    {
+        return Ok(OwnerSync::Skipped);
+    }
+    // the carrier reads assignments below the module's room only, so this list is short
+    for id in host.ends_as_system(&owner, "assignments")? {
+        let a = host.get_as_system(&id)?;
+        // one limited by a mask or to the rooms the profile names is not the one meant here
+        if attr(&a, ASSIGNMENT, "profile").as_deref() == Some(OWNER_PROFILE)
+            && attr(&a, ASSIGNMENT, "mask").is_none_or(|m| m.is_empty())
+            && rooms_of(&a).contains(&room.as_str())
+        {
+            return Ok(OwnerSync::Present);
+        }
+    }
+    host.order_as_assigner(&json!([
+        { "op": "create", "ref": local, "room": room, "types": { ASSIGNMENT: { "profile": OWNER_PROFILE } } },
+        { "op": "link", "reference": "base:Assignment.holder", "from": local, "to": owner },
+    ]))?;
+    Ok(OwnerSync::Created)
+}
+
+/// The caller's own space after a sign-in was made; its owner has to be able to read the code.
+fn sync_own_space(host: &dyn Host, me: &str) -> Result<(), String> {
+    if let Some(space) = host
+        .ends_as_system(me, "postzugangSpace")?
+        .into_iter()
+        .next()
+    {
+        sync_owner(host, &space, "assignment")?;
+    }
+    Ok(())
+}
+
+/// A connection does not go into a room a module declares, nor into the own room of someone else.
+fn check_target_room(host: &dyn Host, me: &str, room: &str) -> Result<(), String> {
+    let view = host.get_as_system(room)?;
+    let foreign = match reference(&view, "roomSpace") {
+        Some(space) => reference(&host.get_as_system(&space)?, "owner").as_deref() != Some(me),
+        None => false,
+    };
+    if foreign || part(&view, REGISTERED).is_some() {
+        return Err(error_status(
+            "pz.bad_room",
+            "a connection cannot lie in this room",
+            json!({ "room": room, "hint": "choose a working room, not the room of a module or of another person" }),
+            422,
+        ));
+    }
+    Ok(())
 }
 
 /// At most a few sign-ins per person and hour; and a drone must be named.
@@ -455,6 +542,7 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
             403,
         ));
     }
+    check_target_room(host, &me, room)?;
     sign_in_allowed(host, &me)?;
     let mut ops: Vec<Value> = Vec::new();
     let mut seen: Vec<Value> = Vec::new();
@@ -487,6 +575,7 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
     );
     sign_in_ops(host, &me, "c", &mut ops)?;
     let done = host.order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>()))?;
+    sync_own_space(host, &me)?;
     Ok(
         json!({ "connection": done.get("c").cloned().unwrap_or(Value::Null), "signIn": done.get("si").cloned().unwrap_or(Value::Null) }),
     )
@@ -523,6 +612,7 @@ pub fn sign_in(host: &dyn Host, params: &Value) -> Result<Value, String> {
     ];
     sign_in_ops(host, &me, &id, &mut ops)?;
     let done = host.order_as_system(&guarded(ops, &[&v]))?;
+    sync_own_space(host, &me)?;
     Ok(json!({ "connection": id, "signIn": done.get("si").cloned().unwrap_or(Value::Null) }))
 }
 
@@ -1121,36 +1211,57 @@ fn system_only(host: &dyn Host) -> Result<(), String> {
     }
 }
 
-/// Lifecycle `activate` and `upgrade`: makes the settings object once (found by `purpose`).
-pub fn setup(host: &dyn Host, _params: &Value) -> Result<Value, String> {
+/// Lifecycle `activate` and `upgrade`, in sections that may each run twice: gives connections from
+/// before fetching their `importSince` (only mails from the update on), lets the owner of every
+/// space read it (`sync_owner`), and makes the settings object once (found by `purpose`). Answers
+/// `{more, state}` until it is through, then `{config, created, skipped}`: the assignments made and
+/// the spaces left out.
+pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
     system_only(host)?;
-    // Bestand von vor dem Holen: nur Mails ab dem Update
+    let state = params.get("state").cloned().unwrap_or(Value::Null);
+    let spaces = state.get("phase").and_then(Value::as_str) == Some("spaces");
+    let count = |k: &str| state.get(k).and_then(Value::as_u64).unwrap_or(0);
+    let (mut created, mut skipped) = (count("created"), count("skipped"));
+
+    let mut filter = json!({ "limit": SETUP_PER_SECTION });
+    if let Some(after) = state.get("after").and_then(Value::as_str) {
+        filter["after"] = json!(after);
+    }
+    let page = host.query_as_system(if spaces { SPACE } else { CONNECTION }, &filter)?;
     let now = ts(host.now());
-    let mut after: Option<String> = None;
-    for _ in 0..100 {
-        let mut filter = json!({ "limit": 200 });
-        if let Some(a) = &after {
-            filter["after"] = json!(a);
-        }
-        let page = host.query_as_system(CONNECTION, &filter)?;
-        for id in ids(&page) {
-            let v = host.get_as_system(&id)?;
-            if attr(&v, CONNECTION, "importSince").is_none() {
-                host.order_as_system(&json!([{ "op": "update", "id": id, "types": { CONNECTION: { "importSince": now, "importState": "aus" } } }]))?;
+    for (i, id) in ids(&page).into_iter().enumerate() {
+        if spaces {
+            match sync_owner(host, &id, &format!("assignment{i}"))? {
+                OwnerSync::Created => created += 1,
+                OwnerSync::Skipped => skipped += 1,
+                OwnerSync::Present => {}
             }
-        }
-        after = page.get("next").and_then(Value::as_str).map(String::from);
-        if after.is_none() {
-            break;
+        } else if attr(&host.get_as_system(&id)?, CONNECTION, "importSince").is_none() {
+            host.order_as_system(&json!([{ "op": "update", "id": id, "types": { CONNECTION: { "importSince": now, "importState": "aus" } } }]))?;
         }
     }
+    let next = page.get("next").and_then(Value::as_str);
+    if next.is_some() || !spaces {
+        let phase = if spaces || next.is_none() {
+            "spaces"
+        } else {
+            "connections"
+        };
+        return Ok(
+            json!({ "more": true, "state": { "phase": phase, "after": next, "created": created, "skipped": skipped } }),
+        );
+    }
+
     let found = ids(&host.query_as_system(CONFIG, &json!({ "equals": { "purpose": SETTINGS } }))?);
-    if let Some(id) = found.into_iter().next() {
-        return Ok(json!({ "config": id }));
-    }
-    let room = module_room(host)?;
-    let done = host.order_as_system(&json!([{ "op": "create", "ref": "cfg", "room": room, "types": { CONFIG: { "purpose": SETTINGS } } }]))?;
-    Ok(json!({ "config": done.get("cfg") }))
+    let config = match found.into_iter().next() {
+        Some(id) => json!(id),
+        None => {
+            let room = module_room(host)?;
+            let done = host.order_as_system(&json!([{ "op": "create", "ref": "cfg", "room": room, "types": { CONFIG: { "purpose": SETTINGS } } }]))?;
+            done.get("cfg").cloned().unwrap_or(Value::Null)
+        }
+    };
+    Ok(json!({ "config": config, "created": created, "skipped": skipped }))
 }
 
 /// Schedule `expireSignIns`: ends sign-ins whose code ran out more than 5 minutes ago, and those

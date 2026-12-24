@@ -27,6 +27,7 @@ This repository holds the `postzugang` module (types, operations, user interface
 ## Contents
 
 - `module/` — the module: declarative part (`i3cm/`) and operation code (`ops/`, WebAssembly).
+- `ways/mail-imap-proposal/` — the way module for the drone that deposits drafts.
 - `src/` — the drone.
 - `deploy/` — container definitions for the drone.
 - [`docs/`](docs/README.md) — documentation: architecture, decisions, guides for people, tenant administrators and operators, developer reference.

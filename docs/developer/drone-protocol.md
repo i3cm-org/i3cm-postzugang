@@ -18,7 +18,10 @@ the runners. Errors of the kernel reach the drone's log only as status and `erro
 | `GET /v1/types/{type}/objects?where=…&limit=…&after=…` | Lists of ids: open sign-ins, connections to forget, all connections, mailboxes without drafts folder. |
 | `POST /v1/modules/postzugang/ops/{op}` | Reports to the module. |
 | `POST /v1/modules/mail/ops/{op}` | Calls to `mail`. Deposit calls carry the header `I3cm-Lock`. |
-| `POST /v1/uploads?single=1` | Upload of a fetched message, with `Idempotency-Key`. |
+| `GET /v1/drones/me` | The profiles of the account, before the first cycle and every 10 minutes. |
+| `POST /v1/upload-tokens` | A token for uploads and the upload address. Of the address only the path is used; the host stays `PZ_KERN`. |
+| `POST /upload/{tenant}?single=1` | Upload of a fetched message, with `Authorization: Upload <token>`; answers a ticket. |
+| `POST /v1/tickets/release` | Gives up a ticket that no import took. |
 | `POST /v1/locks`, `DELETE /v1/locks/{id}` | Lock on one deposit order. |
 
 ## The cycle
@@ -30,6 +33,12 @@ At start the drone runs `startup` once:
 2. It stops `work` and `signin`.
 3. It lists sign-ins with `status in ('angefordert', 'code')` (at most 50) and ends each with
    `signInFailed {status: "abgelaufen", error: {class: "drone", code: "pz.drone_restarted"}}`.
+
+Before the first cycle and then every 10 minutes it checks its profiles (`postzugang:signer`,
+`mail:fetcher`, and `mail-imap-proposal:depositor` unless `PZ_DEPOSIT=off`). If one is missing, it does
+only step 1, and not even that without `signer`; see the
+[operator guide](../operator/README.md#the-check-of-the-profiles). It checks again after 1, 2, 5 and
+then every 10 minutes.
 
 Then it repeats a cycle every `PZ_POLL` seconds (default 15):
 
@@ -224,33 +233,38 @@ FLAGS BODY.PEEK[])`. New UIDs come first, then due retries.
 
 Per message:
 
-1. `POST /v1/uploads?single=1` with the raw bytes, `Idempotency-Key: <key>-o`.
+1. `POST /upload/{tenant}?single=1&mediaType=message/rfc822&sha256=<hex>` with the raw bytes. The
+   upload token is renewed after 30 minutes and once when the kernel refuses it. The drone keeps the
+   last ticket: if the answer to the import got lost, the repetition sends the same ticket and so the
+   same body.
 2. `POST /v1/modules/mail/ops/import`, `Idempotency-Key: <key>`:
 
 ```json
-{"mailbox": "<mail:Mailbox id>", "upload": "<upload id>", "folder": "INBOX/Projects", "flags": ["\\Seen"], "receivedAt": "2026-12-04T10:22:05+01:00"}
+{"mailbox": "<mail:Mailbox id>", "ticket": "<ticket>", "folder": "INBOX/Projects", "flags": ["\\Seen"], "receivedAt": "2026-12-04T10:22:05+01:00"}
 ```
 
 | Field | Content |
 |---|---|
 | `mailbox` | The mailbox of the entry. |
-| `upload` | Id of the upload. |
+| `ticket` | Ticket of the upload. |
 | `folder` | Decoded folder name with `/`. |
 | `flags` | The message's flags, without `\Recent`, only names of letters, digits and `\ $ _ - .`, at most 64 characters. |
 | `receivedAt` | INTERNALDATE as RFC 3339, if readable. |
 
 The key is the first 16 bytes, as hex, of
 `SHA-256("pz-import" \0 "v1" \0 connection \0 mailbox \0 folder \0 UIDVALIDITY \0 UID)`. A retry
-of a refused message appends `-r<tries>`: the earlier upload may have expired, and nothing was
-created on the failed attempt.
+of a refused message appends `-r<tries>`: the earlier ticket is given up, and nothing was created on
+the failed attempt. On `idempotency.conflict` (the key was used with another ticket: the drone lost its
+progress or its ticket) the drone asks once more at once, with the same ticket and the key
+`<key>-t<hash of the ticket>`; `mail` then says whether the message is there.
 
 | Answer of `mail` or the kernel | Counted as |
 |---|---|
 | success with `duplicateOf` set or `duplicate: true`; `mail.duplicate`; `integrity.not_unique` on `contentHash` | duplicate (done) |
-| success otherwise | imported |
-| `mail.too_large`, `mail.too_many_parts` | skipped (done) |
-| on the call `import`: `rights.denied`, `object.not_found`; on upload or `import`: `401`/`403` without a code or with `auth.*` | stop fetching this connection for 60 minutes |
-| `429`, `5xx`, network | end the slice, retry in the next cycle |
+| success otherwise, also with `cut: "pending"` | imported |
+| `mail.too_large`, `mail.bad_params`, `module.content_too_large` | skipped (done) |
+| on the call `import`: `rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`; on upload or `import`: `401`/`403` without a code or with `auth.*` | stop fetching this connection for 60 minutes |
+| `429`, `5xx`, network; `upload.too_many`, `upload.staging_full`, `upload.completing`, `ticket.too_many`, `idempotency.in_progress`; `dms.channel_paused` (never reported as an error) | end the slice, retry in the next cycle |
 | any other code, including a refused upload | refused: retry after 1 hour, 4 hours, then daily |
 
 Limits: per slice 50 messages, 64 MiB and 30 seconds, across all connections. Messages over
@@ -279,16 +293,18 @@ After each slice the drone reports `importState` (only when it changes), always 
 
 ### Deposit orders
 
-Each cycle the drone first finds drafts folders, then works one deposit order.
+Each cycle the drone first finds drafts folders, then works one deposit order. With `PZ_DEPOSIT=off` it
+does neither. The two lists and the profile come from the way module `mail-imap-proposal`; without it
+the drone halts instead of falling back.
 
-**Drafts folder.** For each mailbox in `@mail:mailboxesWithoutDraftsFolder` (backoff 1, 5, 15,
+**Drafts folder.** For each mailbox in `@mail-imap-proposal:mailboxesWithoutDraftsFolder` (backoff 1, 5, 15,
 then 60 minutes per mailbox after a failure), it opens the mailbox like a deposit target (without
 an order), takes `draftsFolder` of the mailbox if set, otherwise the one folder marked `\Drafts`,
 and reports `POST /v1/modules/mail/ops/draftsFolderFound {"mailbox", "name", "uidValidity"}`.
 
 **Order.**
 
-1. `POST /v1/locks {"filter": "@mail:readyToDepositImap", "limit": 1, "mode": "write", "ttl": 600}`.
+1. `POST /v1/locks {"filter": "@mail-imap-proposal:readyToDeposit", "limit": 1, "mode": "write", "ttl": 600}`.
    The answer gives `lock` and `objects`.
 2. `mail:depositJob {"id"}` with `I3cm-Lock: <lock>`. The order carries `target`, `eml` (base64),
    `fingerprint`, `depositId`, `confirmedBy`, `confirmedAt` and `mailbox`.
@@ -335,11 +351,6 @@ stays queued. The codes per class are listed in the
 A target with another `access` is a test access over plain IMAP: the server must be listed in
 `PZ_PLAIN_IMAP`, and the password comes from `PZ_CRED_<REF>` with `_SERVER` and `_ACCOUNT` bound to
 the target. It is not meant for operation.
-
-*Planned:* with kernel 0.12 the filter and the profile for deposit orders move from `mail` into a
-separate module for the IMAP path. The flow of a deposit stays in `mail`. The drone will check at
-start which module offers the deposit and whether its profile is enough, and will not fall back
-silently.
 
 ## Interface to the tools
 

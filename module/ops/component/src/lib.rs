@@ -11,6 +11,7 @@ struct Postzugang;
 struct Kernel<'a>(&'a Connection);
 
 const CARRIER: &str = "postzugang:system";
+const ASSIGNER: &str = "postzugang:assigner";
 
 fn parse(text: String) -> Result<Value, String> {
     serde_json::from_str(&text).map_err(|e| e.to_string())
@@ -26,7 +27,7 @@ impl postzugang_logic::Host for Kernel<'_> {
     }
 
     fn may(&self, id: &str, art: &str) -> Result<bool, String> {
-        self.0.may(id, art)
+        self.0.may(id, art, None)
     }
 
     fn rooms(&self) -> Result<Value, String> {
@@ -52,11 +53,12 @@ impl postzugang_logic::Host for Kernel<'_> {
         loop {
             let page: Vec<String> = serde_json::from_str(&sys.ends(id, end, offset, 500)?)
                 .map_err(|e| e.to_string())?;
-            let n = page.len();
-            out.extend(page);
-            if n < 500 || out.len() >= 5000 {
+            // a page may be short: the kernel leaves out what the carrier does not read
+            // (500 unreadable ones in a row would end the search too early)
+            if page.is_empty() || offset >= 20_000 {
                 break;
             }
+            out.extend(page);
             offset += 500;
         }
         Ok(out)
@@ -64,6 +66,10 @@ impl postzugang_logic::Host for Kernel<'_> {
 
     fn order_as_system(&self, ops: &Value) -> Result<Value, String> {
         parse(self.0.impersonate(CARRIER)?.order(&ops.to_string())?)
+    }
+
+    fn order_as_assigner(&self, ops: &Value) -> Result<Value, String> {
+        parse(self.0.impersonate(ASSIGNER)?.order(&ops.to_string())?)
     }
 
     fn now(&self) -> chrono::DateTime<chrono::Utc> {

@@ -156,18 +156,19 @@ minutes. The page `postzugang` holds the form for `connect`.
 | Room | Made by | Holds |
 |---|---|---|
 | `postzugang` | The kernel, as the module's room (`rooms` in `module.ts`) | The settings object. Parent of the persons' rooms. |
-| A person's room, a `base:Room` named `Postzugang` | `connect` or `signIn`, on the person's first call | One `postzugang:Space` and the person's sign-ins. Its parent is the room `postzugang`. |
-| Any room of the tenant | The person, chosen at `connect` | Connections. The kernel checks `create@postzugang:Connection` on it. |
+| A person's room, a `base:Room` named `Postzugang` | `connect` or `signIn`, on the person's first call | One `postzugang:Space`, the person's sign-ins and the assignment of `owner` to the person. It lies in the room `postzugang`. |
+| Any room of the tenant that no module declares and that is not the own room of another person | The person, chosen at `connect` | Connections. The kernel checks `create@postzugang:Connection` on it. |
 
 ## Profiles
 
 | Profile | For | Rights | Room |
 |---|---|---|---|
-| `owner` | People | `read` on `Space`, `Connection`, `SignIn`, when `_room.roomSpace.owner = %me` | `postzugang` |
-| `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `base:Room` | `root` |
+| `owner` | People, assigned by the module (`assign: "data"`) | `read` on `Space`, `Connection`, `SignIn` | that of the assignment: the person's own room |
+| `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `base:Room` | that of the assignment and below |
 | `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang` | `postzugang`, `root` |
-| `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root` | `postzugang`, `root` |
-| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read` on `base:Room`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
+| `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `create` on `mail:Mailbox` and `read` on `base:Room` in both | `postzugang`, `root` |
+| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
+| `granter` | The carrier `postzugang:assigner` (`selfService`) | `grant` on `base:Assignment`; `read` on `Space`, `Connection`, `SignIn` | `postzugang` |
 
 Short names stand for `postzugang:<Type>`.
 
@@ -183,14 +184,17 @@ What the rights mean in the operations:
   `forceRemove` (`may(config, "write@postzugang:Config")`). Tenant administrators (`base:admin`)
   count as well. The drone (`signer`) only reads `Config` and is therefore no administrator.
 
-`connector` holds in the whole tenant. *Planned:* from kernel 0.12 it is assigned at a single
-room.
+`owner` and `connector` name no room in their rights, so they act at the room of the assignment and
+below; assigned without a room they give nothing. No profile carries a condition. On `signer`,
+`create` is there because `mail:createConnectionMailbox` asks for it. `read` on `base:Room` is there because a view names only the rooms whose
+object the reader reads, and `mail` takes the room of the connection from the view of the drone.
 
 ## Carrier
 
 | Carrier | Profiles | Use |
 |---|---|---|
-| `system` (identity `postzugang:system`) | `keeper` | Every operation declares `impersonates: ["system"]`. The operations decide who may act, then read and write as the carrier. |
+| `system` (identity `postzugang:system`) | `keeper` | Every operation names it in `impersonates`. The operations decide who may act, then read and write as the carrier. |
+| `assigner` (identity `postzugang:assigner`) | `granter` | Creates the assignment of `owner`, in `connect`, `signIn` and `setup`. The kernel lets nobody hand on more than they hold; therefore it holds exactly the rights of `owner`. |
 
 ## Settings type
 

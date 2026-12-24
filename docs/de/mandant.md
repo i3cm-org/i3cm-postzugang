@@ -14,7 +14,9 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 ## Voraussetzungen
 
-- **Modul `mail`.** Das Modul `postzugang` setzt `base` und `mail` voraus. `mail` läuft auch ohne `postzugang`. `mail` muss die Operation `createConnectionMailbox` anbieten.
+- **Kern 0.12.8 oder neuer.**
+- **Modul `mail` 0.14.** Das Modul `postzugang` verlangt `base` und `mail`. Ab 0.15 fragt `mail` nach einem weiteren Recht der Drohne, bevor es das Postfach einer Verbindung anlegt; eine spätere Fassung von `postzugang` bringt es mit. `mail` läuft auch ohne `postzugang`.
+- **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
 - **Konten von Organisationen.** Jedes Postfach gehört zu einem Microsoft-365-Konto einer Organisation. Das Verzeichnis ist beliebig. Private Microsoft-Konten lehnt die Drohne ab.
 - **Unterstützte Adressen.** Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen).
 - **Zustimmung bei Microsoft.** Die Personen stimmen bei der Anmeldung der Anwendung DavMail zu. Je nach Einstellung des jeweiligen Microsoft-Verzeichnisses muss dessen Administration diese Zustimmung erlauben.
@@ -23,19 +25,22 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 ## Einrichtung
 
-1. **Modul aktivieren.** Aktivieren Sie `mail` und danach `postzugang`. Beim Aktivieren legt das Modul sein Einstellungsobjekt an (`postzugang:Config`).
-2. **Drohnenkonto anlegen.** Legen Sie ein Drohnenkonto an. Ordnen Sie ihm drei Profile zu:
+1. **Module aktivieren.** Aktivieren Sie `mail`, dann `mail-imap-proposal`, dann `postzugang`. Beim Aktivieren legt das Modul sein Einstellungsobjekt an (`postzugang:Config`).
+2. **Drohnenkonto anlegen.** Legen Sie ein Drohnenkonto an. Ordnen Sie ihm drei Profile zu, jedes **ohne Raum**:
    - `postzugang:signer`;
-   - `mail:depositor` für die Ablage von Entwürfen;
-   - `mail:importer` für das Holen der Mails.
+   - `mail:fetcher` für das Holen der Mails;
+   - `mail-imap-proposal:depositor` für die Ablage von Entwürfen (entfällt mit `PZ_DEPOSIT=off`).
+
+   Die Drohne prüft beim Start und alle 10 Minuten, ob ihr Konto diese Profile hat. Fehlt eines, arbeitet sie nicht und nennt es im Log. Es zählen nur Profile, die dem Konto selbst zugeordnet sind, nicht die einer Gruppe. Ist ein Profil stattdessen an einem einzelnen Raum zugeordnet, besteht es diese Prüfung, aber die Drohne findet nichts.
 
    Geben Sie das Token des Kontos nur dem Betreiber der Drohne.
 3. **Drohne benennen.** Rufen Sie als Verwaltung die Operation `setDrone` mit der ID des Drohnenkontos auf: `setDrone {"account": "<ID>"}`. Nur Meldungen dieses einen Kontos zählen. Ein zweites Konto mit `signer` meldet nichts.
-4. **Personen berechtigen.** Jede Person, die Postfächer verbinden soll, braucht drei Profile:
-   - `postzugang:connector`: Verbindungen anlegen, lesen und bedienen;
-   - `postzugang:owner`: die eigenen Anmeldungen und den Gerätecode lesen;
-   - das Leseprofil des Moduls `mail` für Postfächer (siehe die Dokumentation des Moduls `mail`). Vor Kern 0.12 trägt `mail` als Leser ein, wer die Verbindung angelegt hat.
-5. **Raum wählen.** Legen Sie fest, in welchem Raum welches Postfach liegt. Der Raum muss im Raumbaum hängen (mit einem übergeordneten Raum). Wer Rechte am Raum hat, liest die Mails jedes dort verbundenen Postfachs.
+4. **Personen berechtigen.** Jede Person, die Postfächer verbinden soll, braucht **an dem Raum**, in dem das Postfach liegen soll:
+   - `postzugang:connector`: Verbindungen in diesem Raum und darunter anlegen, lesen und bedienen;
+   - `mail:reader`: die geholten Mails lesen (siehe die Dokumentation des Moduls `mail`).
+
+   Ohne Raum zugeordnet gibt `connector` nichts. `postzugang:owner` ordnen Sie nicht zu: Das macht das Modul selbst.
+5. **Raum wählen.** Legen Sie fest, in welchem Raum welches Postfach liegt. Der Raum muss im Raumbaum hängen (mit einem übergeordneten Raum). Räume, die ein Modul mitbringt, und der eigene Raum einer anderen Person werden abgelehnt (`pz.bad_room`). Wer Rechte am Raum hat, liest die Mails jedes dort verbundenen Postfachs.
 
 Ohne benannte Drohne lehnen `connect` und `signIn` mit `pz.no_drone` ab.
 
@@ -50,49 +55,47 @@ Es gibt genau ein Einstellungsobjekt je Mandant.
 
 Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nach einem Tausch des Drohnenkontos.
 
-### Update von der Fassung 0.1.0
+### Update auf die Fassung 0.3.0
 
-Die Fassung 0.1.0 legte jede Verbindung im Raum der Person ab, die sie angelegt hat. Beim Update übernimmt das Modul vorhandene Verbindungen:
+Profile tragen keine Bedingungen mehr. Rechte wirken am Raum der Zuordnung. Gehen Sie diese Schritte gemeinsam mit dem Betreiber, in dieser Reihenfolge. Wird zugleich der Kern von einer Version vor 0.12 aktualisiert, lädt er die alte Fassung des Moduls nicht (`module.conditions_unsupported`); es geht nichts verloren, und nach Schritt 3 arbeitet das Modul wieder. Installieren Sie `mail` 0.14 vor den beiden Modulen aus diesem Repository, sonst lehnt der Kern sie ab (`profile.unknown_type`).
 
-- Sie bleiben im eigenen Raum der Person. Die Person liest sie dort weiter mit dem Profil `owner`.
+1. Drohne anhalten.
+2. `mail-imap-proposal` aktivieren, außer wenn keine Entwürfe abgelegt werden sollen.
+3. Modul aktualisieren. Es geht den Bestand in Abschnitten durch und ordnet `owner` jeder Person zu, die im Modul schon einen eigenen Raum hat. Verbindungen, Postfächer und Token bleiben, wie sie sind; niemand meldet sich neu an.
+4. Dem Drohnenkonto `mail:fetcher` und `mail-imap-proposal:depositor` ohne Raum zuordnen und seine Zuordnungen von `mail:importer` und `mail:depositor` beenden.
+5. `connector` allen, die es bisher ohne Raum hatten, an einem Raum zuordnen. **Bis dahin können diese Personen weder Postfächer verbinden noch sich neu anmelden.**
+6. Von Hand angelegte Zuordnungen von `postzugang:owner` ohne Raum beenden. Sie geben nichts mehr.
+7. Den Betreiber die Drohne in der Fassung 0.3.0 starten lassen. Die Drohne 0.1.0 arbeitet nicht mit dieser Fassung.
+
+Von der Fassung 0.1.0 des Moduls gilt außerdem:
+
+- Verbindungen bleiben im eigenen Raum der Person. Die Person liest sie dort weiter.
 - `importSince` wird der Zeitpunkt des Updates. Die Drohne holt also nur Mails ab dem Update.
-- Die Einträge der Drohne gelten weiter. Niemand muss sich neu anmelden.
-- Die Drohne lässt im nächsten Umlauf bei `mail` das Postfach anlegen und beginnt zu holen.
-- Das Drohnenkonto braucht dafür das Profil `mail:importer`. Ordnen Sie es vor dem Update zu.
 
 ## Rechte und Profile
 
 | Profil | Für wen | Was es erlaubt |
 |---|---|---|
-| `postzugang:connector` | Personen | `create`, `read` und `write` an Verbindungen, `read` an Räumen. Wer es hat, legt Verbindungen an, liest sie und bedient sie über die Operationen. Trennen und Entfernen darf, wer eine Verbindung angelegt hat, auch ohne dieses Profil. |
-| `postzugang:owner` | Personen | Liest, was im eigenen Raum der Person im Modul liegt: ihre Anmeldungen und Verbindungen aus der Fassung 0.1.0. Der Name ist geblieben; er meint jetzt „hat angefordert“. |
+| `postzugang:connector` | Personen, an einem Raum | `create`, `read` und `write` an Verbindungen, `read` an Räumen, am Raum der Zuordnung und darunter. Wer es hat, legt dort Verbindungen an, liest sie und bedient sie über die Operationen. Trennen und Entfernen darf, wer eine Verbindung angelegt hat, auch ohne dieses Profil. |
+| `postzugang:owner` | Personen, vom Modul zugeordnet | Liest, was im eigenen Raum der Person im Modul liegt: ihre Anmeldungen und Verbindungen aus der Fassung 0.1.0. Das Modul ordnet es an diesem Raum zu, beim ersten `connect` oder `signIn`. |
 | `postzugang:admin` | Verwaltung | Liest alle Verbindungen in allen Räumen, alle Anmeldungen und die Einstellungen. Darf `setDrone`, `remove` und `forceRemove` aufrufen. Wer den Mandanten verwaltet (`base:admin`), zählt ebenfalls. |
-| `postzugang:signer` | Das Drohnenkonto | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet nur über Operationen. Liest keine Räume und keine Konten. |
+| `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet nur über Operationen. Liest die Namen von Räumen, aber keine Konten. Das und `create` an Postfächern braucht `mail`, bevor es das Postfach einer Verbindung anlegt. |
 | `postzugang:keeper` | Der Träger des Moduls (`postzugang:system`) | Schreibt alle Objekte des Moduls, Verbindungen in jedem Raum. Kein Mensch und keine Drohne erhält dieses Profil. |
+| `postzugang:granter` | Der Träger `postzugang:assigner` | Ordnet einer Person `owner` an ihrem eigenen Raum zu, sonst nichts. Kein Mensch und keine Drohne erhält dieses Profil. |
 
 Grundsätze:
 
 - **Geschrieben wird nur über Operationen.** Ein Hook lehnt jedes direkte Anlegen, Ändern, Löschen, Verknüpfen und Lösen an den Objekten des Moduls ab. Das gilt für jede Identität außer dem Träger, auch für die Verwaltung und für Personen mit `connector`. Die Kennung ist `pz.write_via_operations`.
 - **Das Recht am Raum entscheidet.** `connect` fragt den Kern, ob die aufrufende Person im genannten Raum Verbindungen anlegen darf (`create`). `signIn`, `disconnect` und `remove` fragen, ob sie die Verbindung schreiben darf (`write`). `disconnect` und `remove` stehen außerdem immer der Person offen, die die Verbindung angelegt hat. Das Schreibrecht markiert nur, wer bedienen darf. Direkt schreiben lässt der Hook trotzdem nicht.
-- **Anmeldungen bleiben privat.** Die Anmeldung mit dem Gerätecode liegt im eigenen Raum der Person, die sie gestartet hat. `connect` und `signIn` legen diesen Raum beim ersten Aufruf an. Andere Leser des Raums der Verbindung sehen den Code nicht.
+- **Anmeldungen bleiben privat.** Die Anmeldung mit dem Gerätecode liegt im eigenen Raum der Person, die sie gestartet hat. `connect` und `signIn` legen diesen Raum beim ersten Aufruf an und geben der Person dort `owner`. Andere Leser des Raums der Verbindung sehen den Code nicht.
 - **Das Feld `owner` der Verbindung** nennt, wer sie angelegt hat. Rechte folgen daraus nicht.
 - **Das Profil `admin` trägt ein Schreibrecht an den Einstellungen.** Es markiert nur, wer verwaltet.
 
-### Übergang: vor und ab Kern 0.12
+### Rechte je Raum
 
-Die Zuordnung eines Profils an einen einzelnen Raum ist für Kern 0.12 geplant.
-
-**Vor Kern 0.12:**
-
-- `connector` gilt im ganzen Mandanten. Wer das Profil hat, legt in jedem Raum Verbindungen an und sieht und bedient alle Verbindungen des Mandanten.
-- Vergeben Sie `connector` deshalb nur an Personen, denen Sie alle verbundenen Postfächer anvertrauen.
-- Die Postfächer liegen bei `mail` im Raum des Moduls `mail`. Wer die geholten Mails liest, regelt `mail` über die Leser des Postfachs (`readers`). `mail` trägt beim Anlegen einen Leser ein und nennt ihn der Drohne.
-- Das Drohnenkonto liest mit `mail:importer` im Raum des Moduls `mail` alle Postfächer.
-
-**Ab Kern 0.12 (geplant):**
-
-- Sie ordnen `connector` an einem Raum zu, ebenso das Leseprofil von `mail`.
-- Das Postfach bei `mail` liegt unter dem Raum der Verbindung. `readers` bleibt leer. Es gelten die Rechte des Raums.
+- Sie ordnen `connector` und `mail:reader` an einem Raum zu. Sie wirken dort und in den Räumen darunter.
+- Das Postfach bei `mail` liegt unter dem Raum der Verbindung. Es gelten die Rechte des Raums.
+- Am obersten Raum mit dessen ID zugeordnet, gilt `connector` im ganzen Mandanten. Tun Sie das nur bei Personen, denen Sie alle verbundenen Postfächer anvertrauen.
 
 ### Wer ruft welche Operation auf
 
@@ -171,7 +174,7 @@ Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht
 - alle Anmeldungen mit Status und Ergebnis. Während eine Anmeldung auf die Eingabe wartet, auch den Gerätecode. Nach dem Ende löscht das Modul den Code;
 - die Einstellungen.
 
-Die Sicht `connections` zeigt jeder Person die Verbindungen, die sie lesen darf. Mit dem Profil `admin` sehen Sie dort alle Verbindungen des Mandanten. Mit `connector` sieht eine Person vor Kern 0.12 ebenfalls alle, ab Kern 0.12 (geplant) die in den Räumen, an denen sie das Profil hat.
+Die Sicht `connections` zeigt jeder Person die Verbindungen, die sie lesen darf. Mit dem Profil `admin` sehen Sie dort alle Verbindungen des Mandanten. Mit `connector` sieht eine Person die in den Räumen, an denen sie das Profil hat, und darunter.
 
 **Sie sehen über Postzugang nicht:**
 
@@ -202,7 +205,6 @@ Wer Verbindungen anlegen darf, kann jede Nutzerin und jeden Nutzer von Microsoft
 Wer Rechte am Raum hat, liest die Mails jedes dort verbundenen Postfachs. Wer die Verbindung schreiben darf, kann sie trennen, entfernen und neu anmelden; wer sie angelegt hat, kann sie trennen und entfernen. Wer in `mail` bestätigen darf, lässt Entwürfe in das Postfach legen.
 
 - Die Drohne kann Raumrechte nicht prüfen und versucht es nicht. Sie verlässt sich auf den Kern und auf `mail`.
-- Vor Kern 0.12 gilt `connector` im ganzen Mandanten (siehe [Übergang](#übergang-vor-und-ab-kern-012)).
 - Wer die Rechte eines Raums ändern kann, erweitert damit den Kreis der Leser aller dort verbundenen Postfächer. Die Inhaberin des Postfachs erfährt davon nichts.
 
 ### Die Verwaltung des Mandanten ist vertraut
@@ -219,7 +221,8 @@ Wer den Mandanten verwaltet, kann die Schutzmaßnahmen des Moduls umgehen. Postz
 
 Wer das Token des benannten Drohnenkontos besitzt, kann dem Modul Meldungen schicken. Er kann einer Person den Code eines eigenen Anmeldeablaufs zeigen. Microsoft nennt auch dann „DavMail“; am Namen der Anwendung erkennt die Person den Unterschied nicht. In diesem Fall fehlt aber die Hinweis-Mail im Postfach, oder die Verbindung in i3cm wird nicht „Verbunden“. Mit dem Token des Drohnenkontos lässt sich außerdem Folgendes tun:
 
-- **Mails lesen und einliefern.** Mit `mail:importer` liest das Konto die Postfächer bei `mail` und kann Nachrichten dorthin einliefern. Vor Kern 0.12 gilt das für alle Postfächer im Raum des Moduls `mail`.
+- **Mails einliefern.** Mit `mail:fetcher` sieht das Konto, welche Postfächer es bei `mail` gibt, und kann in alle Nachrichten einliefern. Die Mails dort lesen kann es nicht.
+- **Leere Postfächer anlegen.** Er kann bei `mail` in jedem Raum Postfächer anlegen. Nach diesem Recht fragt `mail`, bevor es das Postfach einer Verbindung anlegt.
 - **Anstehende Ablagen lesen.** Die Drohne holt jeden Ablageauftrag samt Nachricht beim Modul `mail` ab. Wer das Token hat, kann dasselbe.
 - **Ergebnisse von Ablagen melden.** Er kann Ablagen als erledigt oder gescheitert melden, ohne dass etwas abgelegt wurde.
 - **Meldungen der Drohne fälschen.** Er kann Verbindungen als getrennt, abgelaufen oder verbunden melden und den Zustand des Holens setzen. Das Modul vertraut dem benannten Konto. Ein Token für ein Postfach erhält er so nicht.

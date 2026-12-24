@@ -133,12 +133,39 @@ pub enum KernError {
 
 /// Was das Holen vom Kern braucht (im Test ersetzt).
 pub trait Importer {
-    /// Lädt Bytes hoch und antwortet die Kennung des fertigen Uploads.
+    /// Uploads bytes and answers the ticket to hand on. The same `key` again answers the same
+    /// ticket while the last one is not released: a repeated import then has the same body.
     fn upload(&self, bytes: &[u8], key: &str) -> Result<String, KernError>;
     fn import(&self, body: &Value, key: &str) -> Result<Value, KernError>;
+    /// Gives up a ticket nobody took; a failure does no harm, the ticket ends by itself.
+    fn release(&self, ticket: &str);
 }
 
-fn kern_error(r: Result<ureq::Response, ureq::Error>) -> Result<Value, KernError> {
+/// The upload token of the drone and the last ticket.
+#[derive(Default)]
+pub struct Uploads {
+    /// token, path of the upload address, time to ask for a new one
+    token: Option<(String, String, std::time::Instant)>,
+    /// key of the message, its ticket
+    last: Option<(String, String)>,
+}
+
+/// An upload token is used this long; the kernel takes it for an hour unless set otherwise.
+const UPLOAD_TOKEN_USE: std::time::Duration = std::time::Duration::from_secs(1800);
+
+/// Somebody paused the channel of the mailbox: wait, without an error.
+pub const PAUSED: &str = "dms.channel_paused";
+
+/// Refusals that pass by themselves: end the pass, book nothing.
+const LATER: [&str; 5] = [
+    "upload.too_many",
+    "upload.staging_full",
+    "upload.completing",
+    "ticket.too_many",
+    "idempotency.in_progress",
+];
+
+pub(crate) fn kern_error(r: Result<ureq::Response, ureq::Error>) -> Result<Value, KernError> {
     match r {
         Ok(x) => x
             .into_json()
@@ -157,6 +184,9 @@ fn kern_error(r: Result<ureq::Response, ureq::Error>) -> Result<Value, KernError
                 401 | 403 if id.is_empty() || id.starts_with("auth.") => {
                     Err(KernError::Auth(format!("Kern {code}")))
                 }
+                _ if LATER.contains(&id.as_str()) => {
+                    Err(KernError::Infra(format!("Kern {code}: {id}")))
+                }
                 429 | 500..=599 => Err(KernError::Infra(format!("Kern {code}: {id}"))),
                 _ => Err(KernError::Refused(
                     if id.is_empty() {
@@ -172,17 +202,85 @@ fn kern_error(r: Result<ureq::Response, ureq::Error>) -> Result<Value, KernError
     }
 }
 
+/// The path of the upload address. Its host is left out: the kernel builds it from the request, and
+/// the drone sends to the kernel it is set up for, nowhere else.
+fn upload_path(url: &str) -> Option<String> {
+    let at = url.find("/upload/")?;
+    let tenant = &url[at + "/upload/".len()..];
+    (!tenant.is_empty() && tenant.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        .then(|| url[at..].to_string())
+}
+
+impl crate::deposit::Kern {
+    /// The current upload token with the path to send to, a new one if `fresh` or too old.
+    fn upload_token(&self, up: &mut Uploads, fresh: bool) -> Result<(String, String), KernError> {
+        if let Some((token, path, until)) = &up.token {
+            if !fresh && std::time::Instant::now() < *until {
+                return Ok((token.clone(), path.clone()));
+            }
+        }
+        up.token = None;
+        let v = kern_error(self.req("POST", "/v1/upload-tokens").call())?;
+        let text = |k: &str| v.get(k).and_then(Value::as_str).unwrap_or_default();
+        let (token, path) = (text("token").to_string(), upload_path(text("url")));
+        let Some(path) = path.filter(|_| !token.is_empty()) else {
+            return Err(KernError::Infra("answer without an upload address".into()));
+        };
+        up.token = Some((
+            token.clone(),
+            path.clone(),
+            std::time::Instant::now() + UPLOAD_TOKEN_USE,
+        ));
+        Ok((token, path))
+    }
+}
+
 impl Importer for crate::deposit::Kern {
     fn upload(&self, bytes: &[u8], key: &str) -> Result<String, KernError> {
-        let v = kern_error(
-            self.req("POST", "/v1/uploads?single=1")
-                .set("Idempotency-Key", key)
+        let mut up = self.uploads.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some((_, ticket)) = up.last.as_ref().filter(|(k, _)| k == key) {
+            return Ok(ticket.clone());
+        }
+        let sum: String = Sha256::digest(bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        let mut fresh = false;
+        let v = loop {
+            let (token, path) = self.upload_token(&mut up, fresh)?;
+            let sent = kern_error(
+                self.upload_req(
+                    &format!("{path}?single=1&mediaType=message/rfc822&sha256={sum}"),
+                    &token,
+                )
                 .send_bytes(bytes),
-        )?;
-        v.get("id")
+            );
+            match sent {
+                // the token ended early: once more with a new one
+                Err(KernError::Refused(id, _))
+                    if !fresh
+                        && matches!(id.as_str(), "upload.token_expired" | "upload.bad_token") =>
+                {
+                    fresh = true;
+                }
+                other => break other?,
+            }
+        };
+        let ticket = v
+            .get("ticket")
             .and_then(Value::as_str)
             .map(String::from)
-            .ok_or_else(|| KernError::Infra("Upload ohne Kennung".into()))
+            .ok_or_else(|| KernError::Infra("answer without a ticket".into()))?;
+        up.last = Some((key.to_string(), ticket.clone()));
+        Ok(ticket)
+    }
+    fn release(&self, ticket: &str) {
+        let mut up = self.uploads.lock().unwrap_or_else(|p| p.into_inner());
+        up.last.take_if(|(_, t)| t == ticket);
+        drop(up);
+        let _ = self
+            .req("POST", "/v1/tickets/release")
+            .send_json(json!({ "ticket": ticket }));
     }
     fn import(&self, body: &Value, key: &str) -> Result<Value, KernError> {
         kern_error(
@@ -396,18 +494,29 @@ enum Outcome {
 }
 
 fn import_one(imp: &dyn Importer, key: &str, mailbox: &str, folder: &str, m: &Fetched) -> Outcome {
-    let up = match imp.upload(&m.raw, &format!("{key}-o")) {
+    let ticket = match imp.upload(&m.raw, key) {
         Ok(id) => id,
         Err(KernError::Infra(e)) => return Outcome::Infra(e),
         Err(KernError::Auth(e)) => return Outcome::Stop(e),
         Err(KernError::Refused(id, _)) => return Outcome::Failed(id),
     };
-    let mut body =
-        json!({"mailbox": mailbox, "upload": up, "folder": folder, "flags": clean_flags(&m.flags)});
+    let mut body = json!({"mailbox": mailbox, "ticket": ticket, "folder": folder, "flags": clean_flags(&m.flags)});
     if let Some(r) = m.internal_date.as_deref().and_then(internaldate_rfc3339) {
         body["receivedAt"] = json!(r);
     }
-    match imp.import(&body, key) {
+    let answer = match imp.import(&body, key) {
+        // The key was used before with another ticket: progress or ticket got lost. That does not say
+        // the import succeeded; a key also stays behind when the kernel broke off. The ticket is
+        // still good: ask once more under a key of its own and let mail decide. The key comes from
+        // the ticket, so a repetition with the same ticket is the same call.
+        Err(KernError::Refused(id, _)) if id == "idempotency.conflict" => {
+            let sum = Sha256::digest(ticket.as_bytes());
+            let own: String = sum[..8].iter().map(|b| format!("{b:02x}")).collect();
+            imp.import(&body, &format!("{key}-t{own}"))
+        }
+        other => other,
+    };
+    match answer {
         Ok(v) => {
             let v = v.get("result").unwrap_or(&v);
             if v.get("duplicateOf").is_some_and(|d| !d.is_null())
@@ -421,15 +530,29 @@ fn import_one(imp: &dyn Importer, key: &str, mailbox: &str, folder: &str, m: &Fe
         Err(KernError::Infra(e)) => Outcome::Infra(e),
         Err(KernError::Auth(e)) => Outcome::Stop(e),
         Err(KernError::Refused(id, params)) => {
+            imp.release(&ticket);
             if id == "mail.duplicate"
                 || (id == "integrity.not_unique"
                     && params.get("attribute").and_then(Value::as_str) == Some("contentHash"))
             {
                 Outcome::Duplicate
-            } else if matches!(id.as_str(), "mail.too_large" | "mail.too_many_parts") {
+            } else if id == PAUSED {
+                Outcome::Infra(id)
+            } else if matches!(
+                id.as_str(),
+                "mail.bad_params" | "mail.too_large" | "module.content_too_large"
+            ) {
                 Outcome::Skipped(id)
-            } else if matches!(id.as_str(), "rights.denied" | "object.not_found") {
-                // Postfach weg oder kein Recht: gilt für jede Nachricht
+            } else if matches!(
+                id.as_str(),
+                "rights.denied"
+                    | "object.not_found"
+                    | "mail.not_importer"
+                    | "mail.not_a_mailbox"
+                    | "mail.cannot_freeze"
+                    | "dms.channel_retired"
+            ) {
+                // about the mailbox, not the message: it holds for every one
                 Outcome::Stop(id)
             } else {
                 Outcome::Failed(id)
@@ -886,8 +1009,10 @@ mod tests {
         (addr, seen)
     }
 
+    #[derive(Default)]
     struct FakeKern {
         bodies: std::cell::RefCell<Vec<Value>>,
+        released: std::cell::RefCell<Vec<String>>,
     }
 
     impl Importer for FakeKern {
@@ -900,20 +1025,21 @@ mod tests {
         }
         fn import(&self, body: &Value, _key: &str) -> Result<Value, KernError> {
             self.bodies.borrow_mut().push(body.clone());
-            match body["upload"].as_str() {
+            match body["ticket"].as_str() {
                 Some("up-m2") => Err(KernError::Refused("mail.bad_mime".into(), Value::Null)),
                 Some("up-m3") => Err(KernError::Refused("mail.duplicate".into(), Value::Null)),
                 _ => Ok(json!({"mail": "x"})),
             }
+        }
+        fn release(&self, ticket: &str) {
+            self.released.borrow_mut().push(ticket.into());
         }
     }
 
     #[test]
     fn pass_reads_only_and_books_everything() {
         let (addr, seen) = fake_imap();
-        let k = FakeKern {
-            bodies: Default::default(),
-        };
+        let k = FakeKern::default();
         let mut st = State {
             version: 1,
             ..Default::default()
@@ -949,6 +1075,8 @@ mod tests {
             !st.folders.contains_key("Papierkorb"),
             "Papierkorb wird nicht geholt"
         );
+        // tickets nobody took are given back
+        assert_eq!(*k.released.borrow(), ["up-m2", "up-m3"]);
         let b = k.bodies.borrow()[0].clone();
         assert_eq!(b["mailbox"], json!("mb1"));
         assert_eq!(b["folder"], json!("INBOX"));
@@ -1019,9 +1147,7 @@ mod tests {
     #[test]
     fn a_refused_message_does_not_block_the_folder() {
         let (addr, _) = fake_imap_with(1);
-        let k = FakeKern {
-            bodies: Default::default(),
-        };
+        let k = FakeKern::default();
         let mut st = State {
             version: 1,
             ..Default::default()
@@ -1058,9 +1184,7 @@ mod tests {
     #[test]
     fn stop_ends_the_pass_and_keeps_the_cursor() {
         let (addr, _) = fake_imap();
-        let k = FakeKern {
-            bodies: Default::default(),
-        };
+        let k = FakeKern::default();
         let mut st = State {
             version: 1,
             ..Default::default()
@@ -1093,9 +1217,7 @@ mod tests {
     #[test]
     fn a_message_that_breaks_the_line_is_booked_after_three_tries() {
         let (addr, _) = fake_imap_with(1001);
-        let k = FakeKern {
-            bodies: Default::default(),
-        };
+        let k = FakeKern::default();
         let mut st = State {
             version: 1,
             ..Default::default()
@@ -1130,5 +1252,212 @@ mod tests {
                 assert_eq!(st.cursor.as_deref(), Some("INBOX"));
             }
         }
+    }
+
+    /// A kernel that refuses or takes an import with one answer.
+    struct Answer(&'static str);
+    impl Importer for Answer {
+        fn upload(&self, _: &[u8], _: &str) -> Result<String, KernError> {
+            Ok("tk_1".into())
+        }
+        fn import(&self, _: &Value, _: &str) -> Result<Value, KernError> {
+            match self.0 {
+                "" => Ok(json!({"mail": "x", "cut": "pending", "waiting": "cut"})),
+                id => Err(KernError::Refused(id.into(), Value::Null)),
+            }
+        }
+        fn release(&self, _: &str) {}
+    }
+
+    #[test]
+    fn answers_of_import() {
+        let m = Fetched {
+            raw: b"Subject: x".to_vec(),
+            internal_date: None,
+            flags: vec![],
+        };
+        let kind = |id| match import_one(&Answer(id), "k", "mb", "INBOX", &m) {
+            Outcome::Imported => "imported",
+            Outcome::Duplicate => "duplicate",
+            Outcome::Skipped(_) => "skipped",
+            Outcome::Failed(_) => "failed",
+            Outcome::Infra(_) => "infra",
+            Outcome::Stop(_) => "stop",
+        };
+        assert_eq!(kind(PAUSED), "infra");
+        // an uncut mail is stored; the cutting drone goes on with it
+        assert_eq!(kind(""), "imported");
+        assert_eq!(kind("mail.duplicate"), "duplicate");
+        for id in [
+            "mail.bad_params",
+            "mail.too_large",
+            "module.content_too_large",
+        ] {
+            assert_eq!(kind(id), "skipped", "{id}");
+        }
+        for id in [
+            "rights.denied",
+            "object.not_found",
+            "mail.not_importer",
+            "mail.not_a_mailbox",
+            "mail.cannot_freeze",
+            "dms.channel_retired",
+        ] {
+            assert_eq!(kind(id), "stop", "{id}");
+        }
+        for id in ["ticket.invalid", "module.timeout", "x.y"] {
+            assert_eq!(kind(id), "failed", "{id}");
+        }
+    }
+
+    /// The first key was used before; what the import under another key answers is up to mail.
+    struct UsedKey(std::cell::RefCell<Vec<String>>, Option<&'static str>);
+    impl Importer for UsedKey {
+        fn upload(&self, _: &[u8], _: &str) -> Result<String, KernError> {
+            Ok("tk_9".into())
+        }
+        fn import(&self, _: &Value, key: &str) -> Result<Value, KernError> {
+            self.0.borrow_mut().push(key.into());
+            match (key, self.1) {
+                ("k", _) => Err(KernError::Refused(
+                    "idempotency.conflict".into(),
+                    Value::Null,
+                )),
+                (_, Some(id)) => Err(KernError::Refused(id.into(), Value::Null)),
+                _ => Ok(json!({"mail": "x"})),
+            }
+        }
+        fn release(&self, _: &str) {}
+    }
+
+    #[test]
+    fn a_used_key_is_no_proof_that_the_mail_is_there() {
+        let m = Fetched {
+            raw: b"Subject: x".to_vec(),
+            internal_date: None,
+            flags: vec![],
+        };
+        // not there: it is stored now
+        let k = UsedKey(Default::default(), None);
+        assert!(matches!(
+            import_one(&k, "k", "mb", "INBOX", &m),
+            Outcome::Imported
+        ));
+        let _ = import_one(&k, "k", "mb", "INBOX", &m);
+        let keys = k.0.borrow();
+        assert_eq!(keys.len(), 4);
+        // the same ticket gives the same key, and the key does not show the ticket
+        assert!(keys[1].starts_with("k-t") && keys[1] == keys[3] && !keys[1].contains("tk_9"));
+        // there already: mail says so
+        let k = UsedKey(Default::default(), Some("mail.duplicate"));
+        assert!(matches!(
+            import_one(&k, "k", "mb", "INBOX", &m),
+            Outcome::Duplicate
+        ));
+    }
+
+    #[test]
+    fn upload_address_only_by_its_path() {
+        assert_eq!(
+            upload_path("https://elsewhere.example/upload/0a-1b").as_deref(),
+            Some("/upload/0a-1b")
+        );
+        for bad in [
+            "",
+            "https://x/other/1",
+            "https://x/upload/",
+            "https://x/upload/a/../v1",
+            "https://x/upload/1?x",
+        ] {
+            assert_eq!(upload_path(bad), None, "{bad}");
+        }
+    }
+
+    /// One recorded request: method and path, the Authorization header, the body.
+    type Seen = std::sync::Arc<std::sync::Mutex<Vec<(String, String, String)>>>;
+
+    /// A small kernel over HTTP: tokens T1, T2, …; T1 has already ended when it is used.
+    fn upload_server() -> (String, Seen) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let seen: Seen = Default::default();
+        let log = seen.clone();
+        std::thread::spawn(move || {
+            let (mut tokens, mut tickets) = (0, 0);
+            for mut r in server.incoming_requests() {
+                let auth = r
+                    .headers()
+                    .iter()
+                    .find(|h| h.field.equiv("Authorization"))
+                    .map(|h| h.value.to_string())
+                    .unwrap_or_default();
+                let mut body = Vec::new();
+                r.as_reader().read_to_end(&mut body).unwrap();
+                let url = r.url().to_string();
+                let (code, answer) = if url == "/v1/upload-tokens" {
+                    tokens += 1;
+                    (
+                        200,
+                        json!({"token": format!("T{tokens}"), "url": "http://elsewhere.invalid/upload/0a-1b"}),
+                    )
+                } else if url == "/v1/tickets/release" {
+                    (200, json!({"released": true}))
+                } else if auth == "Upload T1" {
+                    (401, json!({"error_id": "upload.token_expired"}))
+                } else if body == b"full" {
+                    (409, json!({"error_id": "upload.staging_full"}))
+                } else {
+                    tickets += 1;
+                    (200, json!({"ticket": format!("tk_{tickets}")}))
+                };
+                log.lock().unwrap().push((
+                    format!("{} {url}", r.method()),
+                    auth,
+                    String::from_utf8_lossy(&body).into_owned(),
+                ));
+                let _ = r.respond(
+                    tiny_http::Response::from_string(answer.to_string()).with_status_code(code),
+                );
+            }
+        });
+        (base, seen)
+    }
+
+    #[test]
+    fn upload_with_a_token_of_its_own_and_one_ticket_per_message() {
+        let (base, seen) = upload_server();
+        let k = crate::deposit::Kern::new(base, "account".into());
+        // T1 has ended: a new token, the same message once more
+        assert_eq!(k.upload(b"abc", "k1").unwrap(), "tk_1");
+        {
+            let s = seen.lock().unwrap();
+            assert_eq!(s.len(), 4);
+            assert_eq!(
+                (s[0].0.as_str(), s[0].1.as_str()),
+                ("POST /v1/upload-tokens", "Bearer account")
+            );
+            assert_eq!(s[3].1, "Upload T2");
+            assert_eq!(s[3].2, "abc");
+            assert_eq!(
+                s[3].0,
+                "POST /upload/0a-1b?single=1&mediaType=message/rfc822&sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            );
+        }
+        // the same message again, after a lost answer: same ticket, nothing sent
+        assert_eq!(k.upload(b"abc", "k1").unwrap(), "tk_1");
+        assert_eq!(seen.lock().unwrap().len(), 4);
+        // the next message: same token, another ticket
+        assert_eq!(k.upload(b"def", "k2").unwrap(), "tk_2");
+        assert_eq!(seen.lock().unwrap().len(), 5);
+        // released: the same message gets a new one
+        k.release("tk_2");
+        assert_eq!(seen.lock().unwrap()[5].2, r#"{"ticket":"tk_2"}"#);
+        assert_eq!(k.upload(b"def", "k2").unwrap(), "tk_3");
+        // no room at the kernel: later, not refused
+        let Err(KernError::Infra(e)) = k.upload(b"full", "k3") else {
+            panic!("full")
+        };
+        // errors go to the log: no token in them
+        assert!(!e.contains("T2") && !e.contains("account"), "{e}");
     }
 }

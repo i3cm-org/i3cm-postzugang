@@ -12,6 +12,7 @@
 
 mod deposit;
 mod fetch;
+mod gate;
 mod imap;
 mod page;
 mod runner;
@@ -451,6 +452,7 @@ fn tenant_from_env() -> tenant::Tenant {
     let max: u64 = env("PZ_IDLE_MAX", "240").parse().unwrap_or(240);
     let idle: u64 = env("PZ_IDLE_MINUTES", "20").parse().unwrap_or(20);
     let idle = (idle > 0).then(|| Duration::from_secs(idle.min(max) * 60));
+    let deposit = gate::deposit_setting(&env("PZ_DEPOSIT", "")).unwrap_or_else(|e| die(&e));
     let name = k
         .get("/v1/me")
         .ok()
@@ -461,7 +463,7 @@ fn tenant_from_env() -> tenant::Tenant {
                 .map(String::from)
         })
         .unwrap_or_default();
-    tenant::Tenant::new(k, signin, work, store, idle, name)
+    tenant::Tenant::new(k, signin, work, store, idle, name, deposit)
 }
 
 /// SIGTERM/SIGINT: die Schleife holt zurück, hält die Werkzeuge an und endet.
@@ -488,6 +490,9 @@ fn main_tenant() {
         env!("CARGO_PKG_VERSION"),
         tenant::clean_name(&t.tenant_name)
     );
+    if !t.deposit {
+        eprintln!("i3cm-postzugang: PZ_DEPOSIT=off, no drafts are deposited");
+    }
     Arc::new(t).run(poll);
 }
 

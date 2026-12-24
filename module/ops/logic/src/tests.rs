@@ -27,6 +27,8 @@ struct Mock {
     admins: Vec<String>,
     /// (person, room): may create and write connections in the room
     connectors: RefCell<Vec<(String, String)>>,
+    /// assignments made, each as the operations of its order
+    assigned: RefCell<Vec<Value>>,
 }
 
 /// Reverse end names of the references the module uses.
@@ -38,7 +40,7 @@ fn reverse(reference: &str) -> &'static str {
         "postzugang:SignIn.connection" => "signIns",
         "postzugang:SignIn.requestedBy" => "postzugangSignIns",
         "postzugang:Config.drone" => "postzugangDrone",
-        "base:Room.parent" => "children",
+        "base:Assignment.holder" => "assignments",
         _ => "?",
     }
 }
@@ -54,6 +56,7 @@ impl Mock {
             next: RefCell::new(0),
             admins: vec!["admin".into()],
             connectors: RefCell::new(Vec::new()),
+            assigned: RefCell::new(Vec::new()),
         };
         m.put("r1", "root", ROOM, json!({ "name": "Buchhaltung" }));
         m.put("r2", "root", ROOM, json!({ "name": "Verein" }));
@@ -144,7 +147,7 @@ impl Mock {
             }
         }
         Some(
-            json!({ "id": id, "room": o.room, "parts": parts, "references": refs, "_version": o.version }),
+            json!({ "id": id, "room": o.room, "rooms": [o.room], "parts": parts, "references": refs, "_version": o.version }),
         )
     }
 }
@@ -212,11 +215,19 @@ impl Host for Mock {
             }
             out.push(json!({ "id": id }));
         }
-        Ok(if filter.get("where").is_some() {
-            json!({ "items": out, "next": null })
-        } else {
-            Value::Array(out)
-        })
+        // the kernel pages when `where`, `after` or `limit` is given, by id
+        Ok(
+            if filter.get("where").is_some() || filter.get("limit").is_some() {
+                let after = filter.get("after").and_then(Value::as_str).unwrap_or("");
+                out.retain(|o| o["id"].as_str().unwrap() > after);
+                let limit = filter.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+                let next = (out.len() > limit).then(|| out[limit - 1]["id"].clone());
+                out.truncate(limit);
+                json!({ "items": out, "next": next })
+            } else {
+                Value::Array(out)
+            },
+        )
     }
     fn ends_as_system(&self, id: &str, end: &str) -> Result<Vec<String>, String> {
         let v = self.view(id).unwrap_or(Value::Null);
@@ -340,6 +351,16 @@ impl Host for Mock {
             }
         }
         Ok(serde_json::to_value(local).unwrap())
+    }
+    fn order_as_assigner(&self, order: &Value) -> Result<Value, String> {
+        // the kernel takes an assignment only alone, with the link of its holder
+        let ops = order.as_array().unwrap();
+        assert_eq!(ops.len(), 2);
+        assert_eq!(ops[0]["types"].as_object().unwrap().len(), 1);
+        assert!(ops[0]["types"].get(ASSIGNMENT).is_some());
+        assert_eq!(ops[1]["reference"], json!("base:Assignment.holder"));
+        self.assigned.borrow_mut().push(order.clone());
+        self.order_as_system(order)
     }
     fn now(&self) -> DateTime<Utc> {
         *self.now.borrow()
@@ -882,7 +903,7 @@ fn setup_is_idempotent_and_takes_over_old_connections() {
         CONNECTION,
         json!({ "address": "old@firma.de", "status": "verbunden", "generation": 1 }),
     );
-    setup(m.as_("system"), &json!({})).unwrap();
+    run_setup(&m);
     assert_eq!(m.count(CONFIG), 1);
     assert_eq!(
         m.a("old", CONNECTION, "importSince"),
@@ -891,8 +912,8 @@ fn setup_is_idempotent_and_takes_over_old_connections() {
     assert_eq!(m.a("old", CONNECTION, "importState"), json!("aus"));
     m.later(10);
     m.objs.borrow_mut().remove("cfg");
-    setup(m.as_("system"), &json!({})).unwrap();
-    setup(m.as_("system"), &json!({})).unwrap();
+    run_setup(&m);
+    run_setup(&m);
     assert_eq!(m.count(CONFIG), 1);
     assert_eq!(
         m.a("old", CONNECTION, "importSince"),
@@ -1049,4 +1070,132 @@ fn owner_can_end_without_room_right() {
     assert_eq!(m.a(&c, CONNECTION, "status"), json!("trennen"));
     remove(m.as_("anna"), &json!({ "id": c })).unwrap();
     assert_eq!(m.a(&c, CONNECTION, "status"), json!("entfernen"));
+}
+
+/// Runs `setup` as the kernel does: again with the state it handed on, until it is through.
+fn run_setup(m: &Mock) -> (Value, usize) {
+    let mut params = json!({});
+    for sections in 1..100 {
+        let out = setup(m.as_("system"), &params).unwrap();
+        if out.get("more") != Some(&json!(true)) {
+            return (out, sections);
+        }
+        params = json!({ "state": out["state"], "section": sections });
+    }
+    panic!("setup does not end");
+}
+
+fn space(m: &Mock, n: usize, owner: Option<&str>) {
+    let (s, r) = (format!("space{n:03}"), format!("own{n:03}"));
+    m.put(&r, "modroom", ROOM, json!({ "name": "Postzugang" }));
+    m.put(&s, &r, SPACE, json!({}));
+    let mut objs = m.objs.borrow_mut();
+    let refs = &mut objs.get_mut(&s).unwrap().refs;
+    refs.push(("postzugang:Space.room".into(), s.clone(), r));
+    if let Some(o) = owner {
+        refs.push(("postzugang:Space.owner".into(), s, o.into()));
+    }
+}
+
+#[test]
+fn the_owner_is_assigned_once_at_the_own_room() {
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    let own = m.view(&si).unwrap()["room"].as_str().unwrap().to_string();
+    {
+        let made = m.assigned.borrow();
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0][0]["room"], json!(own));
+        assert_eq!(
+            made[0][0]["types"],
+            json!({ "base:Assignment": { "profile": "postzugang:owner" } })
+        );
+        assert_eq!(made[0][1]["to"], json!("anna"));
+    }
+    // another connection and a new sign-in find it
+    connect(m.as_("anna"), &cp("zwei@firma.de")).unwrap();
+    cancel_sign_in(m.as_("anna"), &json!({ "id": si })).unwrap();
+    sign_in(m.as_("anna"), &json!({ "id": c })).unwrap();
+    assert_eq!(m.assigned.borrow().len(), 1);
+}
+
+#[test]
+fn an_assignment_elsewhere_or_with_a_mask_does_not_count() {
+    let m = Mock::new();
+    m.person("anna", "anna@firma.de");
+    space(&m, 1, Some("anna"));
+    for (id, room, attrs) in [
+        ("a1", "r1", json!({ "profile": OWNER_PROFILE })),
+        ("a2", "own001", json!({ "profile": "postzugang:connector" })),
+        (
+            "a3",
+            "own001",
+            json!({ "profile": OWNER_PROFILE, "mask": "read" }),
+        ),
+    ] {
+        m.put(id, room, ASSIGNMENT, attrs);
+        m.objs.borrow_mut().get_mut(id).unwrap().refs.push((
+            "base:Assignment.holder".into(),
+            id.into(),
+            "anna".into(),
+        ));
+    }
+    let (out, _) = run_setup(&m);
+    assert_eq!(out["created"], json!(1));
+    // the others stay as they are
+    assert_eq!(m.count(ASSIGNMENT), 4);
+}
+
+#[test]
+fn setup_works_in_sections_and_leaves_out_broken_spaces() {
+    let m = Mock::new();
+    for n in 0..120 {
+        let who = format!("p{n:03}");
+        m.person(&who, "x@firma.de");
+        space(&m, n, Some(&who));
+        m.put(
+            &format!("conn{n:03}"),
+            "r1",
+            CONNECTION,
+            json!({ "address": format!("a{n}@firma.de"), "status": "getrennt" }),
+        );
+    }
+    space(&m, 200, None);
+    m.person("gone", "gone@firma.de");
+    m.attach("gone", ACCOUNT, json!({ "deactivated": true }));
+    space(&m, 201, Some("gone"));
+    let (out, sections) = run_setup(&m);
+    assert_eq!(
+        out,
+        json!({ "config": "cfg", "created": 120, "skipped": 2 })
+    );
+    assert_eq!(sections, 6);
+    assert_eq!(
+        m.a("conn119", CONNECTION, "importSince"),
+        json!("2026-12-04T10:00:00Z")
+    );
+    // a second run changes nothing
+    let (out, _) = run_setup(&m);
+    assert_eq!(out, json!({ "config": "cfg", "created": 0, "skipped": 2 }));
+    assert_eq!(m.assigned.borrow().len(), 120);
+}
+
+#[test]
+fn no_connection_in_a_module_room_or_the_room_of_someone_else() {
+    let m = Mock::new();
+    let (_, si) = started(&m);
+    let annas = m.view(&si).unwrap()["room"].as_str().unwrap().to_string();
+    m.attach("r2", REGISTERED, json!({ "key": "mail:mail" }));
+    m.person("ben", "ben@firma.de");
+    for room in ["r2", annas.as_str()] {
+        m.allow("ben", room);
+        let mut p = cp("ben@firma.de");
+        p["room"] = json!(room);
+        assert_eq!(eid(&connect(m.as_("ben"), &p).unwrap_err()), "pz.bad_room");
+    }
+    // the own room is fine
+    m.allow("anna", &annas);
+    let mut p = cp("drei@firma.de");
+    p["room"] = json!(annas);
+    connect(m.as_("anna"), &p).unwrap();
 }
