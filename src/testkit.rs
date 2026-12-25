@@ -144,7 +144,7 @@ pub fn main(t: Tenant, args: Vec<String>) {
             println!("neu={} schon_da={} uebersprungen={} spaeter={} komplett={} stop={:?} infra={:?} offen={}", p.imported, p.duplicates, p.skipped, p.retried, p.complete, p.stop, p.infra, st.open_retries());
         }
         "reconcile" => println!("{:?}", t.reconcile(&mut log)),
-        "forget" => t.forget_pending(&mut log),
+        "forget" => t.forget_pending(false, &mut log),
         x => println!("unbekannt: {x}"),
     }
     for l in log {
