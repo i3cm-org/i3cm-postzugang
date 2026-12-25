@@ -16,7 +16,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 - **Kernel 0.13 or later.**
 - **Module `tasks` 0.7 or later.** An expired sign-in becomes a task at the connection.
-- **Module `mail` 0.14.** The module `postzugang` requires `base`, `mail` and `tasks`. From 0.15 on `mail` asks for one more right of the drone before it creates the mailbox of a connection; a later version of `postzugang` brings it. `mail` also runs without `postzugang`.
+- **Modules `mail` 0.16 or later and `dms` 0.6 or later.** The module `postzugang` requires `base`, `dms`, `mail` and `tasks`. With an older `mail` use `postzugang` 0.6. `mail` also runs without `postzugang`.
 - **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
 - **Accounts of organisations.** Every mailbox belongs to a Microsoft 365 account of an organisation. Any directory works; renewing tokens of accounts from two directories in the same tool is not yet proven. The drone refuses personal Microsoft accounts.
 - **Supported addresses.** See [Unsupported addresses](#unsupported-addresses).
@@ -61,6 +61,10 @@ Nobody writes the object directly. You can repeat `setDrone`, for example after 
 From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has the switch `paused`. With `paused: true` the drone fetches no mails and deposits no drafts. It asks for the switch about once a minute and finishes the cycle it is in; while the kernel does not answer, it takes longer. Sign-ins, new mailboxes and the dropping of tokens after a disconnect go on. With `paused: false` it goes on where it stopped. A confirmation of a draft is valid for 7 days, also during a pause; after that the draft has to be confirmed again.
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
+
+### Upgrading to version 0.7.0
+
+It brings the right on channels (`dms:Channel`) that `mail` asks of the drone from 0.15 on. Update `dms` and `mail` first, then this module: the kernel refuses it while `dms` does not know the type. Between the two updates new connections get no mailbox; the drone tries again by itself. Mailboxes that exist go on. The drone stays at 0.5.0.
 
 ### Upgrading to version 0.6.0
 
@@ -251,7 +255,7 @@ Whoever administers the tenant can bypass the safeguards of the module. Postzuga
 Whoever holds the token of the named drone account can send reports to the module. They can show a person the code of a sign-in flow of their own. Microsoft names "DavMail" then, too; the person does not recognise the difference by the name of the application. In this case, however, the notice mail is missing in the mailbox, or the connection in i3cm does not become "Connected". With the token of the drone account the following is also possible:
 
 - **Delivering mails.** With `mail:fetcher` the account sees which mailboxes exist at `mail` and can deliver messages into all of them. It cannot read the mails there.
-- **Creating empty mailboxes.** They can create mailboxes at `mail` in any room. `mail` asks for this right before it creates the mailbox of a connection.
+- **Creating empty mailboxes and channels.** They can create mailboxes at `mail` and inbound channels at `dms` in any room, but cannot change them afterwards. `mail` asks for both rights before it creates the mailbox of a connection.
 - **Reading pending deposits.** The drone collects every deposit order including the message from the `mail` module. Whoever has the token can do the same.
 - **Reporting results of deposits.** They can report deposits as done or failed without anything having been deposited.
 - **Forging reports of the drone.** They can report connections as disconnected, expired or connected and set the fetch state. The module trusts the named account. They do not obtain a token for a mailbox this way.

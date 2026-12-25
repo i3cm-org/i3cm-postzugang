@@ -16,7 +16,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 - **Kern 0.13 oder neuer.**
 - **Modul `tasks` 0.7 oder neuer.** Eine abgelaufene Anmeldung wird eine Aufgabe an der Verbindung.
-- **Modul `mail` 0.14.** Das Modul `postzugang` verlangt `base`, `mail` und `tasks`. Ab 0.15 fragt `mail` nach einem weiteren Recht der Drohne, bevor es das Postfach einer Verbindung anlegt; eine spätere Fassung von `postzugang` bringt es mit. `mail` läuft auch ohne `postzugang`.
+- **Module `mail` 0.16 oder neuer und `dms` 0.6 oder neuer.** Das Modul `postzugang` verlangt `base`, `dms`, `mail` und `tasks`. Mit einem älteren `mail` verwenden Sie `postzugang` 0.6. `mail` läuft auch ohne `postzugang`.
 - **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
 - **Konten von Organisationen.** Jedes Postfach gehört zu einem Microsoft-365-Konto einer Organisation. Das Verzeichnis ist beliebig. Private Microsoft-Konten lehnt die Drohne ab.
 - **Unterstützte Adressen.** Siehe [Nicht unterstützte Adressen](#nicht-unterstützte-adressen).
@@ -61,6 +61,10 @@ Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nac
 Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Schalter `paused`. Mit `paused: true` holt die Drohne keine Mails und legt keine Entwürfe ab. Sie fragt den Schalter etwa jede Minute ab und beendet den laufenden Umlauf noch; antwortet der Kern nicht, dauert es länger. Anmeldungen, neue Postfächer und das Vergessen der Token nach einem Trennen laufen weiter. Mit `paused: false` macht sie dort weiter, wo sie aufgehört hat. Die Bestätigung eines Entwurfs gilt 7 Tage, auch während einer Pause; danach muss der Entwurf neu bestätigt werden.
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
+
+### Update auf die Fassung 0.7.0
+
+Sie bringt das Recht an Kanälen (`dms:Channel`) mit, nach dem `mail` ab 0.15 bei der Drohne fragt. Aktualisieren Sie zuerst `dms` und `mail`, dann dieses Modul: Der Kern lehnt es ab, solange `dms` den Typ nicht kennt. Zwischen den beiden Updates erhalten neue Verbindungen kein Postfach; die Drohne versucht es von selbst erneut. Bestehende Postfächer laufen weiter. Die Drohne bleibt bei 0.5.0.
 
 ### Update auf die Fassung 0.6.0
 
@@ -251,7 +255,7 @@ Wer den Mandanten verwaltet, kann die Schutzmaßnahmen des Moduls umgehen. Postz
 Wer das Token des benannten Drohnenkontos besitzt, kann dem Modul Meldungen schicken. Er kann einer Person den Code eines eigenen Anmeldeablaufs zeigen. Microsoft nennt auch dann „DavMail“; am Namen der Anwendung erkennt die Person den Unterschied nicht. In diesem Fall fehlt aber die Hinweis-Mail im Postfach, oder die Verbindung in i3cm wird nicht „Verbunden“. Mit dem Token des Drohnenkontos lässt sich außerdem Folgendes tun:
 
 - **Mails einliefern.** Mit `mail:fetcher` sieht das Konto, welche Postfächer es bei `mail` gibt, und kann in alle Nachrichten einliefern. Die Mails dort lesen kann es nicht.
-- **Leere Postfächer anlegen.** Er kann bei `mail` in jedem Raum Postfächer anlegen. Nach diesem Recht fragt `mail`, bevor es das Postfach einer Verbindung anlegt.
+- **Leere Postfächer und Kanäle anlegen.** Er kann bei `mail` Postfächer und bei `dms` Eingangskanäle in jedem Raum anlegen, sie danach aber nicht ändern. `mail` fragt nach beiden Rechten, bevor es das Postfach einer Verbindung anlegt.
 - **Anstehende Ablagen lesen.** Die Drohne holt jeden Ablageauftrag samt Nachricht beim Modul `mail` ab. Wer das Token hat, kann dasselbe.
 - **Ergebnisse von Ablagen melden.** Er kann Ablagen als erledigt oder gescheitert melden, ohne dass etwas abgelegt wurde.
 - **Meldungen der Drohne fälschen.** Er kann Verbindungen als getrennt, abgelaufen oder verbunden melden und den Zustand des Holens setzen. Das Modul vertraut dem benannten Konto. Ein Token für ein Postfach erhält er so nicht.
