@@ -8,7 +8,7 @@ import { Room, PersonAccount, DroneAccount } from "@i3cm/base";
  * reads what lies in `room` (profile `owner`). `ownerId` is the account id of the person, a plain
  * string: a reference would keep the account from being deleted.
  */
-@ns("postzugang")
+@ns("postzugang") @noFreeze
 export class Space {
   @unique @indexed ownerId?: string;
   /** No longer set (before 0.8.0); `setup` turns it into `ownerId`. */
@@ -24,8 +24,10 @@ export class Space {
  * successful sign-ins. `msTenant` and `signedInAs` (`oid` and account name) come from the drone
  * after the sign-in; `mailbox` is the id of the mail mailbox the drone fetches into. The token
  * never lies here: only the drone keeps it. Only the module writes connections (hook `checkWrite`).
+ * Like every type of this module it cannot be frozen: the module could no longer sign it in,
+ * disconnect or remove it.
  */
-@ns("postzugang")
+@ns("postzugang") @noFreeze
 export class Connection {
   /** No longer set (before 0.8.0); `setup` removes it. */
   owner?: Ref<PersonAccount, "postzugangConnections">;
@@ -84,7 +86,7 @@ export class FetchCheck {
  * drone starts a short sign-in process, writes the code (`userCode`, `codeKind`, `expiresAt`) and
  * reports the end. `codeKind` names a fixed link the view shows; no address comes from outside.
  */
-@ns("postzugang")
+@ns("postzugang") @noFreeze
 export class SignIn {
   connection!: Ref<Connection, "signIns">;
   /** Account id of who asked for it, a plain string. */
@@ -103,7 +105,7 @@ export class SignIn {
  * Settings of the module in the tenant, one object, made on activation: the drone account whose
  * reports count (`drone`, set by an administrator with `setDrone`). `msTenant` is no longer used.
  */
-@ns("postzugang")
+@ns("postzugang") @noFreeze
 export class Config {
   @unique purpose!: string;
   drone?: Ref<DroneAccount, "postzugangDrone", "0..1">;

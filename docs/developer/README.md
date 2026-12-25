@@ -1,7 +1,7 @@
 # Postzugang developer reference
 
 This reference describes the interfaces of Postzugang as they are built: the module `postzugang`
-in version 0.8.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.5.0. It is for developers of modules
+in version 0.9.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.5.0. It is for developers of modules
 and drones that work with Postzugang, and for reviewers.
 
 How the parts fit together is explained in [architecture.md](../architecture.md). Setup, rights
@@ -115,7 +115,7 @@ in `$KERNEL/tools/typecat` and a signing key (`node $KERNEL/tools/typecat/pack.m
 ```sh
 node $KERNEL/tools/typecat/pack.mjs $KERNEL/types module \
      --wasm module/ops/target/wasm32-wasip2/release/postzugang_ops.wasm \
-     --version 0.8.0 --out dist \
+     --version 0.9.0 --out dist \
      --module $KERNEL/deploy/modules/src/dms \
      --module <mail repo, package or registry entry> \
      --module <tasks repo, package or registry entry> \
