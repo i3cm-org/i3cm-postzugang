@@ -64,7 +64,7 @@ Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein 
 
 ### Update auf die Fassung 0.9.0
 
-Aktualisieren Sie das Modul; die Drohne bleibt bei 0.5.0. Der Kern lehnt es ab jetzt ab, eine Verbindung, eine Anmeldung, den Eintrag zum eigenen Raum einer Person (`postzugang:Space`) oder die Einstellungen einzufrieren (`object.no_freeze`). Was schon eingefroren ist, bleibt es, und Einfrieren lässt sich nicht zurücknehmen: Eine eingefrorene Verbindung lässt sich nicht mehr anmelden, trennen oder entfernen, die Drohne behält ihr Token, und ihre Adresse bleibt belegt; bei eingefrorenen Einstellungen wird ein Stillstand womöglich nicht gemeldet. Der Betreiber kann ein solches Objekt mit einer Schwärzung weiterhin einfrieren, aber nur mit `--freeze-structure`.
+Aktualisieren Sie das Modul; die Drohne bleibt bei 0.5.0. Der Kern lehnt es ab jetzt ab, eine Verbindung, eine Anmeldung, den Eintrag zum eigenen Raum einer Person (`postzugang:Space`) oder die Einstellungen einzufrieren (`object.no_freeze`). Was schon eingefroren ist, bleibt es, und Einfrieren lässt sich nicht zurücknehmen: Eine eingefrorene Verbindung lässt sich nicht mehr anmelden, trennen oder entfernen, die Drohne behält ihr Token, und ihre Adresse bleibt belegt; bei eingefrorenen Einstellungen wird ein Stillstand womöglich nicht gemeldet. Eine eingefrorene offene Anmeldung hält das Ablaufen der übrigen nicht mehr auf. Der Betreiber kann ein solches Objekt mit einer Schwärzung weiterhin einfrieren, aber nur mit `--freeze-structure`.
 
 ### Update auf die Fassung 0.8.0
 
@@ -72,7 +72,7 @@ Aktualisieren Sie das Modul; die Drohne bleibt bei 0.5.0. Verbindungen, Anmeldun
 
 Das Update schreibt jede Verbindung einmal, außer eingefrorenen. Bricht es mit `lock.held` oder `order.retry` ab, weil in dem Moment etwas anderes eine Verbindung oder das Konto einer Person geschrieben hat, bleibt das Modul mit `module.upgrade_pending` gesperrt; der Betreiber wiederholt den Modulabgleich, dabei geht nichts verloren und nichts geschieht doppelt. Hat ein früheres Update (0.4.0 bis 0.7.0) das Modul wegen einer eingefrorenen Verbindung so zurückgelassen, kommt es mit dieser Fassung durch.
 
-Frieren Sie Verbindungen, Anmeldungen und die Einstellungen dieses Moduls nicht ein; ab 0.9.0 lehnt der Kern es ab.
+Frieren Sie Verbindungen, Anmeldungen, die eigenen Räume der Personen und die Einstellungen dieses Moduls nicht ein; ab 0.9.0 lehnt der Kern es ab.
 
 Eine Verbindung bleibt bestehen, wenn das Konto ihrer Person gelöscht wird: Sie holt weiter, und wenn eine neue Anmeldung nötig ist, geht die Aufgabe an `processOwner`.
 

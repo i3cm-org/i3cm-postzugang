@@ -64,7 +64,7 @@ A pause is no lock-out: the account keeps its rights and its token. To shut the 
 
 ### Upgrading to version 0.9.0
 
-Update the module; the drone stays at 0.5.0. From now on the kernel refuses to freeze a connection, a sign-in, the own room entry of a person (`postzugang:Space`) or the settings (`object.no_freeze`). What is frozen already stays frozen, and freezing cannot be undone: a frozen connection can no longer be signed in, disconnected or removed, the drone keeps its token, and its address stays taken; with frozen settings a standstill may not be reported. The operator can still freeze such an object by a redaction, but only with `--freeze-structure`.
+Update the module; the drone stays at 0.5.0. From now on the kernel refuses to freeze a connection, a sign-in, the own room of a person (`postzugang:Space`) or the settings (`object.no_freeze`). What is frozen already stays frozen, and freezing cannot be undone: a frozen connection can no longer be signed in, disconnected or removed, the drone keeps its token, and its address stays taken; with frozen settings a standstill may not be reported. An open sign-in that was frozen no longer keeps the others from expiring. The operator can still freeze such an object by a redaction, but only with `--freeze-structure`.
 
 ### Upgrading to version 0.8.0
 
@@ -72,7 +72,7 @@ Update the module; the drone stays at 0.5.0. Connections, sign-ins and the own r
 
 The update writes every connection once, except frozen ones. If it stops with `lock.held` or `order.retry`, because something else was writing a connection or the account of a person at that moment, the module stays locked with `module.upgrade_pending`; the operator repeats the module sync, and nothing is lost or done twice. A module that an earlier update (0.4.0 to 0.7.0) left in that state because of a frozen connection gets through with this version.
 
-Do not freeze connections, sign-ins or the settings of this module; from 0.9.0 on the kernel refuses it.
+Do not freeze connections, sign-ins, the own rooms of persons or the settings of this module; from 0.9.0 on the kernel refuses it.
 
 A connection stays when the account of its person is deleted: it goes on fetching, and when it needs a new sign-in, the task goes to `processOwner`.
 
