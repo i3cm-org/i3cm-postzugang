@@ -182,6 +182,8 @@ Caller: as for `disconnect`, or an administrator.
   `{"class":"user","code":"pz.removed"}`, and the connection becomes `getrennt` and carries
   `ForgetToken` with `then = delete`.
 - While the drone holds its lock on the connection: `pz.busy` (409); try again in a moment.
+- When a living object of another module points at the connection: `pz.referenced` (409), and nothing
+  changes. `fields` in the params names the fields (`<type>.<field>`), not the objects; `disconnect` works.
 
 The drone drops the token and reports `forgotten`; the module then deletes the connection.
 
@@ -613,6 +615,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.account_mismatch` | 422 | `signInDone` |
 | `pz.other_account` | 422 | `signInDone` |
 | `pz.mailbox_differs` | 409 | `mailboxCreated` |
+| `pz.referenced` | 409 | `remove` |
 | `pz.write_via_operations` | 403 | hook `checkWrite` |
 | `pz.system_only` | 403 | `setup`, `expireSignIns`, `deleteEndedSignIns`, `checkTasks` |
 | `pz.unknown_operation` | 422 | any unknown name |

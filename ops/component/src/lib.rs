@@ -80,6 +80,10 @@ impl postzugang_logic::Host for Kernel<'_> {
         )
     }
 
+    fn blockers_as_system(&self, ids: &[String]) -> Result<Value, String> {
+        parse(self.0.impersonate(CARRIER)?.blockers(ids)?)
+    }
+
     fn now(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
     }

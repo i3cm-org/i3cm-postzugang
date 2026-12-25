@@ -98,6 +98,8 @@ pub trait Host {
     fn order_as_assigner(&self, ops: &Value) -> Result<Value, String>;
     /// Reports a failed attempt of processing work; counted at once, whatever the operation does.
     fn fail_as_system(&self, id: &str, request: &Value) -> Result<Value, String>;
+    /// What would stand in the way of deleting these objects now, as `object.referenced` names it.
+    fn blockers_as_system(&self, ids: &[String]) -> Result<Value, String>;
     fn now(&self) -> DateTime<Utc>;
 }
 
@@ -996,6 +998,7 @@ pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if attr(&v, FORGET, "then").as_deref() == Some(DELETE) {
         return Ok(done);
     }
+    not_referenced(host, &id)?;
     let mut ops = end_signins(
         host,
         &id,
@@ -1010,6 +1013,39 @@ pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
     host.order_as_system(&guarded(ops, &[&v]))
         .map_err(|e| or_busy(e, &id))?;
     Ok(done)
+}
+
+/// Refuses when a living object of another module points at the connection: the kernel would refuse
+/// to delete it (`object.referenced`), but only after the drone has dropped the token. Names the
+/// fields, not the objects: the carrier may read objects that the caller may not.
+fn not_referenced(host: &dyn Host, id: &str) -> Result<(), String> {
+    let mut ids = host.ends_as_system(id, "signIns")?;
+    ids.push(id.into());
+    let found = host.blockers_as_system(&ids)?;
+    let list = found.get("blockers").and_then(Value::as_array);
+    let hidden = found.get("more_hidden").and_then(Value::as_bool) == Some(true);
+    if list.is_none_or(Vec::is_empty) && !hidden {
+        return Ok(());
+    }
+    let mut fields: Vec<String> = list
+        .into_iter()
+        .flatten()
+        .filter_map(|b| {
+            Some(format!(
+                "{}.{}",
+                b.get("type")?.as_str()?,
+                b.get("field")?.as_str()?
+            ))
+        })
+        .collect();
+    fields.sort();
+    fields.dedup();
+    Err(error_status(
+        "pz.referenced",
+        "other objects point at this connection",
+        json!({ "connection": id, "fields": fields, "hint": "take the connection out of these objects first, or use disconnect: it keeps the connection" }),
+        409,
+    ))
 }
 
 /// Deletes a connection with its sign-ins. Its address is free with that, also in the same order:

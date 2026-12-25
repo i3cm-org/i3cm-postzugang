@@ -6,7 +6,7 @@ import type { CarrierDef, FilterDef, HookDef, OperationDef, ProfileDef, Schedule
  * The token never lies in the kernel; the module holds the state, the drone holds the token. `mail` does not know this module: it reads a
  * connection as a plain object by id. Not mandatory.
  */
-export const module = { name: "postzugang", requires: ["base", "dms", "mail", "tasks"], version: "0.11.0", minKernel: "0.13.0-alpha.2" };
+export const module = { name: "postzugang", requires: ["base", "dms", "mail", "tasks"], version: "0.12.0", minKernel: "0.13.0-alpha.5" };
 export const rooms: string[] = ["postzugang"];
 
 export const profiles: ProfileDef[] = [

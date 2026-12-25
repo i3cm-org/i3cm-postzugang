@@ -476,6 +476,20 @@ impl Host for Mock {
             .push((id.to_string(), request.clone()));
         Ok(json!({ "failed": true }))
     }
+    fn blockers_as_system(&self, ids: &[String]) -> Result<Value, String> {
+        let objs = self.objs.borrow();
+        let found: Vec<Value> = objs
+            .values()
+            .filter(|o| !o.frozen)
+            .flat_map(|o| &o.refs)
+            .filter(|(_, from, to)| ids.contains(to) && !ids.contains(from))
+            .map(|(r, from, to)| {
+                let (type_, field) = r.rsplit_once('.').unwrap();
+                json!({ "object": from, "type": type_, "field": field, "target": to })
+            })
+            .collect();
+        Ok(json!({ "total": found.len(), "blockers": found, "more_hidden": false }))
+    }
     fn now(&self) -> DateTime<Utc> {
         *self.now.borrow()
     }
@@ -2094,4 +2108,25 @@ fn setup_passes_by_frozen_objects() {
         assert_eq!((o.version, o.parts.len(), o.refs.len()), (0, 1, 1), "{id}");
     }
     assert!(part(&m.view("live").unwrap(), TASK).is_some());
+}
+
+#[test]
+fn a_connection_others_point_at_is_not_removed_and_keeps_its_token() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    m.put("p1", "projects", "projects:Project", json!({}));
+    m.objs.borrow_mut().get_mut("p1").unwrap().refs =
+        vec![("projects:Project.mailbox".into(), "p1".into(), c.clone())];
+    let e: Value =
+        serde_json::from_str(&remove(m.as_("anna"), &json!({ "id": c })).unwrap_err()).unwrap();
+    assert_eq!(e["error_id"], "pz.referenced");
+    assert_eq!(e["params"]["fields"], json!(["projects:Project.mailbox"]));
+    assert!(!e.to_string().contains("p1"), "names no object");
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("verbunden"));
+    assert_eq!(m.a(&c, FORGET, "then"), Value::Null);
+    // disconnecting deletes nothing
+    disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
+    // a frozen object shows the connection as it was and holds nothing
+    m.objs.borrow_mut().get_mut("p1").unwrap().frozen = true;
+    remove(m.as_("anna"), &json!({ "id": c })).unwrap();
 }
