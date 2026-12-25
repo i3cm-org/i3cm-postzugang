@@ -878,6 +878,10 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let done = host
         .order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>()))
         .map_err(|e| or_replaced(e, &replaced))?;
+    if !replaced.is_empty() {
+        // it may be the connection of somebody else: no id
+        not_referenced(host, &[], json!({}))?;
+    }
     sync_own_space(host, &me)?;
     Ok(
         json!({ "connection": done.get("c").cloned().unwrap_or(Value::Null), "signIn": done.get("si").cloned().unwrap_or(Value::Null) }),
@@ -998,7 +1002,6 @@ pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if attr(&v, FORGET, "then").as_deref() == Some(DELETE) {
         return Ok(done);
     }
-    not_referenced(host, &id)?;
     let mut ops = end_signins(
         host,
         &id,
@@ -1012,22 +1015,25 @@ pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
     ops.extend(forget_ops(&v, &id, DELETE, &ts(host.now())));
     host.order_as_system(&guarded(ops, &[&v]))
         .map_err(|e| or_busy(e, &id))?;
+    let mut whole = host.ends_as_system(&id, "signIns")?;
+    whole.push(id.clone());
+    not_referenced(host, &whole, json!({ "connection": id }))?;
     Ok(done)
 }
 
-/// Refuses when a living object of another module points at the connection: the kernel would refuse
-/// to delete it (`object.referenced`), but only after the drone has dropped the token. Names the
-/// fields, not the objects: the carrier may read objects that the caller may not.
-fn not_referenced(host: &dyn Host, id: &str) -> Result<(), String> {
-    let mut ids = host.ends_as_system(id, "signIns")?;
-    ids.push(id.into());
-    let found = host.blockers_as_system(&ids).map_err(|e| or_busy(e, id))?;
-    let list = found.get("blockers").and_then(Value::as_array);
-    let hidden = found.get("more_hidden").and_then(Value::as_bool) == Some(true);
-    if list.is_none_or(Vec::is_empty) && !hidden {
+/// Refuses when a living object outside points at the connection or its sign-ins: the kernel would
+/// refuse to delete them (`object.referenced`), but only after the drone has dropped the token. Asked
+/// after our own writes, which end the links of the task; the error takes them back with the whole
+/// operation. `ids`: what would be deleted, empty after a delete. Names the fields, not the objects:
+/// the carrier may read objects that the caller may not.
+fn not_referenced(host: &dyn Host, ids: &[String], mut params: Value) -> Result<(), String> {
+    let found = host.blockers_as_system(ids)?;
+    if !is_referenced(&found) {
         return Ok(());
     }
-    let mut fields: Vec<String> = list
+    let mut fields: Vec<String> = found
+        .get("blockers")
+        .and_then(Value::as_array)
         .into_iter()
         .flatten()
         .filter_map(|b| {
@@ -1040,12 +1046,27 @@ fn not_referenced(host: &dyn Host, id: &str) -> Result<(), String> {
         .collect();
     fields.sort();
     fields.dedup();
+    params["fields"] = json!(fields);
+    // what the carrier does not read: an administrator finds it with GET /v1/objects/{id}/blockers
+    params["moreHidden"] = json!(found.get("more_hidden") == Some(&json!(true)));
+    params["hint"] = json!(
+        "take the connection and its sign-ins out of these objects first; disconnect works, it keeps the connection"
+    );
     Err(error_status(
         "pz.referenced",
-        "other objects point at this connection",
-        json!({ "connection": id, "fields": fields, "hint": "take the connection out of these objects first; disconnect works, it keeps the connection" }),
+        "other objects point at this connection or its sign-ins",
+        params,
         409,
     ))
+}
+
+/// Does the answer of `blockers` name a reference, or say that there are some the carrier cannot read?
+fn is_referenced(found: &Value) -> bool {
+    found
+        .get("blockers")
+        .and_then(Value::as_array)
+        .is_some_and(|b| !b.is_empty())
+        || found.get("more_hidden") == Some(&json!(true))
 }
 
 /// Deletes a connection with its sign-ins. Its address is free with that, also in the same order:
@@ -1081,7 +1102,6 @@ pub fn force_remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
             409,
         ));
     }
-    not_referenced(host, &id)?;
     // a task on a frozen connection goes with it; taking it off would be a write
     let mut ops = if frozen {
         Vec::new()
@@ -1091,6 +1111,7 @@ pub fn force_remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
     ops.extend(delete_connection_ops(host, &id)?);
     host.order_as_system(&guarded(ops, &[&v]))
         .map_err(|e| or_busy(e, &id))?;
+    not_referenced(host, &[], json!({ "connection": id }))?;
     Ok(json!({ "connection": id, "deleted": true }))
 }
 
@@ -2107,7 +2128,10 @@ pub fn delete_ended_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, 
     let mut views = Vec::new();
     for id in ids(&host.query_as_system(SIGNIN, &filter)?) {
         let si = host.get_as_system(&id)?;
-        if may_be_deleted(&si, host.now()) {
+        // one that somebody points at stays; it would make the whole order fail
+        if may_be_deleted(&si, host.now())
+            && !is_referenced(&host.blockers_as_system(std::slice::from_ref(&id))?)
+        {
             views.push((id, si));
         }
     }

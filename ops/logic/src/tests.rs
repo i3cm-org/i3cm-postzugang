@@ -430,16 +430,22 @@ impl Host for Mock {
                             "{r} {end}"
                         );
                     }
-                    if let Some(o) = self.objs.borrow_mut().get_mut(&id) {
+                    let mut objs = self.objs.borrow_mut();
+                    if let Some(o) = objs.get_mut(&id) {
                         o.refs.retain(|(r, _, _)| !r.ends_with(&format!(".{end}")));
+                    }
+                    // the other end of the reference
+                    for o in objs.values_mut() {
+                        o.refs.retain(|(r, _, t)| t != &id || reverse_end(r) != end);
                     }
                 }
                 "delete" => {
                     let id = resolve(&local, op["id"].as_str().unwrap());
                     let mut objs = self.objs.borrow_mut();
                     objs.remove(&id);
+                    // the links others hold stay (from kernel 0.13.0-beta.1 on)
                     for o in objs.values_mut() {
-                        o.refs.retain(|(_, f, t)| f != &id && t != &id);
+                        o.refs.retain(|(_, f, _)| f != &id);
                     }
                 }
                 other => panic!("op {other}"),
@@ -486,7 +492,14 @@ impl Host for Mock {
             .values()
             .filter(|o| !o.frozen)
             .flat_map(|o| &o.refs)
-            .filter(|(_, from, to)| ids.contains(to) && !ids.contains(from))
+            // no ids: what the deletes so far leave in the way
+            .filter(|(_, from, to)| {
+                if ids.is_empty() {
+                    !objs.contains_key(to)
+                } else {
+                    ids.contains(to) && !ids.contains(from)
+                }
+            })
             .map(|(r, from, to)| {
                 let (type_, field) = r.rsplit_once('.').unwrap();
                 json!({ "object": from, "type": type_, "field": field, "target": to })
@@ -2114,32 +2127,69 @@ fn setup_passes_by_frozen_objects() {
     assert!(part(&m.view("live").unwrap(), TASK).is_some());
 }
 
-#[test]
-fn a_connection_others_point_at_is_not_removed_and_keeps_its_token() {
-    let m = Mock::new();
-    let (c, _) = connected(&m);
+/// An object of another module that points at `to`.
+fn points_at(m: &Mock, reference: &str, to: &str) {
     m.put("p1", "projects", "projects:Project", json!({}));
     m.objs.borrow_mut().get_mut("p1").unwrap().refs =
-        vec![("projects:Project.mailbox".into(), "p1".into(), c.clone())];
-    let e: Value =
-        serde_json::from_str(&remove(m.as_("anna"), &json!({ "id": c })).unwrap_err()).unwrap();
-    assert_eq!(e["error_id"], "pz.referenced");
-    assert_eq!(e["params"]["fields"], json!(["projects:Project.mailbox"]));
-    assert!(!e.to_string().contains("p1"), "names no object");
-    assert_eq!(m.a(&c, CONNECTION, "status"), json!("verbunden"));
-    assert_eq!(m.a(&c, FORGET, "then"), Value::Null);
-    // disconnecting deletes nothing
-    disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
-    // nor does an administrator get rid of it by force
+        vec![(reference.into(), "p1".into(), to.into())];
+}
+
+#[test]
+fn a_connection_others_point_at_is_not_removed() {
+    let refused = |e: String| {
+        let e: Value = serde_json::from_str(&e).unwrap();
+        assert_eq!(e["error_id"], "pz.referenced");
+        assert_eq!(e["params"]["fields"], json!(["projects:Project.mailbox"]));
+        assert!(!e.to_string().contains("p1"), "names no object");
+    };
+    // the kernel takes back the writes of an operation that fails; the mock does not
+    for sign_in_too in [false, true] {
+        let m = Mock::new();
+        let (c, si) = connected(&m);
+        points_at(
+            &m,
+            "projects:Project.mailbox",
+            if sign_in_too { &si } else { &c },
+        );
+        disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
+        refused(remove(m.as_("anna"), &json!({ "id": c })).unwrap_err());
+    }
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    points_at(&m, "projects:Project.mailbox", &c);
     m.objs.borrow_mut().get_mut(&c).unwrap().frozen = true;
-    let e = force_remove(m.as_("admin"), &json!({ "id": c })).unwrap_err();
-    assert_eq!(eid(&e), "pz.referenced");
-    m.objs.borrow_mut().get_mut(&c).unwrap().frozen = false;
-    m.held.borrow_mut().push(c.clone());
-    let e = remove(m.as_("anna"), &json!({ "id": c })).unwrap_err();
-    assert_eq!(eid(&e), "pz.busy");
-    m.held.borrow_mut().clear();
+    refused(force_remove(m.as_("admin"), &json!({ "id": c })).unwrap_err());
     // a frozen object shows the connection as it was and holds nothing
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    points_at(&m, "projects:Project.mailbox", &c);
     m.objs.borrow_mut().get_mut("p1").unwrap().frozen = true;
     remove(m.as_("anna"), &json!({ "id": c })).unwrap();
+}
+
+#[test]
+fn a_subtask_of_the_task_does_not_keep_the_connection() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    connection_state(
+        m.as_("drone"),
+        &json!({ "id": c, "status": "abgelaufen", "error": { "class": "auth", "code": "x" } }),
+    )
+    .unwrap();
+    assert_ne!(m.a(&c, TASK, "subject"), Value::Null);
+    points_at(&m, "tasks:Task.parent", &c);
+    remove(m.as_("anna"), &json!({ "id": c })).unwrap();
+}
+
+#[test]
+fn an_ended_sign_in_somebody_points_at_does_not_hold_up_the_others() {
+    let m = Mock::new();
+    let (_, si) = connected(&m);
+    points_at(&m, "tasks:Task.concerns", &si);
+    m.later(40 * 24 * 60);
+    let r = delete_ended_sign_ins(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(r["deleted"], json!([]));
+    m.objs.borrow_mut().get_mut("p1").unwrap().refs.clear();
+    let r = delete_ended_sign_ins(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(r["deleted"], json!([si]));
 }

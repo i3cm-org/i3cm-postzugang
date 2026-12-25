@@ -182,8 +182,10 @@ Caller: as for `disconnect`, or an administrator.
   `{"class":"user","code":"pz.removed"}`, and the connection becomes `getrennt` and carries
   `ForgetToken` with `then = delete`.
 - While the drone holds its lock on the connection: `pz.busy` (409); try again in a moment.
-- When a living object of another module points at the connection: `pz.referenced` (409), and nothing
-  changes. `fields` in the params names the fields (`<type>.<field>`), not the objects; `disconnect` works.
+- When a living object points at the connection or one of its sign-ins (such as a task that concerns it):
+  `pz.referenced` (409), and nothing changes. `fields` in the params names the fields (`<type>.<field>`) that the module
+  can read, not the objects; `moreHidden` says that there are others, of modules it does not read.
+  `GET /v1/objects/{id}/blockers` lists those the caller reads; `disconnect` works. The task on the connection and its subtasks do not count.
 
 The drone drops the token and reports `forgotten`; the module then deletes the connection.
 
@@ -200,7 +202,7 @@ Caller: an administrator. Anyone else gets `pz.not_found`.
 The connection must carry `ForgetToken` with `requestedAt` at least 7 days ago, also when the drone
 has given up and the failure is in the failure list; or it is frozen, then at once, because nothing
 can be written there and `remove` answers `object.frozen`. Otherwise `pz.not_stuck` (409), params
-`{status}`. A living object of another module that points at the connection holds it: `pz.referenced` (409).
+`{status}`. A living object that points at the connection or a sign-in holds it: `pz.referenced` (409).
 
 State changes: the sign-ins of the connection and the connection are deleted. A deleted object holds
 no unique value, so the mailbox can be connected again.
@@ -463,8 +465,8 @@ end; the next run tries again.
 Runs every hour (`FREQ=HOURLY;INTERVAL=1`), only as the carrier (`pz.system_only`). It deletes
 sign-ins in `fertig`, `abgelaufen`, `abgelehnt` or `abgebrochen` more than 30 days after
 `requestedAt`, at most 50 per run, in one order. Connections do not change. Frozen sign-ins stay.
-If one of them cannot be deleted, for example because somebody holds a lock on it, the whole run
-fails and the next one tries again.
+Those a living object points at stay. If one cannot be deleted for another reason, for example because
+somebody holds a lock on it, the whole run fails and the next one tries again.
 
 Answer: `{"deleted": [<ids>]}`.
 
@@ -615,7 +617,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.account_mismatch` | 422 | `signInDone` |
 | `pz.other_account` | 422 | `signInDone` |
 | `pz.mailbox_differs` | 409 | `mailboxCreated` |
-| `pz.referenced` | 409 | `remove`, `forceRemove` |
+| `pz.referenced` | 409 | `remove`, `forceRemove`, `connect` (the connection it would replace) |
 | `pz.write_via_operations` | 403 | hook `checkWrite` |
 | `pz.system_only` | 403 | `setup`, `expireSignIns`, `deleteEndedSignIns`, `checkTasks` |
 | `pz.unknown_operation` | 422 | any unknown name |

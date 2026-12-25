@@ -66,7 +66,8 @@ A pause is no lock-out: the account keeps its rights and its token. To shut the 
 
 It needs kernel 0.13.0-beta.1 or later; the drone stays at 0.5.1. Update the kernel first: an older one refuses the module.
 
-- `remove` and `forceRemove` refuse a connection that objects of other modules still point at (`pz.referenced`), before the drone drops the token. The message names the type and the field; take the connection out there first. `disconnect` works meanwhile.
+- `remove` and `forceRemove` refuse a connection that other objects still point at, or at one of its sign-ins (`pz.referenced`), before the drone drops the token; a task that concerns the connection is one. The message names the type and the field where the module can read them (`fields`), or only that there are such objects (`moreHidden`); `GET /v1/objects/{id}/blockers` lists them for a tenant administrator. Take the connection out there first. If something points at the connection only after `remove`, the drone drops the token, the connection stays as `getrennt` in the failure list, and a retry deletes it once nothing points at it. `disconnect` works meanwhile.
+- An ended sign-in that something points at is not deleted after 30 days, but stays until nothing does.
 - Connections, sign-ins, rooms and settings of the module cannot be cloned (`object.no_clone`).
 
 ### Upgrading to version 0.11.0

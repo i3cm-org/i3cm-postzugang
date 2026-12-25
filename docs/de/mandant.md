@@ -66,7 +66,8 @@ Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein 
 
 Diese Fassung braucht Kern 0.13.0-beta.1 oder neuer; die Drohne bleibt bei 0.5.1. Aktualisieren Sie zuerst den Kern: Ein älterer lehnt das Modul ab.
 
-- `remove` und `forceRemove` lehnen eine Verbindung ab, auf die noch Objekte anderer Module zeigen (`pz.referenced`), und zwar bevor die Drohne das Token löscht. Die Meldung nennt Typ und Feld; nehmen Sie die Verbindung dort zuerst heraus. `disconnect` geht in der Zwischenzeit.
+- `remove` und `forceRemove` lehnen eine Verbindung ab, auf die oder auf deren Anmeldungen noch andere Objekte zeigen (`pz.referenced`), und zwar bevor die Drohne das Token löscht. Dazu gehört auch eine Aufgabe, die die Verbindung betrifft. Die Meldung nennt Typ und Feld, soweit das Modul sie lesen darf (`fields`), sonst nur, dass es solche Objekte gibt (`moreHidden`); der Mandantenverwaltung listet `GET /v1/objects/{id}/blockers` sie auf. Nehmen Sie die Verbindung dort zuerst heraus. Entsteht ein solcher Verweis erst nach dem `remove`, löscht die Drohne das Token, die Verbindung steht als `getrennt` in der Fehlerliste, und ein erneuter Versuch löscht sie, sobald nichts mehr auf sie zeigt. `disconnect` geht in der Zwischenzeit.
+- Eine beendete Anmeldung, auf die etwas zeigt, wird nicht nach 30 Tagen gelöscht, sondern bleibt, bis nichts mehr auf sie zeigt.
 - Verbindungen, Anmeldungen, Räume und Einstellungen des Moduls lassen sich nicht klonen (`object.no_clone`).
 
 ### Update auf die Fassung 0.11.0
