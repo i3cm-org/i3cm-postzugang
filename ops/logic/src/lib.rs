@@ -880,7 +880,11 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
         .map_err(|e| or_replaced(e, &replaced))?;
     if !replaced.is_empty() {
         // it may be the connection of somebody else: no id
-        not_referenced(host, &[], json!({}))?;
+        not_referenced(
+            host,
+            &[],
+            json!({ "hint": "an earlier connection of this mailbox that never got connected is still in use elsewhere; ask an administrator" }),
+        )?;
     }
     sync_own_space(host, &me)?;
     Ok(
@@ -1049,9 +1053,11 @@ fn not_referenced(host: &dyn Host, ids: &[String], mut params: Value) -> Result<
     params["fields"] = json!(fields);
     // what the carrier does not read: an administrator finds it with GET /v1/objects/{id}/blockers
     params["moreHidden"] = json!(found.get("more_hidden") == Some(&json!(true)));
-    params["hint"] = json!(
-        "take the connection and its sign-ins out of these objects first; disconnect works, it keeps the connection"
-    );
+    if params.get("hint").is_none() {
+        params["hint"] = json!(
+            "take the connection and its sign-ins out of these objects first; disconnect works, it keeps the connection"
+        );
+    }
     Err(error_status(
         "pz.referenced",
         "other objects point at this connection or its sign-ins",
