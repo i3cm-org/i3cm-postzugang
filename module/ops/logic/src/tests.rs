@@ -11,6 +11,7 @@ struct Obj {
     parts: BTreeMap<String, serde_json::Map<String, Value>>,
     refs: Vec<(String, String, String)>, // (reference "ns:Type.end", from, to)
     version: i64,
+    frozen: bool,
 }
 /// a hook that runs once before the next order is checked
 type BeforeOrder = Box<dyn FnOnce(&Mock)>;
@@ -163,7 +164,7 @@ impl Mock {
             }
         }
         Some(
-            json!({ "id": id, "room": o.room, "rooms": [o.room], "parts": parts, "references": refs, "_version": o.version }),
+            json!({ "id": id, "room": o.room, "rooms": [o.room], "parts": parts, "references": refs, "_version": o.version, "frozen": o.frozen }),
         )
     }
 }
@@ -300,6 +301,13 @@ impl Host for Mock {
                         409,
                     ));
                 }
+            }
+        }
+
+        for op in ops.as_array().unwrap() {
+            let on = op.get("id").or(op.get("from")).and_then(Value::as_str);
+            if on.is_some_and(|id| self.objs.borrow().get(id).is_some_and(|o| o.frozen)) {
+                return Err(error_status("object.frozen", "frozen", json!({}), 409));
             }
         }
 
@@ -1923,4 +1931,40 @@ fn a_frozen_object_keeps_its_reference_and_is_still_found() {
     view["frozen"] = json!(true);
     assert!(plain_person_ops(&view, &si, SIGNIN).is_empty());
     assert_eq!(person_of(&view, SIGNIN).as_deref(), Some("anna"));
+}
+
+#[test]
+fn setup_passes_by_frozen_objects() {
+    let m = Mock::new();
+    m.person("anna", "anna@firma.de");
+    // none has an `importSince`: every one would be written
+    for (id, st) in [
+        ("f1", "abgelaufen"),
+        ("f2", "verbunden"),
+        ("f3", "trennen"),
+        ("f4", "getrennt"),
+        ("live", "abgelaufen"),
+    ] {
+        m.put(
+            id,
+            "r1",
+            CONNECTION,
+            json!({ "address": format!("{id}@firma.de"), "ownerId": "anna", "status": st }),
+        );
+        let mut objs = m.objs.borrow_mut();
+        let o = objs.get_mut(id).unwrap();
+        o.refs.push((
+            "postzugang:Connection.owner".into(),
+            id.into(),
+            "anna".into(),
+        ));
+        o.frozen = id != "live";
+    }
+    m.objs.borrow_mut().get_mut("cfg").unwrap().frozen = true;
+    run_setup(&m);
+    for id in ["f1", "f2", "f3", "f4", "cfg"] {
+        let o = m.objs.borrow().get(id).cloned().unwrap();
+        assert_eq!((o.version, o.parts.len(), o.refs.len()), (0, 1, 1), "{id}");
+    }
+    assert!(part(&m.view("live").unwrap(), TASK).is_some());
 }

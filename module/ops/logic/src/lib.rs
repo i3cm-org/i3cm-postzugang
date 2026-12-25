@@ -1613,9 +1613,13 @@ fn expired(view: &Value) -> bool {
     }
 }
 
-/// Brings a connection of an earlier version up to date.
+/// Brings a connection of an earlier version up to date. A frozen one stays as it is: the kernel
+/// refuses every write on it, and one refusal would keep the module blocked for the whole tenant.
 fn take_over(host: &dyn Host, id: &str, now: &str) -> Result<(), String> {
     let v = host.get_as_system(id)?;
+    if is_frozen(&v) {
+        return Ok(());
+    }
     let mut ops = Vec::new();
     if attr(&v, CONNECTION, "importSince").is_none() {
         ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "importSince": now, "importState": "aus" } } }));
@@ -1630,8 +1634,7 @@ fn take_over(host: &dyn Host, id: &str, now: &str) -> Result<(), String> {
         _ if expired(&v) => ops.extend(task_ops(host, &v, id)?),
         // also while a new sign-in runs: it may be cancelled
         st if (st == "verbunden" || st == "anmeldung" && back_to_before(&v) == "verbunden")
-            && part(&v, FETCH_CHECK).is_none()
-            && !is_frozen(&v) =>
+            && part(&v, FETCH_CHECK).is_none() =>
         {
             ops.push(facet_op(&v, id, FETCH_CHECK, json!({ "okAt": now })));
         }
@@ -1704,7 +1707,7 @@ pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
                 } else {
                     expired(&v)
                 };
-                if !wanted || v.get("frozen") == Some(&json!(true)) {
+                if !wanted || is_frozen(&v) {
                     continue;
                 }
                 let ops = task_ops(host, &v, &id)?;
@@ -1793,7 +1796,7 @@ pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
     // the drone gets its time from now on
     if let Some(id) = config.as_str() {
         let v = host.get_as_system(id)?;
-        if part(&v, DRONE_CHECK).is_none() {
+        if part(&v, DRONE_CHECK).is_none() && !is_frozen(&v) {
             let ops: Vec<Value> = contact_op(&v, host.now()).into_iter().collect();
             host.order_as_system(&guarded(ops, &[&v]))?;
         }
