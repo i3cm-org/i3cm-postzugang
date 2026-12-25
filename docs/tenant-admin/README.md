@@ -14,7 +14,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 ## Prerequisites
 
-- **Kernel 0.13 or later.**
+- **Kernel 0.13.0-alpha.2 or later.**
 - **Module `tasks` 0.7 or later.** An expired sign-in becomes a task at the connection.
 - **Modules `mail` 0.16 or later and `dms` 0.6 or later.** The module `postzugang` requires `base`, `dms`, `mail` and `tasks`. With an older `mail` use `postzugang` 0.6. `mail` also runs without `postzugang`.
 - **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
@@ -62,6 +62,10 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading to version 0.10.0
+
+It needs kernel 0.13.0-alpha.2 or later; the drone stays at 0.5.0. Update the kernel first: an older one refuses the module, because there the address of a removed connection would stay taken. A removed connection now keeps its address in the deleted object and in the history; before, the address was overwritten in the deleted object and stayed only in the history. The mailbox can be connected again as before.
+
 ### Upgrading to version 0.9.0
 
 Update the module; the drone stays at 0.5.0. From now on the kernel refuses to freeze a connection, a sign-in, the own room of a person (`postzugang:Space`) or the settings (`object.no_freeze`). What is frozen already stays frozen, and freezing cannot be undone: a frozen connection can no longer be signed in, disconnected or removed, the drone keeps its token, and its address stays taken; with frozen settings a standstill may not be reported. An open sign-in that was frozen no longer keeps the others from expiring, but it stays open, its connection stays in the state "signing in", and it can keep the drone from starting other sign-ins. The operator can still freeze such an object by a redaction, but only with `--freeze-structure`.
@@ -90,7 +94,7 @@ Update the module and the drone (0.4.0) together: stop the drone, update the mod
 
 ### Upgrading to version 0.4.0
 
-1. Upgrade the kernel to 0.13 and `tasks` to 0.7 first. An older kernel refuses the module. It does not check the version of `tasks`: with an older one the drone cannot report an expired sign-in, and the update fails if a connection has already expired.
+1. Upgrade the kernel to 0.13.0-alpha.2 or later and `tasks` to 0.7 first. An older kernel refuses the module. It does not check the version of `tasks`: with an older one the drone cannot report an expired sign-in, and the update fails if a connection has already expired.
 2. Update the module. Connections that have already expired get their task during the update.
 3. Assign `processOwner` to whoever is to look after connections without an active person. Without a holder nobody sees these tasks through this role.
 

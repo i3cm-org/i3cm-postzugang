@@ -199,9 +199,8 @@ The connection must carry `ForgetToken` with `requestedAt` at least 7 days ago, 
 has given up and the failure is in the failure list. Otherwise
 `pz.not_stuck` (409), params `{status}`.
 
-State changes: the sign-ins of the connection are deleted, `address` becomes `entfernt:<id>`, the
-connection is deleted. The kernel deletes softly and keeps unique values of deleted objects; the
-overwritten address makes the mailbox connectable again.
+State changes: the sign-ins of the connection and the connection are deleted. A deleted object holds
+no unique value, so the mailbox can be connected again.
 
 The drone may still hold an entry for the connection. It drops it during reconciliation (see
 [drone-protocol.md](drone-protocol.md#reconciliation)).
@@ -344,7 +343,7 @@ list clears that.
 | `ForgetToken` on the connection | Effect | Answer |
 |---|---|---|
 | `then = keep` | `ForgetToken` and a task taken off, `revokeHint = true` | `{"connection": "<id>", "status": "getrennt"}` |
-| `then = delete` | Sign-ins deleted, `address = entfernt:<id>`, connection deleted | `{"connection": "<id>", "deleted": true}` |
+| `then = delete` | Sign-ins and connection deleted | `{"connection": "<id>", "deleted": true}` |
 | none | `pz.wrong_state` (409), hint to keep the token | — |
 
 ### `mailboxCreated`
@@ -597,7 +596,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.mailbox_connected` | 409 | `connect` |
 | `pz.broken_space` | 409 | `connect`, `signIn` |
 | `pz.sign_in_running` | 409 | `signIn` |
-| `pz.busy` | 409 | `connect`, `signIn`; also when two calls at once make the own room of a person or connect the same mailbox |
+| `pz.busy` | 409 | `connect`, `signIn`; also when two calls at once make the own room of a person or connect the same mailbox, or replace the same connection that never got connected |
 | `pz.not_stuck` | 409 | `forceRemove` |
 | `pz.token_not_dropped` | 409 | hook `checkWrite` ("discard" in the failure list) |
 | `pz.still_watched` | 409 | hook `checkWrite` ("discard" in the failure list) |

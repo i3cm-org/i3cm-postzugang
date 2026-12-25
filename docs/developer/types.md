@@ -36,7 +36,7 @@ that room decide who sees and operates it.
 |---|---|---|---|
 | `owner` | `Ref<PersonAccount, "postzugangConnections">` | no | No longer set (before 0.8.0). `setup` removes it. |
 | `ownerId` | `string`, `@indexed` | yes | Account id of the person who created the connection, a plain string, readable without the right to read accounts. No rights follow from it. Set at `connect`, never changed; it stays when the account is deleted. |
-| `address` | `string`, `@unique`, `@indexed` | yes | Sign-in name of the mailbox, lower case. Unique in the tenant. Never changed while the connection exists; on deletion it becomes `entfernt:<id>` so that the address is free again. |
+| `address` | `string`, `@unique`, `@indexed` | yes | Sign-in name of the mailbox, lower case. Unique in the tenant. Never changed. A deleted connection keeps it, and it is free again for a new one; connections deleted before 0.10.0 hold `entfernt:<id>` instead. |
 | `status` | `Enum`, `@indexed` | yes | See [Connection status](#connection-status). |
 | `statusBefore` | `Enum<"getrennt" \| "verbunden" \| "abgelaufen" \| "fehler">` | no | The status before the running sign-in. A sign-in that does not succeed sets `status` back to it (`getrennt` if missing). |
 | `statusAt` | `DateTime` | yes | When `status` last changed. |

@@ -14,7 +14,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 ## Voraussetzungen
 
-- **Kern 0.13 oder neuer.**
+- **Kern 0.13.0-alpha.2 oder neuer.**
 - **Modul `tasks` 0.7 oder neuer.** Eine abgelaufene Anmeldung wird eine Aufgabe an der Verbindung.
 - **Module `mail` 0.16 oder neuer und `dms` 0.6 oder neuer.** Das Modul `postzugang` verlangt `base`, `dms`, `mail` und `tasks`. Mit einem älteren `mail` verwenden Sie `postzugang` 0.6. `mail` läuft auch ohne `postzugang`.
 - **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
@@ -62,6 +62,10 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Update auf die Fassung 0.10.0
+
+Diese Fassung braucht Kern 0.13.0-alpha.2 oder neuer; die Drohne bleibt bei 0.5.0. Aktualisieren Sie zuerst den Kern: Ein älterer lehnt das Modul ab, denn dort bliebe die Adresse einer entfernten Verbindung belegt. Eine entfernte Verbindung behält ihre Adresse jetzt im gelöschten Objekt und in dessen Verlauf; bisher wurde sie im gelöschten Objekt überschrieben und stand nur noch im Verlauf. Das Postfach lässt sich wie bisher neu verbinden.
+
 ### Update auf die Fassung 0.9.0
 
 Aktualisieren Sie das Modul; die Drohne bleibt bei 0.5.0. Der Kern lehnt es ab jetzt ab, eine Verbindung, eine Anmeldung, den Eintrag zum eigenen Raum einer Person (`postzugang:Space`) oder die Einstellungen einzufrieren (`object.no_freeze`). Was schon eingefroren ist, bleibt es, und Einfrieren lässt sich nicht zurücknehmen: Eine eingefrorene Verbindung lässt sich nicht mehr anmelden, trennen oder entfernen, die Drohne behält ihr Token, und ihre Adresse bleibt belegt; bei eingefrorenen Einstellungen wird ein Stillstand womöglich nicht gemeldet. Eine eingefrorene offene Anmeldung hält das Ablaufen der übrigen nicht mehr auf; sie bleibt aber offen, ihre Verbindung bleibt in der Anmeldung stehen, und sie kann die Drohne daran hindern, andere Anmeldungen zu beginnen. Der Betreiber kann ein solches Objekt mit einer Schwärzung weiterhin einfrieren, aber nur mit `--freeze-structure`.
@@ -90,7 +94,7 @@ Aktualisieren Sie Modul und Drohne (0.4.0) zusammen: Drohne anhalten, Modul aktu
 
 ### Update auf die Fassung 0.4.0
 
-1. Zuerst den Kern auf 0.13 und `tasks` auf 0.7 bringen. Ein älterer Kern lehnt das Modul ab. Die Fassung von `tasks` prüft er nicht: Mit einer älteren kann die Drohne eine abgelaufene Anmeldung nicht melden, und das Update scheitert, wenn schon eine Verbindung abgelaufen ist.
+1. Zuerst den Kern auf 0.13.0-alpha.2 oder neuer und `tasks` auf 0.7 bringen. Ein älterer Kern lehnt das Modul ab. Die Fassung von `tasks` prüft er nicht: Mit einer älteren kann die Drohne eine abgelaufene Anmeldung nicht melden, und das Update scheitert, wenn schon eine Verbindung abgelaufen ist.
 2. Das Modul aktualisieren. Schon abgelaufene Verbindungen bekommen ihre Aufgabe beim Update.
 3. `processOwner` denen zuweisen, die sich um Verbindungen ohne aktive Person kümmern. Hat niemand das Profil, sieht über diese Rolle niemand diese Aufgaben.
 

@@ -20,8 +20,6 @@ struct Mock {
     objs: RefCell<BTreeMap<String, Obj>>,
     /// runs once just before the next order is checked: a concurrent writer
     before_order: RefCell<Option<BeforeOrder>>,
-    /// unique addresses of deleted connections: the kernel deletes softly and keeps them
-    graveyard: RefCell<Vec<Value>>,
     me: RefCell<String>,
     now: RefCell<DateTime<Utc>>,
     next: RefCell<u32>,
@@ -65,7 +63,6 @@ impl Mock {
         let m = Mock {
             objs: RefCell::new(BTreeMap::new()),
             before_order: RefCell::new(None),
-            graveyard: RefCell::new(Vec::new()),
             me: RefCell::new(String::new()),
             now: RefCell::new(parse_ts("2026-12-04T10:00:00Z").unwrap()),
             next: RefCell::new(0),
@@ -336,10 +333,9 @@ impl Host for Mock {
                     }
                     // @unique address
                     if let Some(addr) = o.parts.get(CONNECTION).and_then(|p| p.get("address"))
-                        && (self.graveyard.borrow().contains(addr)
-                            || self.objs.borrow().values().any(|x| {
-                                x.parts.get(CONNECTION).and_then(|p| p.get("address")) == Some(addr)
-                            }))
+                        && self.objs.borrow().values().any(|x| {
+                            x.parts.get(CONNECTION).and_then(|p| p.get("address")) == Some(addr)
+                        })
                     {
                         return Err(error_status(
                             "integrity.not_unique",
@@ -435,13 +431,6 @@ impl Host for Mock {
                 "delete" => {
                     let id = resolve(&local, op["id"].as_str().unwrap());
                     let mut objs = self.objs.borrow_mut();
-                    if let Some(addr) = objs
-                        .get(&id)
-                        .and_then(|o| o.parts.get(CONNECTION))
-                        .and_then(|p| p.get("address"))
-                    {
-                        self.graveyard.borrow_mut().push(addr.clone());
-                    }
                     objs.remove(&id);
                     for o in objs.values_mut() {
                         o.refs.retain(|(_, f, t)| f != &id && t != &id);
@@ -807,7 +796,7 @@ fn disconnect_and_remove_wait_for_the_drone() {
     forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
     assert_eq!(m.count(CONNECTION), 0);
     assert_eq!(m.count(SIGNIN), 0);
-    // the same mailbox can be connected again (the address of the deleted one is a tombstone)
+    // the same mailbox can be connected again
     let again = connect(m.as_("anna"), &cp("anna@firma.de")).unwrap();
     assert_eq!(
         m.a(again["connection"].as_str().unwrap(), CONNECTION, "address"),
@@ -1947,6 +1936,30 @@ fn two_first_calls_at_once_make_one_space() {
     assert_eq!(eid(&e), "pz.busy");
     assert!(e.contains("\"attribute\":\"ownerId\""), "{e}");
     assert_eq!(m.count(SPACE), 1);
+}
+
+#[test]
+fn two_calls_replace_the_same_connection_at_once() {
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    cancel_sign_in(m.as_("anna"), &json!({ "id": si })).unwrap();
+    let address = m.a(&c, CONNECTION, "address");
+    let old = c.clone();
+    *m.before_order.borrow_mut() = Some(Box::new(move |m| {
+        m.objs.borrow_mut().remove(&old);
+    }));
+    let e = connect(m.as_("anna"), &cp(address.as_str().unwrap())).unwrap_err();
+    assert_eq!(eid(&e), "pz.busy", "{e}");
+    // the kernel names an object that is gone; only one this order replaces is a race
+    let gone = |id: &str| error_status("object.not_found", "", json!({ "id": id }), 404);
+    let replaced = [si, c.clone()];
+    assert_eq!(eid(&or_replaced(gone(&c), &replaced)), "pz.busy");
+    assert_eq!(
+        eid(&or_replaced(gone("room"), &replaced)),
+        "object.not_found"
+    );
+    let changed = error_status("version.changed", "", json!({ "id": c }), 409);
+    assert_eq!(eid(&or_replaced(changed, &[])), "version.changed");
 }
 
 #[test]
