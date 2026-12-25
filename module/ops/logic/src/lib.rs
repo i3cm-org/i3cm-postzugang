@@ -1613,8 +1613,9 @@ fn expired(view: &Value) -> bool {
     }
 }
 
-/// Brings a connection of an earlier version up to date. A frozen one stays as it is: the kernel
-/// refuses every write on it, and one refusal would keep the module blocked for the whole tenant.
+/// Brings a connection of an earlier version up to date. A frozen one stays as it is. In a
+/// lifecycle hook the kernel leaves out what a frozen object refuses, but not what builds on it: the
+/// link of a task that was not attached fails, and the module stays blocked for the whole tenant.
 fn take_over(host: &dyn Host, id: &str, now: &str) -> Result<(), String> {
     let v = host.get_as_system(id)?;
     if is_frozen(&v) {
@@ -2012,7 +2013,7 @@ pub fn delete_ended_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, 
     Ok(json!({ "deleted": deleted }))
 }
 
-/// Old enough and not frozen (the kernel refuses to delete a frozen object).
+/// Old enough and not frozen: whoever froze it wants to keep it.
 pub fn may_be_deleted(sign_in: &Value, now: DateTime<Utc>) -> bool {
     sign_in.get("frozen") != Some(&json!(true))
         && attr(sign_in, SIGNIN, "requestedAt")

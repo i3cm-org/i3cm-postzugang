@@ -66,7 +66,9 @@ A pause is no lock-out: the account keeps its rights and its token. To shut the 
 
 Update the module; the drone stays at 0.5.0. Connections, sign-ins and the own rooms of persons name their person only by the account id from now on. The update converts the stock, except frozen objects. This prepares for a coming kernel version in which a reference keeps its target from being deleted: the account of a person can still be deleted there. A task "sign in again" or "revoke the access" that is assigned to the person still names the account; deactivate the account first, then the hourly check hands the task to `processOwner`, at most 20 tasks per run. Reassign by hand: a task that belongs to a task tree or a series, one that was given further assignees by hand, and a closed task "revoke the access".
 
-The update writes every connection once. If it stops with `lock.held` or `order.retry`, because something else was writing a connection or the account of a person at that moment, the module stays locked with `module.upgrade_pending`; the operator repeats the module sync, and nothing is lost or done twice. A module that an earlier update (0.4.0 to 0.7.0) left in that state because of a frozen connection gets through with this version.
+The update writes every connection once, except frozen ones. If it stops with `lock.held` or `order.retry`, because something else was writing a connection or the account of a person at that moment, the module stays locked with `module.upgrade_pending`; the operator repeats the module sync, and nothing is lost or done twice. A module that an earlier update (0.4.0 to 0.7.0) left in that state because of a frozen connection gets through with this version.
+
+Do not freeze connections, sign-ins or the settings of this module. A frozen connection can no longer be signed in, disconnected or removed, the drone keeps its token, and its address stays taken; with frozen settings a standstill may not be reported.
 
 A connection stays when the account of its person is deleted: it goes on fetching, and when it needs a new sign-in, the task goes to `processOwner`.
 

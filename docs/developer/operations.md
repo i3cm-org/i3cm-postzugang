@@ -430,9 +430,9 @@ and the kernel calls it again with this `state`. A section that runs twice does 
 2. For every `Space` the reference `owner` from before 0.8.0 becomes `ownerId`. Then the assignment of `owner` to its person at its room is created, unless it is
    there. A space without a person or a room, or of a deactivated or deleted account, is counted as skipped.
 3. For every `SignIn` the reference `requestedBy` from before 0.8.0 becomes `requestedById`. Frozen
-   objects keep their references.
+   spaces and sign-ins keep their references.
 4. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
-   Settings without `DroneCheck` get one: the drone has its time from now on.
+   Settings without `DroneCheck` get one, unless they are frozen: the drone has its time from now on.
 
 Answer: `{"config": "<id>", "created": <assignments>, "skipped": <spaces>}`.
 

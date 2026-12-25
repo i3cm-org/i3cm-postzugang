@@ -304,6 +304,8 @@ impl Host for Mock {
             }
         }
 
+        // stricter than the kernel, which leaves these operations out in a lifecycle hook and lets a
+        // frozen object be deleted: the module is to send none of them
         for op in ops.as_array().unwrap() {
             let on = op.get("id").or(op.get("from")).and_then(Value::as_str);
             if on.is_some_and(|id| self.objs.borrow().get(id).is_some_and(|o| o.frozen)) {
@@ -1960,9 +1962,20 @@ fn setup_passes_by_frozen_objects() {
         ));
         o.frozen = id != "live";
     }
+    for (id, t, end) in [
+        ("fs", SPACE, "postzugang:Space.owner"),
+        ("fi", SIGNIN, "postzugang:SignIn.requestedBy"),
+    ] {
+        m.put(id, "modroom", t, json!({}));
+        let mut objs = m.objs.borrow_mut();
+        let o = objs.get_mut(id).unwrap();
+        o.refs.push((end.into(), id.into(), "anna".into()));
+        o.frozen = true;
+    }
     m.objs.borrow_mut().get_mut("cfg").unwrap().frozen = true;
     run_setup(&m);
-    for id in ["f1", "f2", "f3", "f4", "cfg"] {
+    check_tasks(m.as_("system"), &json!({})).unwrap();
+    for id in ["f1", "f2", "f3", "f4", "fs", "fi", "cfg"] {
         let o = m.objs.borrow().get(id).cloned().unwrap();
         assert_eq!((o.version, o.parts.len(), o.refs.len()), (0, 1, 1), "{id}");
     }
