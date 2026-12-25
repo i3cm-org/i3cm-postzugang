@@ -135,6 +135,23 @@ fn or_busy(e: String, id: &str) -> String {
     e
 }
 
+/// Two calls at once wrote the same unique value: the own room of a person, or the address.
+fn or_at_once(e: String) -> String {
+    if is_error(&e, "value.not_unique") || is_error(&e, "integrity.not_unique") {
+        return error_status(
+            "pz.busy",
+            "another call did the same at this moment",
+            // the kernel names the value: one that stays taken is no race
+            json!({
+                "hint": "try again; if it stays, tell an administrator",
+                "cause": serde_json::from_str::<Value>(&e).ok().and_then(|v| v.get("params").cloned())
+            }),
+            409,
+        );
+    }
+    e
+}
+
 fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
@@ -191,6 +208,29 @@ fn ids(found: &Value) -> Vec<String> {
     list.iter()
         .filter_map(|v| v.get("id").and_then(Value::as_str).map(String::from))
         .collect()
+}
+
+/// The account of the person an object belongs to: the plain id, or the reference that stood there
+/// before 0.8 as long as `setup` has not turned it into the id.
+fn person_of(view: &Value, t: &str) -> Option<String> {
+    let (id, end) = if t == SIGNIN {
+        ("requestedById", "requestedBy")
+    } else {
+        ("ownerId", "owner")
+    };
+    attr(view, t, id).or_else(|| reference(view, end))
+}
+
+/// The space of a person, also one `setup` has not worked on yet.
+fn space_of(host: &dyn Host, me: &str) -> Result<Option<String>, String> {
+    let found = ids(&host.query_as_system(SPACE, &json!({ "equals": { "ownerId": me } }))?);
+    if let Some(id) = found.into_iter().next() {
+        return Ok(Some(id));
+    }
+    Ok(host
+        .ends_as_system(me, "postzugangSpace")?
+        .into_iter()
+        .next())
 }
 
 fn id_param(params: &Value) -> Result<String, String> {
@@ -473,9 +513,7 @@ const TASK_WORK: [&str; 11] = [
 /// responsible.
 fn task_ops(host: &dyn Host, view: &Value, id: &str) -> Result<Vec<Value>, String> {
     let revoke = forgetting(view);
-    let owner = attr(view, CONNECTION, "ownerId")
-        .or_else(|| reference(view, "owner"))
-        .filter(|o| active(host, o));
+    let owner = person_of(view, CONNECTION).filter(|o| active(host, o));
     let assign =
         |o: &str| json!({ "op": "link", "reference": "tasks:Task.assignees", "from": id, "to": o });
     let role = if owner.is_none() {
@@ -576,11 +614,7 @@ pub fn valid_address(a: &str) -> bool {
 
 /// The person's own room for her sign-ins (code visible only to her): found, or made by `ops`.
 fn space_room(host: &dyn Host, me: &str, ops: &mut Vec<Value>) -> Result<String, String> {
-    match host
-        .ends_as_system(me, "postzugangSpace")?
-        .into_iter()
-        .next()
-    {
+    match space_of(host, me)? {
         Some(space) => {
             let v = host.get_as_system(&space)?;
             reference(&v, "room").ok_or_else(|| {
@@ -595,8 +629,7 @@ fn space_room(host: &dyn Host, me: &str, ops: &mut Vec<Value>) -> Result<String,
         None => {
             let parent = module_room(host)?;
             ops.push(json!({ "op": "create", "ref": "r", "room": parent, "types": { ROOM: { "name": "Postzugang" } } }));
-            ops.push(json!({ "op": "create", "ref": "s", "room": "r", "types": { SPACE: {} } }));
-            ops.push(json!({ "op": "link", "reference": "postzugang:Space.owner", "from": "s", "to": me }));
+            ops.push(json!({ "op": "create", "ref": "s", "room": "r", "types": { SPACE: { "ownerId": me } } }));
             ops.push(json!({ "op": "link", "reference": "postzugang:Space.room", "from": "s", "to": "r" }));
             Ok("r".into())
         }
@@ -616,7 +649,7 @@ fn rooms_of(view: &Value) -> Vec<&str> {
 pub enum OwnerSync {
     Created,
     Present,
-    /// the space has no owner or no room, or the account is deactivated
+    /// the space has no owner or no room, or the account is deactivated or deleted
     Skipped,
 }
 
@@ -625,10 +658,13 @@ pub enum OwnerSync {
 /// assignment in the open order: the kernel keeps such names across the orders of an operation.
 fn sync_owner(host: &dyn Host, space: &str, local: &str) -> Result<OwnerSync, String> {
     let v = host.get_as_system(space)?;
-    let (Some(owner), Some(room)) = (reference(&v, "owner"), reference(&v, "room")) else {
+    let (Some(owner), Some(room)) = (person_of(&v, SPACE), reference(&v, "room")) else {
         return Ok(OwnerSync::Skipped);
     };
-    let account = host.get_as_system(&owner)?;
+    let account = match host.get_as_system(&owner) {
+        Err(e) if is_error(&e, "object.not_found") => return Ok(OwnerSync::Skipped),
+        other => other?,
+    };
     if part(&account, ACCOUNT)
         .and_then(|p| p.get("deactivated"))
         .and_then(Value::as_bool)
@@ -656,11 +692,7 @@ fn sync_owner(host: &dyn Host, space: &str, local: &str) -> Result<OwnerSync, St
 
 /// The caller's own space after a sign-in was made; its owner has to be able to read the code.
 fn sync_own_space(host: &dyn Host, me: &str) -> Result<(), String> {
-    if let Some(space) = host
-        .ends_as_system(me, "postzugangSpace")?
-        .into_iter()
-        .next()
-    {
+    if let Some(space) = space_of(host, me)? {
         sync_owner(host, &space, "assignment")?;
     }
     Ok(())
@@ -670,7 +702,7 @@ fn sync_own_space(host: &dyn Host, me: &str) -> Result<(), String> {
 fn check_target_room(host: &dyn Host, me: &str, room: &str) -> Result<(), String> {
     let view = host.get_as_system(room)?;
     let foreign = match reference(&view, "roomSpace") {
-        Some(space) => reference(&host.get_as_system(&space)?, "owner").as_deref() != Some(me),
+        Some(space) => person_of(&host.get_as_system(&space)?, SPACE).as_deref() != Some(me),
         None => false,
     };
     if foreign || part(&view, REGISTERED).is_some() {
@@ -686,18 +718,15 @@ fn check_target_room(host: &dyn Host, me: &str, room: &str) -> Result<(), String
 
 /// At most a few sign-ins per person and hour; and a drone must be named.
 fn sign_in_allowed(host: &dyn Host, me: &str) -> Result<(), String> {
-    let now = host.now();
-    let mut recent = 0;
-    for si in host.ends_as_system(me, "postzugangSignIns")? {
-        let v = host.get_as_system(&si)?;
-        if attr(&v, SIGNIN, "requestedAt")
-            .and_then(|t| parse_ts(&t))
-            .is_some_and(|t| now - t < Duration::hours(1))
-        {
-            recent += 1;
-        }
-    }
-    if recent >= MAX_SIGNINS_PER_HOUR {
+    // `me` is an account id from the kernel, never input
+    let recent = ids(&host.query_as_system(
+        SIGNIN,
+        &json!({
+            "where": format!("requestedById = '{me}' and requestedAt > now() - 1 hours"),
+            "limit": MAX_SIGNINS_PER_HOUR
+        }),
+    )?);
+    if recent.len() >= MAX_SIGNINS_PER_HOUR {
         return Err(error_status(
             "pz.too_many_signins",
             "too many sign-ins in the last hour",
@@ -720,9 +749,8 @@ fn sign_in_allowed(host: &dyn Host, me: &str) -> Result<(), String> {
 /// Ops for a new sign-in of `me` on `conn` (local name or id), in the person's own room.
 fn sign_in_ops(host: &dyn Host, me: &str, conn: &str, ops: &mut Vec<Value>) -> Result<(), String> {
     let room = space_room(host, me, ops)?;
-    ops.push(json!({ "op": "create", "ref": "si", "room": room, "types": { SIGNIN: { "status": "wartet", "requestedAt": ts(host.now()) } } }));
+    ops.push(json!({ "op": "create", "ref": "si", "room": room, "types": { SIGNIN: { "status": "wartet", "requestedAt": ts(host.now()), "requestedById": me } } }));
     ops.push(json!({ "op": "link", "reference": "postzugang:SignIn.connection", "from": "si", "to": conn }));
-    ops.push(json!({ "op": "link", "reference": "postzugang:SignIn.requestedBy", "from": "si", "to": me }));
     Ok(())
 }
 
@@ -808,11 +836,10 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
         attrs["label"] = json!(l);
     }
     ops.push(json!({ "op": "create", "ref": "c", "room": room, "types": { CONNECTION: attrs } }));
-    ops.push(
-        json!({ "op": "link", "reference": "postzugang:Connection.owner", "from": "c", "to": me }),
-    );
     sign_in_ops(host, &me, "c", &mut ops)?;
-    let done = host.order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>()))?;
+    let done = host
+        .order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>()))
+        .map_err(or_at_once)?;
     sync_own_space(host, &me)?;
     Ok(
         json!({ "connection": done.get("c").cloned().unwrap_or(Value::Null), "signIn": done.get("si").cloned().unwrap_or(Value::Null) }),
@@ -846,7 +873,9 @@ pub fn sign_in(host: &dyn Host, params: &Value) -> Result<Value, String> {
         json!({ "op": "update", "id": id, "types": { CONNECTION: { "status": "anmeldung", "statusBefore": st, "statusAt": ts(host.now()) } } }),
     ];
     sign_in_ops(host, &me, &id, &mut ops)?;
-    let done = host.order_as_system(&guarded(ops, &[&v]))?;
+    let done = host
+        .order_as_system(&guarded(ops, &[&v]))
+        .map_err(or_at_once)?;
     sync_own_space(host, &me)?;
     Ok(json!({ "connection": id, "signIn": done.get("si").cloned().unwrap_or(Value::Null) }))
 }
@@ -856,7 +885,7 @@ pub fn cancel_sign_in(host: &dyn Host, params: &Value) -> Result<Value, String> 
     let (me, _) = person(host)?;
     let id = id_param(params)?;
     let si = get_typed(host, &id, SIGNIN)?;
-    if reference(&si, "requestedBy").as_deref() != Some(me.as_str()) {
+    if person_of(&si, SIGNIN).as_deref() != Some(me.as_str()) {
         return Err(not_found(&id));
     }
     if !open_signin(&status(&si, SIGNIN)) {
@@ -1067,7 +1096,7 @@ pub fn sign_in_start(host: &dyn Host, params: &Value) -> Result<Value, String> {
         return Err(wrong_state(&id, &status(&cv, CONNECTION)));
     }
     // für die Nachricht im Postfach: wer die Anmeldung ausgelöst hat (die Drohne liest keine Konten)
-    let requester = reference(&si, "requestedBy").and_then(|a| host.get_as_system(&a).ok());
+    let requester = person_of(&si, SIGNIN).and_then(|a| host.get_as_system(&a).ok());
     let login = requester
         .as_ref()
         .and_then(|a| attr(a, ACCOUNT, "login"))
@@ -1584,9 +1613,14 @@ fn expired(view: &Value) -> bool {
     }
 }
 
-/// Brings a connection of an earlier version up to date.
+/// Brings a connection of an earlier version up to date. A frozen one stays as it is. In a
+/// lifecycle hook the kernel leaves out what a frozen object refuses, but not what builds on it: the
+/// link of a task that was not attached fails, and the module stays blocked for the whole tenant.
 fn take_over(host: &dyn Host, id: &str, now: &str) -> Result<(), String> {
     let v = host.get_as_system(id)?;
+    if is_frozen(&v) {
+        return Ok(());
+    }
     let mut ops = Vec::new();
     if attr(&v, CONNECTION, "importSince").is_none() {
         ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "importSince": now, "importState": "aus" } } }));
@@ -1601,17 +1635,46 @@ fn take_over(host: &dyn Host, id: &str, now: &str) -> Result<(), String> {
         _ if expired(&v) => ops.extend(task_ops(host, &v, id)?),
         // also while a new sign-in runs: it may be cancelled
         st if (st == "verbunden" || st == "anmeldung" && back_to_before(&v) == "verbunden")
-            && part(&v, FETCH_CHECK).is_none()
-            && !is_frozen(&v) =>
+            && part(&v, FETCH_CHECK).is_none() =>
         {
             ops.push(facet_op(&v, id, FETCH_CHECK, json!({ "okAt": now })));
         }
         _ => {}
     }
+    ops.extend(plain_person_ops(&v, id, CONNECTION));
     if !ops.is_empty() {
         host.order_as_system(&guarded(ops, &[&v]))?;
     }
     Ok(())
+}
+
+/// The same for a space or a sign-in, which need nothing else.
+fn plain_person(host: &dyn Host, id: &str, t: &str) -> Result<(), String> {
+    let v = host.get_as_system(id)?;
+    let ops = plain_person_ops(&v, id, t);
+    if !ops.is_empty() {
+        host.order_as_system(&guarded(ops, &[&v]))?;
+    }
+    Ok(())
+}
+
+/// Before 0.8 an object named its person with a reference, and a reference keeps the account from
+/// being deleted: takes it off and keeps the id. A frozen object stays; its references hold nothing.
+fn plain_person_ops(view: &Value, id: &str, t: &str) -> Vec<Value> {
+    let (name, end) = if t == SIGNIN {
+        ("requestedById", "requestedBy")
+    } else {
+        ("ownerId", "owner")
+    };
+    let Some(person) = reference(view, end).filter(|_| !is_frozen(view)) else {
+        return Vec::new();
+    };
+    let mut ops = Vec::new();
+    if attr(view, t, name).is_none() {
+        ops.push(json!({ "op": "update", "id": id, "types": { t: { name: person } } }));
+    }
+    ops.push(unlink_all(id, end, &format!("{t}.{end}")));
+    ops
 }
 
 /// Schedule `checkTasks`: puts the tasks of connections in order, at most `TASKS_PER_RUN` per run.
@@ -1645,7 +1708,7 @@ pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
                 } else {
                     expired(&v)
                 };
-                if !wanted || v.get("frozen") == Some(&json!(true)) {
+                if !wanted || is_frozen(&v) {
                     continue;
                 }
                 let ops = task_ops(host, &v, &id)?;
@@ -1675,35 +1738,48 @@ pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
 pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
     system_only(host)?;
     let state = params.get("state").cloned().unwrap_or(Value::Null);
-    let spaces = state.get("phase").and_then(Value::as_str) == Some("spaces");
+    let phase = match state.get("phase").and_then(Value::as_str) {
+        Some("spaces") => SPACE,
+        Some("signIns") => SIGNIN,
+        _ => CONNECTION,
+    };
     let count = |k: &str| state.get(k).and_then(Value::as_u64).unwrap_or(0);
     let (mut created, mut skipped) = (count("created"), count("skipped"));
 
-    let mut filter =
-        json!({ "limit": if spaces { SETUP_PER_SECTION } else { CONNECTIONS_PER_SECTION } });
+    let limit = if phase == CONNECTION {
+        CONNECTIONS_PER_SECTION
+    } else {
+        SETUP_PER_SECTION
+    };
+    let mut filter = json!({ "limit": limit });
     if let Some(after) = state.get("after").and_then(Value::as_str) {
         filter["after"] = json!(after);
     }
-    let page = host.query_as_system(if spaces { SPACE } else { CONNECTION }, &filter)?;
+    let page = host.query_as_system(phase, &filter)?;
     let now = ts(host.now());
     for (i, id) in ids(&page).into_iter().enumerate() {
-        if spaces {
+        if phase == CONNECTION {
+            take_over(host, &id, &now)?;
+            continue;
+        }
+        plain_person(host, &id, phase)?;
+        if phase == SPACE {
             match sync_owner(host, &id, &format!("assignment{i}"))? {
                 OwnerSync::Created => created += 1,
                 OwnerSync::Skipped => skipped += 1,
                 OwnerSync::Present => {}
             }
-        } else {
-            take_over(host, &id, &now)?;
         }
     }
     let next = page.get("next").and_then(Value::as_str);
-    if next.is_some() || !spaces {
-        let phase = if spaces || next.is_none() {
-            "spaces"
-        } else {
-            "connections"
-        };
+    // connections, then spaces, then sign-ins
+    let going_on = match (phase, next) {
+        (CONNECTION, Some(_)) => Some("connections"),
+        (CONNECTION, None) | (SPACE, Some(_)) => Some("spaces"),
+        (SPACE, None) | (_, Some(_)) => Some("signIns"),
+        _ => None,
+    };
+    if let Some(phase) = going_on {
         return Ok(
             json!({ "more": true, "state": { "phase": phase, "after": next, "created": created, "skipped": skipped } }),
         );
@@ -1721,7 +1797,7 @@ pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
     // the drone gets its time from now on
     if let Some(id) = config.as_str() {
         let v = host.get_as_system(id)?;
-        if part(&v, DRONE_CHECK).is_none() {
+        if part(&v, DRONE_CHECK).is_none() && !is_frozen(&v) {
             let ops: Vec<Value> = contact_op(&v, host.now()).into_iter().collect();
             host.order_as_system(&guarded(ops, &[&v]))?;
         }
@@ -1937,7 +2013,7 @@ pub fn delete_ended_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, 
     Ok(json!({ "deleted": deleted }))
 }
 
-/// Old enough and not frozen (the kernel refuses to delete a frozen object).
+/// Old enough and not frozen: whoever froze it wants to keep it.
 pub fn may_be_deleted(sign_in: &Value, now: DateTime<Utc>) -> bool {
     sign_in.get("frozen") != Some(&json!(true))
         && attr(sign_in, SIGNIN, "requestedAt")

@@ -11,6 +11,7 @@ struct Obj {
     parts: BTreeMap<String, serde_json::Map<String, Value>>,
     refs: Vec<(String, String, String)>, // (reference "ns:Type.end", from, to)
     version: i64,
+    frozen: bool,
 }
 /// a hook that runs once before the next order is checked
 type BeforeOrder = Box<dyn FnOnce(&Mock)>;
@@ -163,7 +164,7 @@ impl Mock {
             }
         }
         Some(
-            json!({ "id": id, "room": o.room, "rooms": [o.room], "parts": parts, "references": refs, "_version": o.version }),
+            json!({ "id": id, "room": o.room, "rooms": [o.room], "parts": parts, "references": refs, "_version": o.version, "frozen": o.frozen }),
         )
     }
 }
@@ -238,6 +239,24 @@ impl Host for Mock {
                     continue;
                 }
             }
+            if let Some(w) = filter.get("where").and_then(Value::as_str)
+                && w.starts_with("requestedById")
+            {
+                let who = w.split('\'').nth(1).unwrap();
+                assert_eq!(
+                    w,
+                    format!("requestedById = '{who}' and requestedAt > now() - 1 hours")
+                );
+                let at = p
+                    .get("requestedAt")
+                    .and_then(Value::as_str)
+                    .and_then(parse_ts);
+                if p.get("requestedById") != Some(&json!(who))
+                    || at.is_none_or(|t| *self.now.borrow() - t >= Duration::hours(1))
+                {
+                    continue;
+                }
+            }
             out.push(json!({ "id": id }));
         }
         // the kernel pages when `where`, `after` or `limit` is given, by id
@@ -285,6 +304,15 @@ impl Host for Mock {
             }
         }
 
+        // stricter than the kernel, which leaves these operations out in a lifecycle hook and lets a
+        // frozen object be deleted: the module is to send none of them
+        for op in ops.as_array().unwrap() {
+            let on = op.get("id").or(op.get("from")).and_then(Value::as_str);
+            if on.is_some_and(|id| self.objs.borrow().get(id).is_some_and(|o| o.frozen)) {
+                return Err(error_status("object.frozen", "frozen", json!({}), 409));
+            }
+        }
+
         let mut local: BTreeMap<String, String> = BTreeMap::new();
         let resolve = |l: &BTreeMap<String, String>, s: &str| {
             l.get(s).cloned().unwrap_or_else(|| s.to_string())
@@ -317,6 +345,21 @@ impl Host for Mock {
                             "integrity.not_unique",
                             "address",
                             json!({}),
+                            409,
+                        ));
+                    }
+                    // @unique ownerId of a space
+                    if let Some(who) = o.parts.get(SPACE).and_then(|p| p.get("ownerId"))
+                        && self
+                            .objs
+                            .borrow()
+                            .values()
+                            .any(|x| x.parts.get(SPACE).and_then(|p| p.get("ownerId")) == Some(who))
+                    {
+                        return Err(error_status(
+                            "value.not_unique",
+                            "ownerId",
+                            json!({ "attribute": "ownerId" }),
                             409,
                         ));
                     }
@@ -1758,8 +1801,8 @@ fn setup_works_in_sections_and_leaves_out_broken_spaces() {
         out,
         json!({ "config": "cfg", "created": 120, "skipped": 2 })
     );
-    // 120 connections by 20, 122 spaces by 50
-    assert_eq!(sections, 9);
+    // 120 connections by 20, 122 spaces by 50, one round for the sign-ins
+    assert_eq!(sections, 10);
     assert_eq!(
         m.a("conn119", CONNECTION, "importSince"),
         json!("2026-12-04T10:00:00Z")
@@ -1788,4 +1831,153 @@ fn no_connection_in_a_module_room_or_the_room_of_someone_else() {
     let mut p = cp("drei@firma.de");
     p["room"] = json!(annas);
     connect(m.as_("anna"), &p).unwrap();
+}
+
+/// A person's space, connection and sign-in as 0.7 left them: with references to the account.
+fn before_plain_ids(m: &Mock) -> (String, String, String) {
+    let (c, si) = started(m);
+    let s = space_of(m, "anna").unwrap().unwrap();
+    let mut objs = m.objs.borrow_mut();
+    for (id, t, name, end) in [
+        (&s, SPACE, "ownerId", "owner"),
+        (&si, SIGNIN, "requestedById", "requestedBy"),
+        (&c, CONNECTION, "", "owner"),
+    ] {
+        let o = objs.get_mut(id).unwrap();
+        o.parts.get_mut(t).unwrap().remove(name);
+        o.refs
+            .push((format!("{t}.{end}"), id.clone(), "anna".into()));
+    }
+    drop(objs);
+    (s, c, si)
+}
+
+/// Every link from an object of the module to this account.
+fn links_to(m: &Mock, account: &str) -> Vec<String> {
+    m.objs
+        .borrow()
+        .values()
+        .flat_map(|o| o.refs.clone())
+        .filter(|(r, _, to)| to == account && r.starts_with("postzugang:"))
+        .map(|(r, _, _)| r)
+        .collect()
+}
+
+#[test]
+fn nothing_new_holds_the_account_of_a_person() {
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    assert_eq!(links_to(&m, "anna"), Vec::<String>::new());
+    assert_eq!(m.a(&c, CONNECTION, "ownerId"), json!("anna"));
+    assert_eq!(m.a(&si, SIGNIN, "requestedById"), json!("anna"));
+}
+
+#[test]
+fn setup_turns_references_to_persons_into_ids() {
+    let m = Mock::new();
+    let (s, c, si) = before_plain_ids(&m);
+    assert_eq!(links_to(&m, "anna").len(), 3);
+    let (out, _) = run_setup(&m);
+    assert_eq!(out["skipped"], json!(0));
+    assert_eq!(links_to(&m, "anna"), Vec::<String>::new());
+    assert_eq!(m.a(&s, SPACE, "ownerId"), json!("anna"));
+    assert_eq!(m.a(&c, CONNECTION, "ownerId"), json!("anna"));
+    assert_eq!(m.a(&si, SIGNIN, "requestedById"), json!("anna"));
+    // a second run changes nothing
+    let versions = |m: &Mock| -> Vec<i64> { m.objs.borrow().values().map(|o| o.version).collect() };
+    let before = versions(&m);
+    run_setup(&m);
+    assert_eq!(versions(&m), before);
+}
+
+#[test]
+fn a_person_goes_on_before_setup_came_to_her_objects() {
+    let m = Mock::new();
+    let (_, c, si) = before_plain_ids(&m);
+    cancel_sign_in(m.as_("anna"), &json!({ "id": si })).unwrap();
+    sign_in(m.as_("anna"), &json!({ "id": c })).unwrap();
+    // no second space
+    assert_eq!(m.count(SPACE), 1);
+}
+
+#[test]
+fn setup_leaves_out_the_space_of_a_deleted_account() {
+    let m = Mock::new();
+    started(&m);
+    m.objs.borrow_mut().remove("anna");
+    let (out, _) = run_setup(&m);
+    assert_eq!(out["skipped"], json!(1));
+    assert_eq!(out["created"], json!(0));
+}
+
+#[test]
+fn two_first_calls_at_once_make_one_space() {
+    let m = Mock::new();
+    m.person("anna", "anna@firma.de");
+    m.allow("anna", "r1");
+    *m.before_order.borrow_mut() = Some(Box::new(|m| {
+        m.put("other", "modroom", SPACE, json!({ "ownerId": "anna" }));
+    }));
+    let e = connect(m.as_("anna"), &cp("eins@firma.de")).unwrap_err();
+    assert_eq!(eid(&e), "pz.busy");
+    assert!(e.contains("\"attribute\":\"ownerId\""), "{e}");
+    assert_eq!(m.count(SPACE), 1);
+}
+
+#[test]
+fn a_frozen_object_keeps_its_reference_and_is_still_found() {
+    let m = Mock::new();
+    let (_, _, si) = before_plain_ids(&m);
+    let mut view = m.view(&si).unwrap();
+    assert_eq!(plain_person_ops(&view, &si, SIGNIN).len(), 2);
+    view["frozen"] = json!(true);
+    assert!(plain_person_ops(&view, &si, SIGNIN).is_empty());
+    assert_eq!(person_of(&view, SIGNIN).as_deref(), Some("anna"));
+}
+
+#[test]
+fn setup_passes_by_frozen_objects() {
+    let m = Mock::new();
+    m.person("anna", "anna@firma.de");
+    // none has an `importSince`: every one would be written
+    for (id, st) in [
+        ("f1", "abgelaufen"),
+        ("f2", "verbunden"),
+        ("f3", "trennen"),
+        ("f4", "getrennt"),
+        ("live", "abgelaufen"),
+    ] {
+        m.put(
+            id,
+            "r1",
+            CONNECTION,
+            json!({ "address": format!("{id}@firma.de"), "ownerId": "anna", "status": st }),
+        );
+        let mut objs = m.objs.borrow_mut();
+        let o = objs.get_mut(id).unwrap();
+        o.refs.push((
+            "postzugang:Connection.owner".into(),
+            id.into(),
+            "anna".into(),
+        ));
+        o.frozen = id != "live";
+    }
+    for (id, t, end) in [
+        ("fs", SPACE, "postzugang:Space.owner"),
+        ("fi", SIGNIN, "postzugang:SignIn.requestedBy"),
+    ] {
+        m.put(id, "modroom", t, json!({}));
+        let mut objs = m.objs.borrow_mut();
+        let o = objs.get_mut(id).unwrap();
+        o.refs.push((end.into(), id.into(), "anna".into()));
+        o.frozen = true;
+    }
+    m.objs.borrow_mut().get_mut("cfg").unwrap().frozen = true;
+    run_setup(&m);
+    check_tasks(m.as_("system"), &json!({})).unwrap();
+    for id in ["f1", "f2", "f3", "f4", "fs", "fi", "cfg"] {
+        let o = m.objs.borrow().get(id).cloned().unwrap();
+        assert_eq!((o.version, o.parts.len(), o.refs.len()), (0, 1, 1), "{id}");
+    }
+    assert!(part(&m.view("live").unwrap(), TASK).is_some());
 }
