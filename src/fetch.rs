@@ -373,6 +373,8 @@ pub struct Pass {
     pub stop: Option<String>,
     /// Netz oder Kern kurz weg: im nächsten Takt weiter.
     pub infra: Option<String>,
+    /// Ordner, die bis zum Ende angesehen wurden.
+    pub folders: u32,
     /// Ordner, die nicht geöffnet oder durchsucht werden konnten.
     pub folder_errors: u32,
 }
@@ -1060,10 +1062,20 @@ pub fn pass(
                 }
             }
         }
+        p.folders += 1;
     }
     st.cursor = None;
     p.complete = true;
     p
+}
+
+impl Pass {
+    /// Kam der Durchgang voran? Eine Scheibe, die vorher endet, sagt nichts über das Holen.
+    pub fn moved(&self) -> bool {
+        self.complete
+            || self.folders > 0
+            || self.imported + self.duplicates + self.skipped + self.retried > 0
+    }
 }
 
 #[cfg(test)]
@@ -1698,7 +1710,7 @@ mod tests {
             &mut |_| {},
         );
         sess.logout();
-        assert!(!p.complete);
+        assert!(!p.complete && !p.moved());
         assert_eq!(p.imported + p.retried, 0);
         assert_eq!(st.cursor.as_deref(), Some("INBOX"));
     }

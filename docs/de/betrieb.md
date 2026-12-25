@@ -1,6 +1,6 @@
 # Postzugang für Betreiber
 
-Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.4.0) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.5.0.
+Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.5.0) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.6.0.
 
 ## Begriffe
 
@@ -300,6 +300,8 @@ Die Drohne spricht `work` beim Holen nur mit diesen Befehlen an: `LIST`, `EXAMIN
 - **Gelöschte Nachricht.** Eine Nachricht, die zwischen Suche und Abruf verschwindet, gilt als erledigt.
 
 Die Drohne meldet den Zustand mit `importState` nur, wenn er sich ändert. Ein Fehler steht im Feld `importError` der Verbindung mit der Klasse `import`; `lastError` bleibt der Anmeldung vorbehalten. Mit `läuft` oder `fertig` wird `importError` geleert. Der Status der Verbindung bleibt `verbunden`.
+
+Etwa einmal je Stunde sagt die Drohne dem Modul außerdem, dass sie da ist und welche Verbindungen sie ohne Störung holt (`alive`). Bleibt das sechs Stunden aus, findet es die Verwaltung in ihrer Fehlerliste: ein Eintrag, wenn die Drohne schweigt, sonst einer je Postfach. Eine Pause gilt als in Ordnung. `Lebenszeichen: …` im Log heißt, dass die Meldung nicht ankam; die Drohne wiederholt sie nach 5 Minuten.
 
 ### Der Stand
 

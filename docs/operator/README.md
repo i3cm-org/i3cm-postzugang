@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.4.0) with its two tools, matching the module `postzugang` 0.5.0.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.5.0) with its two tools, matching the module `postzugang` 0.6.0.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 
@@ -258,6 +258,8 @@ When fetching, the drone talks to `work` only with these commands: `LIST`, `EXAM
 - **Deleted message.** A message that disappears between search and retrieval counts as done.
 
 The drone reports the state with `importState` only when it changes. An error is in the field `importError` of the connection with the class `import`; `lastError` stays reserved for the sign-in. With `läuft` or `fertig`, `importError` is cleared. The status of the connection stays `verbunden`.
+
+About once an hour the drone also tells the module that it is there and which connections it fetches without trouble (`alive`). If that stays out for six hours, the administrators find it in their failure list: one entry when the drone is silent, otherwise one per mailbox. A pause counts as in order. `Lebenszeichen: …` in the log means that the report did not get through; the drone repeats it after 5 minutes.
 
 ### The progress
 

@@ -6,7 +6,7 @@ import type { CarrierDef, FilterDef, HookDef, OperationDef, ProfileDef, Schedule
  * The token never lies in the kernel; the module holds the state, the drone holds the token. `mail` does not know this module: it reads a
  * connection as a plain object by id. Not mandatory.
  */
-export const module = { name: "postzugang", requires: ["base", "mail", "tasks"], version: "0.5.0", minKernel: "0.13.0" };
+export const module = { name: "postzugang", requires: ["base", "mail", "tasks"], version: "0.6.0", minKernel: "0.13.0" };
 export const rooms: string[] = ["postzugang"];
 
 export const profiles: ProfileDef[] = [
@@ -23,8 +23,8 @@ export const profiles: ProfileDef[] = [
   { name: "admin", assign: "person", rights: [
     { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn", "postzugang:Config"], room: "postzugang" },
     { sign: "+", art: ["read"], types: ["postzugang:Connection"], room: "root" },
-    /** the failure list: tokens the drone could not drop; delete is the right to retry */
-    { sign: "+", art: ["read", "delete"], types: ["postzugang:ForgetTokenFailure"], room: "root" },
+    /** the failure list: tokens the drone could not drop, a standstill of fetching; delete is the right to retry */
+    { sign: "+", art: ["read", "delete"], types: ["postzugang:ForgetTokenFailure", "postzugang:FetchCheckFailure", "postzugang:DroneCheckFailure"], room: "root" },
     /** marks administrators for `setDrone`, `remove` and `forceRemove`; direct writes are still refused by the hook */
     { sign: "+", art: ["write"], types: ["postzugang:Config"], room: "postzugang" } ] },
   /** Looks after connections whose person has no active account any more: reads their task "sign in again" (`tasks:Task`) and the connections. The rights act in the whole tenant, so the profile also reads the tasks of other modules. */
@@ -54,9 +54,12 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:Connection", "postzugang:SignIn"], room: "root" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:ForgetToken"], room: "postzugang" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:ForgetToken"], room: "root" },
-    /** a connection the drone has given up on is deleted together with its failure */
-    { sign: "+", art: ["delete"], types: ["postzugang:ForgetTokenFailure"], room: "postzugang" },
-    { sign: "+", art: ["delete"], types: ["postzugang:ForgetTokenFailure"], room: "root" },
+    /** a connection is deleted together with its open failures; the schedule reads whether one is open */
+    { sign: "+", art: ["read", "delete"], types: ["postzugang:ForgetTokenFailure", "postzugang:FetchCheckFailure", "postzugang:DroneCheckFailure"], room: "postzugang" },
+    { sign: "+", art: ["read", "delete"], types: ["postzugang:ForgetTokenFailure", "postzugang:FetchCheckFailure"], room: "root" },
+    /** watches fetching; write is also the right to report a standstill */
+    { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:FetchCheck", "postzugang:DroneCheck"], room: "postzugang" },
+    { sign: "+", art: ["read", "create", "write", "delete"], types: ["postzugang:FetchCheck"], room: "root" },
     /** the task "sign in again" on a connection: attached and taken off with its status */
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "postzugang" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "root" },
@@ -99,12 +102,14 @@ export const operations: OperationDef[] = [
   { name: "forgotten", impersonates: ["system"] },
   { name: "mailboxCreated", impersonates: ["system"] },
   { name: "importState", impersonates: ["system"] },
+  { name: "alive", impersonates: ["system"] },
   // hooks, lifecycle, schedule
   { name: "checkWrite", impersonates: ["system"] },
   { name: "setup", impersonates: ["system", "assigner"], hookOnly: true },
   { name: "expireSignIns", impersonates: ["system"] },
   { name: "deleteEndedSignIns", impersonates: ["system"] },
   { name: "checkTasks", impersonates: ["system"] },
+  { name: "checkFetching", impersonates: ["system"] },
 ];
 
 /** Only the carrier writes the objects of the module: every other write, link and unlink is refused, for every identity. The exception is the content of the task on a connection (`tasks:Task`). */
@@ -124,6 +129,8 @@ export const hooks: HookDef[] = [
   { type: "postzugang:Config", on: "create", phase: "before", op: "checkWrite" },
   { type: "postzugang:Config", on: "update", phase: "before", op: "checkWrite" },
   { type: "postzugang:Config", on: "delete", phase: "before", op: "checkWrite" },
+  { type: "postzugang:Config", on: "attach", phase: "before", op: "checkWrite" },
+  { type: "postzugang:Config", on: "detach", phase: "before", op: "checkWrite" },
   { type: "postzugang:Space", on: "link", end: "owner", phase: "before", op: "checkWrite" },
   { type: "postzugang:Space", on: "unlink", end: "owner", phase: "before", op: "checkWrite" },
   { type: "postzugang:Space", on: "link", end: "room", phase: "before", op: "checkWrite" },
@@ -147,4 +154,6 @@ export const schedules: ScheduleDef[] = [
   { op: "deleteEndedSignIns", rrule: "FREQ=HOURLY;INTERVAL=1" },
   /** Tasks of expired connections stay open and with somebody who has an active account. */
   { op: "checkTasks", rrule: "FREQ=HOURLY;INTERVAL=1" },
+  /** A standstill of fetching, or of the drone, goes into the failure list. */
+  { op: "checkFetching", rrule: "FREQ=MINUTELY;INTERVAL=30" },
 ];

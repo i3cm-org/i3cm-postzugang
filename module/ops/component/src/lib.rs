@@ -72,6 +72,14 @@ impl postzugang_logic::Host for Kernel<'_> {
         parse(self.0.impersonate(ASSIGNER)?.order(&ops.to_string())?)
     }
 
+    fn fail_as_system(&self, id: &str, request: &Value) -> Result<Value, String> {
+        parse(
+            self.0
+                .impersonate(CARRIER)?
+                .fail(id, &request.to_string())?,
+        )
+    }
+
     fn now(&self) -> chrono::DateTime<chrono::Utc> {
         chrono::Utc::now()
     }

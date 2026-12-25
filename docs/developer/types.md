@@ -90,6 +90,26 @@ refused (`pz.token_not_dropped`), because the token would stay in the drone unno
 Only the drone and the carrier may read this type. Whoever could read it and write the connection could
 lock the work by its filter, and an expired lock counts as a failed attempt.
 
+### `FetchCheck` and `DroneCheck`
+
+They watch the fetching. Both are processing types of the kernel (`@retries(1)`, failure context
+`postzugang:fetch`) that stay attached; nobody works them off. The schedule
+[`checkFetching`](operations.md#schedule-checkfetching) compares their times and reports a standstill of
+six hours as a failure.
+
+| Type | On | Field | Value |
+|---|---|---|---|
+| `FetchCheck` | a connection, from its first sign-in on | `okAt` | when the drone last said that fetching is in order, or the last sign-in |
+| `DroneCheck` | the settings | `contactAt` | the last word of the drone |
+| | | `backAt` | when it came back after a silence of at least three hours, or was named with `setDrone` |
+| | | `checkedAfter` | where the next run of `checkFetching` goes on, when the last one did not get through |
+| | | `checkedAt` | about when `checkFetching` last ran, noted once an hour |
+
+A silent drone is one failure, on the settings, not one per connection. After its return the
+connections get six hours before they count again. A connection that carries `FetchCheck` cannot be frozen. The failure stays in the list until somebody retries
+it, also when fetching has recovered by itself; if it has not, the next run reports it again. Discarding
+is refused (`pz.still_watched`): the watch would end unnoticed. Only the carrier reads these types.
+
 ### Fetch state
 
 | Stored value | Display | Meaning |
@@ -217,10 +237,10 @@ also comes when the drone does not run at all. Once it is closed it stays closed
 |---|---|---|---|
 | `owner` | People, assigned by the module (`assign: "data"`) | `read` on `Space`, `Connection`, `SignIn` | that of the assignment: the person's own room |
 | `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `base:Room` | that of the assignment and below |
-| `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang`; `read` and `delete` on `ForgetTokenFailure` in `root` (the failure list and its retry) | `postzugang`, `root` |
+| `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang`; `read` and `delete` on `ForgetTokenFailure`, `FetchCheckFailure` and `DroneCheckFailure` in `root` (the failure list and its retry) | `postzugang`, `root` |
 | `processOwner` | People who look after connections without an active person | `read` on `Connection` and on `tasks:Task` (every task of the tenant, also those people made for themselves) | `postzugang`, `root` |
 | `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `read` and `write` on `ForgetToken` in both (to lock the work and to report failed attempts); `create` on `mail:Mailbox` and `read` on `base:Room` in both | `postzugang`, `root` |
-| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read`, `create`, `write`, `delete` on `ForgetToken` and `tasks:Task` in both; `delete` on `ForgetTokenFailure` in both; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
+| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read`, `create`, `write`, `delete` on `ForgetToken` and `tasks:Task` in both; `read`, `create`, `write`, `delete` on `FetchCheck` in both and on `DroneCheck` in `postzugang`; `read` and `delete` on `ForgetTokenFailure` and `FetchCheckFailure` in both and on `DroneCheckFailure` in `postzugang`; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
 | `granter` | The carrier `postzugang:assigner` (`selfService`) | `grant` on `base:Assignment`; `read` on `Space`, `Connection`, `SignIn` | `postzugang` |
 
 Short names stand for `postzugang:<Type>`.
