@@ -64,11 +64,13 @@ Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein 
 
 ### Update auf die Fassung 0.11.0
 
+**Aktualisieren Sie dieses Modul vor `tasks` 0.8 oder zusammen damit.** Mit einer älteren Fassung kann `tasks` 0.8 die Aufgaben an Verbindungen nicht als offen markieren: Gibt es eine solche Aufgabe, scheitert das Update von `tasks`, und `tasks`, `dms` und `mail` bleiben mit `module.upgrade_pending` gesperrt; gibt es keine, lässt sich eine abgelaufene Anmeldung nicht mehr melden. Ist das schon geschehen, installieren Sie diese Fassung; der nächste Modulabgleich bringt das Update von `tasks` zu Ende.
+
 Aktualisieren Sie Modul und Drohne (0.5.1), die Reihenfolge ist gleich. Beide übergehen jetzt Objekte, die vor 0.9.0 oder durch eine Schwärzung eingefroren wurden:
 
 - Eine eingefrorene offene Anmeldung hindert die Drohne nicht mehr daran, andere Anmeldungen zu beginnen. Nach 30 Minuten verlässt ihre Verbindung den Zustand „Anmeldung“ und lässt sich anmelden, trennen oder entfernen.
-- Eine eingefrorene Verbindung lässt sich weiterhin nicht anmelden, trennen oder mit `remove` entfernen. Die Verwaltung löscht sie jetzt mit `forceRemove`, ohne die Frist von 7 Tagen; ihre Adresse ist dann wieder frei. Die Drohne löscht das Token frühestens 24 Stunden, nachdem sie das Fehlen der Verbindung bemerkt hat. Lassen Sie den Zugriff deshalb bei Microsoft widerrufen.
-- Bei eingefrorenen Einstellungen arbeitet die Drohne weiter, ein Stillstand wird aber nicht gemeldet.
+- Eine eingefrorene Verbindung lässt sich weiterhin nicht anmelden, trennen oder mit `remove` entfernen. Die Verwaltung löscht sie jetzt mit `forceRemove`, ohne die Frist von 7 Tagen; ihre Adresse ist dann wieder frei. Die Drohne löscht das Token frühestens 24 Stunden, nachdem sie das Fehlen der Verbindung bemerkt hat. Lassen Sie den Zugriff deshalb bei Microsoft widerrufen. Wurde die Verbindung eingefroren, während sie getrennt oder entfernt wurde, löscht die Drohne das Token sofort, kann es aber nicht melden: Die Verbindung steht dann bis zum `forceRemove` in der Fehlerliste.
+- Bei eingefrorenen Einstellungen arbeitet die Drohne weiter. Ein Stillstand wird aber nicht gemeldet, und `setDrone` kann keine andere Drohne benennen.
 
 ### Update auf die Fassung 0.10.0
 

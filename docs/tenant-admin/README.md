@@ -64,11 +64,13 @@ A pause is no lock-out: the account keeps its rights and its token. To shut the 
 
 ### Upgrading to version 0.11.0
 
+**Update this module before `tasks` 0.8, or together with it.** With an older version `tasks` 0.8 cannot mark the tasks on connections as open: if there is one, the update of `tasks` fails, and `tasks`, `dms` and `mail` stay locked with `module.upgrade_pending`; without one, an expired sign-in can no longer be reported. If that has happened, install this version; the next module sync brings the update of `tasks` to its end.
+
 Update the module and the drone (0.5.1), in any order. Both now pass by objects that were frozen before 0.9.0 or by a redaction:
 
 - A frozen open sign-in no longer keeps the drone from starting other sign-ins. After 30 minutes its connection leaves the state "signing in" and can be signed in, disconnected or removed.
-- A frozen connection can still not be signed in, disconnected or removed with `remove`. An administrator now deletes it with `forceRemove`, without the wait of 7 days; its address is free again. The drone drops the token at the earliest 24 hours after it noticed that the connection is missing, so have the access revoked at Microsoft.
-- With frozen settings the drone goes on, but a standstill is not reported.
+- A frozen connection can still not be signed in, disconnected or removed with `remove`. An administrator now deletes it with `forceRemove`, without the wait of 7 days; its address is free again. The drone drops the token at the earliest 24 hours after it noticed that the connection is missing, so have the access revoked at Microsoft. If the connection was frozen while it was being disconnected or removed, the drone drops the token at once but cannot report it: the connection then lands in the failure list until `forceRemove`.
+- With frozen settings the drone goes on, but a standstill is not reported, and `setDrone` cannot name another drone.
 
 ### Upgrading to version 0.10.0
 
