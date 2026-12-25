@@ -255,7 +255,7 @@ Whoever administers the tenant can bypass the safeguards of the module. Postzuga
 Whoever holds the token of the named drone account can send reports to the module. They can show a person the code of a sign-in flow of their own. Microsoft names "DavMail" then, too; the person does not recognise the difference by the name of the application. In this case, however, the notice mail is missing in the mailbox, or the connection in i3cm does not become "Connected". With the token of the drone account the following is also possible:
 
 - **Delivering mails.** With `mail:fetcher` the account sees which mailboxes exist at `mail` and can deliver messages into all of them. It cannot read the mails there.
-- **Creating empty mailboxes and channels.** They can create mailboxes at `mail` and inbound channels at `dms` in any room, but not read or change them afterwards. `mail` asks for both rights before it creates the mailbox of a connection.
+- **Creating empty mailboxes and channels.** They can create mailboxes at `mail` and inbound channels at `dms` in any room, but cannot change them afterwards. `mail` asks for both rights before it creates the mailbox of a connection.
 - **Reading pending deposits.** The drone collects every deposit order including the message from the `mail` module. Whoever has the token can do the same.
 - **Reporting results of deposits.** They can report deposits as done or failed without anything having been deposited.
 - **Forging reports of the drone.** They can report connections as disconnected, expired or connected and set the fetch state. The module trusts the named account. They do not obtain a token for a mailbox this way.
