@@ -62,6 +62,14 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Update auf die Fassung 0.11.0
+
+Aktualisieren Sie Modul und Drohne (0.5.1), die Reihenfolge ist gleich. Beide übergehen jetzt Objekte, die vor 0.9.0 oder durch eine Schwärzung eingefroren wurden:
+
+- Eine eingefrorene offene Anmeldung hindert die Drohne nicht mehr daran, andere Anmeldungen zu beginnen. Nach 30 Minuten verlässt ihre Verbindung den Zustand „Anmeldung“ und lässt sich anmelden, trennen oder entfernen.
+- Eine eingefrorene Verbindung lässt sich weiterhin nicht anmelden, trennen oder mit `remove` entfernen. Die Verwaltung löscht sie jetzt mit `forceRemove`, ohne die Frist von 7 Tagen; ihre Adresse ist dann wieder frei. Die Drohne löscht das Token frühestens 24 Stunden, nachdem sie das Fehlen der Verbindung bemerkt hat. Lassen Sie den Zugriff deshalb bei Microsoft widerrufen.
+- Bei eingefrorenen Einstellungen arbeitet die Drohne weiter, ein Stillstand wird aber nicht gemeldet.
+
 ### Update auf die Fassung 0.10.0
 
 Diese Fassung braucht Kern 0.13.0-alpha.2 oder neuer; die Drohne bleibt bei 0.5.0. Aktualisieren Sie zuerst den Kern: Ein älterer lehnt das Modul ab, denn dort bliebe die Adresse einer entfernten Verbindung belegt. Eine entfernte Verbindung behält ihre Adresse jetzt im gelöschten Objekt und in dessen Verlauf; bisher wurde sie im gelöschten Objekt überschrieben und stand nur noch im Verlauf. Das Postfach lässt sich wie bisher neu verbinden.
@@ -152,7 +160,7 @@ Grundsätze:
 | `cancelSignIn {id}` | Die Person, die die Anmeldung gestartet hat | Bricht die Anmeldung ab. |
 | `disconnect {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat | Die Verbindung wird sofort `getrennt`. Die Drohne löscht das Token. |
 | `remove {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat, oder die Verwaltung | Die Drohne löscht das Token. Danach löscht das Modul die Verbindung. Die Verwaltung darf das in jedem Zustand. |
-| `forceRemove {id}` | Nur die Verwaltung | Löscht eine Verbindung, deren Token die Drohne seit mindestens 7 Tagen nicht gelöscht hat. Für den Fall, dass die Drohne nicht mehr antwortet. |
+| `forceRemove {id}` | Nur die Verwaltung | Löscht eine Verbindung, deren Token die Drohne seit mindestens 7 Tagen nicht gelöscht hat, für den Fall, dass die Drohne nicht mehr antwortet; oder eine eingefrorene Verbindung, sofort. |
 | `setDrone {account}` | Nur die Verwaltung | Benennt das Drohnenkonto. |
 
 Alle diese Operationen gelten nur für Personenkonten, nicht für Drohnen- oder Agentenkonten. Andere Konten erhalten `pz.person_required`.
@@ -209,7 +217,7 @@ Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht
 | `pz.mailbox_connected` | Die Adresse ist im Mandanten schon verbunden. | Rechte am Raum der vorhandenen Verbindung vergeben, oder diese entfernen. |
 | `pz.token_not_dropped` | „Verwerfen“ in der Fehlerliste, obwohl das Token noch nicht gelöscht ist. | Drohne reparieren und erneut versuchen. Nach 7 Tagen geht `forceRemove`. |
 | `pz.still_watched` | „Verwerfen“ in der Fehlerliste bei stehendem Holen. | Ursache beheben und erneut versuchen. Ein Postfach, das niemand braucht, trennen. |
-| `pz.not_stuck` | `forceRemove` vor Ablauf der 7 Tage, oder es wartet kein Token auf das Löschen. | `remove` verwenden. Die Drohne bestätigt binnen Minuten. |
+| `pz.not_stuck` | `forceRemove` vor Ablauf der 7 Tage, oder es wartet kein Token auf das Löschen, und die Verbindung ist nicht eingefroren. | `remove` verwenden. Die Drohne bestätigt binnen Minuten. |
 | `pz.not_found` | Das Objekt gibt es nicht, oder der Aufrufer darf es nicht bedienen. Beide Fälle haben absichtlich dieselbe Antwort. | ID und Rechte prüfen. |
 | `pz.person_required` | Der Aufrufer ist kein Personenkonto, oder das Konto ist deaktiviert. | Als Person aufrufen. |
 | `pz.broken_space` | Der eigene Raum einer Person im Modul fehlt. | Prüfen, ob Objekte des Moduls verschoben wurden. Sonst den Betreiber fragen. |

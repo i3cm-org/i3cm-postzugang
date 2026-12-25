@@ -62,6 +62,14 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading to version 0.11.0
+
+Update the module and the drone (0.5.1), in any order. Both now pass by objects that were frozen before 0.9.0 or by a redaction:
+
+- A frozen open sign-in no longer keeps the drone from starting other sign-ins. After 30 minutes its connection leaves the state "signing in" and can be signed in, disconnected or removed.
+- A frozen connection can still not be signed in, disconnected or removed with `remove`. An administrator now deletes it with `forceRemove`, without the wait of 7 days; its address is free again. The drone drops the token at the earliest 24 hours after it noticed that the connection is missing, so have the access revoked at Microsoft.
+- With frozen settings the drone goes on, but a standstill is not reported.
+
 ### Upgrading to version 0.10.0
 
 It needs kernel 0.13.0-alpha.2 or later; the drone stays at 0.5.0. Update the kernel first: an older one refuses the module, because there the address of a removed connection would stay taken. A removed connection now keeps its address in the deleted object and in the history; before, the address was overwritten in the deleted object and stayed only in the history. The mailbox can be connected again as before.
@@ -152,7 +160,7 @@ Principles:
 | `cancelSignIn {id}` | The person who started the sign-in | Cancels the sign-in. |
 | `disconnect {id}` | Anyone who may write the connection or who created it | The connection becomes `getrennt` at once. The drone deletes the token. |
 | `remove {id}` | Anyone who may write the connection or who created it, or the administrators | The drone deletes the token. After that the module deletes the connection. The administrators may do this in every state. |
-| `forceRemove {id}` | Only the administrators | Deletes a connection whose token the drone has not deleted for at least 7 days. For the case that the drone no longer answers. |
+| `forceRemove {id}` | Only the administrators | Deletes a connection whose token the drone has not deleted for at least 7 days, for the case that the drone no longer answers; or a frozen connection, at once. |
 | `setDrone {account}` | Only the administrators | Names the drone account. |
 
 All these operations are only for person accounts, not for drone or agent accounts. Other accounts receive `pz.person_required`.
@@ -209,7 +217,7 @@ There is no account check any more. **When a person leaves, nothing happens by i
 | `pz.mailbox_connected` | The address is already connected in the tenant. | Grant rights to the room of the existing connection, or remove it. |
 | `pz.token_not_dropped` | "Discard" in the failure list for a token that is not deleted. | Repair the drone and retry. After 7 days `forceRemove` is possible. |
 | `pz.still_watched` | "Discard" in the failure list for a standstill of fetching. | Repair the cause and retry. Disconnect a mailbox nobody needs. |
-| `pz.not_stuck` | `forceRemove` before the 7 days have passed, or no token is waiting to be deleted. | Use `remove`. The drone confirms within minutes. |
+| `pz.not_stuck` | `forceRemove` before the 7 days have passed, or no token is waiting to be deleted, and the connection is not frozen. | Use `remove`. The drone confirms within minutes. |
 | `pz.not_found` | The object does not exist, or the caller may not operate it. Both cases deliberately have the same answer. | Check ID and rights. |
 | `pz.person_required` | The caller is not a person account, or the account is deactivated. | Call as a person. |
 | `pz.broken_space` | A person's own room in the module is missing. | Check whether objects of the module were moved. Otherwise ask the operator. |

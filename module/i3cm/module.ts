@@ -6,7 +6,7 @@ import type { CarrierDef, FilterDef, HookDef, OperationDef, ProfileDef, Schedule
  * The token never lies in the kernel; the module holds the state, the drone holds the token. `mail` does not know this module: it reads a
  * connection as a plain object by id. Not mandatory.
  */
-export const module = { name: "postzugang", requires: ["base", "dms", "mail", "tasks"], version: "0.10.0", minKernel: "0.13.0-alpha.2" };
+export const module = { name: "postzugang", requires: ["base", "dms", "mail", "tasks"], version: "0.11.0", minKernel: "0.13.0-alpha.2" };
 export const rooms: string[] = ["postzugang"];
 
 export const profiles: ProfileDef[] = [
@@ -78,7 +78,7 @@ export const carriers: CarrierDef[] = [ { name: "system", profiles: ["keeper"] }
 
 export const filters: Record<string, FilterDef> = {
   /** Sign-ins the drone has to work on. */
-  signInsOpen: { type: "postzugang:SignIn", where: "status in ('wartet', 'angefordert', 'code')" },
+  signInsOpen: { type: "postzugang:SignIn", where: "status in ('wartet', 'angefordert', 'code') and _frozen = false" },
   /** Connections whose token the drone has to drop; it takes them with a lock by this filter, which leaves out failed work. */
   tokensToForget: { type: "postzugang:ForgetToken", where: "requestedAt.exists()" },
 };

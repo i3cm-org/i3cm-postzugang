@@ -47,7 +47,7 @@ Then it repeats a cycle every `PZ_POLL` seconds (default 15):
 | Step | What happens | Calls |
 |---|---|---|
 | 1. Forget | Connections with `ForgetToken`: drop entries, prove the token is out of `work`, report. | `list @postzugang:tokensToForget`, `POST /v1/locks`, `forgotten`, `POST /v1/objects/{id}/fail` |
-| 2. Start a sign-in | If no sign-in runs, take one waiting sign-in and run it in its own thread. | `list status = 'wartet'`, then the [sign-in flow](#sign-in-by-device-code) |
+| 2. Start a sign-in | If no sign-in runs, take one waiting sign-in and run it in its own thread. | `list status = 'wartet' and _frozen = false`, then the [sign-in flow](#sign-in-by-device-code) |
 | 3. Deposit | Find drafts folders, then work one deposit order. | [Deposit](#deposit-orders) |
 | 4. Mailboxes | Confirmed entries without mailbox: have `mail` create it. | `mail:createConnectionMailbox`, `mailboxCreated` |
 | 5. Fetch | A slice of at most 30 seconds across all connections. | `mail:import`, `importState` |
@@ -66,7 +66,7 @@ next to the store keeps a second process off the same store.
 
 ### Sign-in by device code
 
-One sign-in runs at a time. The drone takes one sign-in with `status = 'wartet'` (not necessarily
+One sign-in runs at a time. The drone takes one sign-in with `status = 'wartet'` that is not frozen (not necessarily
 the oldest).
 
 ```mermaid

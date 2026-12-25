@@ -37,7 +37,7 @@ and answers a JSON object. Parameters that are not JSON count as none. Every ope
 | [`cancelSignIn`](#cancelsignin) | Person who started the sign-in | Cancel an open sign-in. |
 | [`disconnect`](#disconnect) | Person with `write` on the connection, or its creator | Have the drone drop the token. |
 | [`remove`](#remove) | Person with `write` on the connection, its creator, or an administrator | Drop the token, then delete the connection. |
-| [`forceRemove`](#forceremove) | Administrator | Delete a connection the drone has not confirmed for 7 days. |
+| [`forceRemove`](#forceremove) | Administrator | Delete a connection the drone has not confirmed for 7 days, or a frozen one. |
 | [`setDrone`](#setdrone) | Administrator | Name the drone account. |
 | [`signInStart`](#signinstart) | The drone | Take a waiting sign-in. |
 | [`signInCode`](#signincode) | The drone | Report the device code. |
@@ -196,8 +196,9 @@ Answer: `{"connection": "<id>", "status": "getrennt", "removing": true}`.
 Caller: an administrator. Anyone else gets `pz.not_found`.
 
 The connection must carry `ForgetToken` with `requestedAt` at least 7 days ago, also when the drone
-has given up and the failure is in the failure list. Otherwise
-`pz.not_stuck` (409), params `{status}`.
+has given up and the failure is in the failure list; or it is frozen, then at once, because nothing
+can be written there and `remove` answers `object.frozen`. Otherwise `pz.not_stuck` (409), params
+`{status}`.
 
 State changes: the sign-ins of the connection and the connection are deleted. A deleted object holds
 no unique value, so the mailbox can be connected again.
@@ -386,7 +387,7 @@ The drone calls it about once an hour, also without connections. It names at mos
 
 State change: `contactAt = now` on the settings, unless that was less than 10 minutes ago; with
 `backAt = now` after a silence of at least three hours. `okAt = now` on every connection named that is
-`verbunden` and not frozen; others are left out without an error. See
+`verbunden` and not frozen; others are left out without an error. Frozen settings are not written. See
 [`FetchCheck` and `DroneCheck`](types.md#fetchcheck-and-dronecheck).
 
 Answer: `{"connections": [<ids noted>]}`.
@@ -447,7 +448,8 @@ Runs every 5 minutes (`FREQ=MINUTELY;INTERVAL=5`), only as the carrier (`pz.syst
 An ended sign-in becomes `abgelaufen` with `userCode = null` and `result`
 `{"class":"time","code":"pz.code_expired"}`. Its connection, if in `anmeldung`, goes back to
 `statusBefore` (or `getrennt`). One run looks at up to 20 pages of 100 open sign-ins.
-Frozen sign-ins stay as they are, and so does a frozen connection.
+A frozen sign-in stays as it is, but its connection goes back after the same time, unless another
+sign-in is open there; it is not in the answer. A frozen connection stays as it is.
 
 Answer: `{"expired": [<ids>], "skipped": [<ids>]}`. A sign-in whose order failed is listed under
 `skipped`. Under the kernel's module contract a failed order still aborts the whole run at its
@@ -486,7 +488,7 @@ Answer: `{"changed": [<ids>]}`.
 ## Schedule `checkFetching`
 
 Runs every 30 minutes (`FREQ=MINUTELY;INTERVAL=30`), only as the carrier (`pz.system_only`). Without a
-connection in `verbunden` it does nothing. It reports with the kernel's `fail` and `final`:
+connection in `verbunden`, or with frozen settings, it does nothing. It reports with the kernel's `fail` and `final`:
 
 1. The last run is three hours ago or more: the kernel itself was away. It only notes the time, so the
    drone has until the next run to call `alive`.
@@ -523,7 +525,7 @@ stateDiagram-v2
     abgelaufen --> getrennt: disconnect, remove
     fehler --> getrennt: disconnect, remove
     getrennt --> [*]: forgotten after remove
-    getrennt --> [*]: forceRemove after 7 days
+    getrennt --> [*]: forceRemove after 7 days, or when frozen
     getrennt --> [*]: connect with the same address, when generation = 0
 ```
 
@@ -537,7 +539,7 @@ stateDiagram-v2
 | `verbunden` | `getrennt` | `connectionState` with `trennen` | attaches `ForgetToken` |
 | every status | `getrennt` | `disconnect`, `remove` | attaches `ForgetToken`; open sign-ins end as `abgebrochen` |
 | `getrennt` with `ForgetToken` | `getrennt` without it, or deleted | `forgotten` | as `then` says |
-| `getrennt` with `ForgetToken` | deleted | `forceRemove` | `requestedAt` at least 7 days ago |
+| `getrennt` with `ForgetToken` | deleted | `forceRemove` | `requestedAt` at least 7 days ago; a frozen connection at once, in any status |
 | `getrennt` with `generation = 0`, without `ForgetToken` | deleted | `connect` with the same address | by anyone who may connect |
 
 ## State machine of a sign-in

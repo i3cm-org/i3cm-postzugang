@@ -168,7 +168,11 @@ fn or_replaced(e: String, replaced: &[String]) -> String {
         return error_status(
             "pz.busy",
             "another call did the same at this moment",
-            json!({ "hint": "try again in a moment" }),
+            json!({
+                "hint": "try again in a moment",
+                // only the code: the parameters name a connection the caller may not see
+                "cause": serde_json::from_str::<Value>(&e).ok().map(|v| v["error_id"].clone())
+            }),
             409,
         );
     }
@@ -391,7 +395,8 @@ fn open_signin(s: &str) -> bool {
     matches!(s, "wartet" | "angefordert" | "code")
 }
 
-/// Ops that end the open sign-ins of a connection with `to`.
+/// Ops that end the open sign-ins of a connection with `to`. A frozen one stays as it is: nobody
+/// can write it any more, and it must not keep the connection from being disconnected or removed.
 fn end_signins(
     host: &dyn Host,
     conn: &str,
@@ -401,7 +406,7 @@ fn end_signins(
     let mut ops = Vec::new();
     for si in host.ends_as_system(conn, "signIns")? {
         let v = host.get_as_system(&si)?;
-        if open_signin(&status(&v, SIGNIN)) {
+        if open_signin(&status(&v, SIGNIN)) && !is_frozen(&v) {
             let mut a = json!({ "status": to, "userCode": null });
             if let Some(r) = result {
                 a["result"] = json!(r);
@@ -839,7 +844,9 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
             .into_iter()
             .next()
     {
-        let v = host.get_as_system(&old)?;
+        // gone since the query: another call replaced it first
+        let raced = |e| or_replaced(e, std::slice::from_ref(&old));
+        let v = host.get_as_system(&old).map_err(raced)?;
         if attr_i64(&v, CONNECTION, "generation") != 0
             || status(&v, CONNECTION) != "getrennt"
             || forgetting(&v)
@@ -851,7 +858,7 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
                 409,
             ));
         }
-        ops.extend(delete_connection_ops(host, &old)?);
+        ops.extend(delete_connection_ops(host, &old).map_err(raced)?);
         seen.push(v);
     }
     let replaced: Vec<String> = ops
@@ -1015,7 +1022,9 @@ fn delete_connection_ops(host: &dyn Host, id: &str) -> Result<Vec<Value>, String
     Ok(ops)
 }
 
-/// `forceRemove {id}`: an administrator deletes a connection that waited for the drone longer than 7 days.
+/// `forceRemove {id}`: an administrator deletes a connection that waited for the drone longer than
+/// 7 days, or a frozen one: nothing can be written there any more, so `remove` cannot ask the drone.
+/// The drone drops the token once it misses the connection for a day.
 pub fn force_remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
     person(host)?;
     let id = id_param(params)?;
@@ -1025,15 +1034,21 @@ pub fn force_remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
     let v = get_typed(host, &id, CONNECTION)?;
     let since = attr(&v, FORGET, "requestedAt").and_then(|t| parse_ts(&t));
     let old = since.is_some_and(|t| host.now() - t >= Duration::days(FORCE_REMOVE_DAYS));
-    if !old {
+    let frozen = is_frozen(&v);
+    if !old && !frozen {
         return Err(error_status(
             "pz.not_stuck",
-            "only a connection waiting for the drone for 7 days may be force-removed",
+            "only a connection waiting for the drone for 7 days, or a frozen one, may be force-removed",
             json!({ "status": status(&v, CONNECTION), "hint": "use remove; the drone confirms within minutes" }),
             409,
         ));
     }
-    let mut ops = task_done_ops(&v, &id);
+    // a task on a frozen connection goes with it; taking it off would be a write
+    let mut ops = if frozen {
+        Vec::new()
+    } else {
+        task_done_ops(&v, &id)
+    };
     ops.extend(delete_connection_ops(host, &id)?);
     host.order_as_system(&guarded(ops, &[&v]))
         .map_err(|e| or_busy(e, &id))?;
@@ -1509,8 +1524,12 @@ pub fn alive(host: &dyn Host, params: &Value) -> Result<Value, String> {
 }
 
 /// Notes on the settings that the drone was there. `backAt` is when it came back after a silence:
-/// the connections then get their time again before they count as standing still.
+/// the connections then get their time again before they count as standing still. Nothing on frozen
+/// settings.
 fn contact_op(cfg: &Value, now: DateTime<Utc>) -> Option<Value> {
+    if is_frozen(cfg) {
+        return None;
+    }
     let id = cfg.get("id").and_then(Value::as_str)?;
     let last = attr(cfg, DRONE_CHECK, "contactAt").and_then(|t| parse_ts(&t));
     let silent = last.map(|t| now - t);
@@ -1822,9 +1841,11 @@ pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
     // the drone gets its time from now on
     if let Some(id) = config.as_str() {
         let v = host.get_as_system(id)?;
-        if part(&v, DRONE_CHECK).is_none() && !is_frozen(&v) {
+        if part(&v, DRONE_CHECK).is_none() {
             let ops: Vec<Value> = contact_op(&v, host.now()).into_iter().collect();
-            host.order_as_system(&guarded(ops, &[&v]))?;
+            if !ops.is_empty() {
+                host.order_as_system(&guarded(ops, &[&v]))?;
+            }
         }
     }
     Ok(json!({ "config": config, "created": created, "skipped": skipped }))
@@ -1843,7 +1864,8 @@ pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String>
     )?;
     let cfg = config(host)?;
     let cfg_id = cfg.get("id").and_then(Value::as_str).unwrap_or_default();
-    if ids(&connected).is_empty() {
+    // on frozen settings nobody can note that the drone was there: no word is no silence then
+    if ids(&connected).is_empty() || is_frozen(&cfg) {
         return Ok(json!({ "failed": [] }));
     }
     let since = |v: &Value, t: &str, name: &str| attr(v, t, name).and_then(|x| parse_ts(&x));
@@ -1952,6 +1974,17 @@ fn report(
     }
 }
 
+/// Has the connection an open sign-in that is not frozen?
+fn sign_in_running(host: &dyn Host, conn: &str) -> Result<bool, String> {
+    for si in host.ends_as_system(conn, "signIns")? {
+        let v = host.get_as_system(&si)?;
+        if open_signin(&status(&v, SIGNIN)) && !is_frozen(&v) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Schedule `expireSignIns`: ends sign-ins whose code ran out more than 5 minutes ago, and those
 /// waiting or asking for a code longer than 30 minutes (the drone is gone); their connections go back.
 pub fn expire_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String> {
@@ -1969,10 +2002,6 @@ pub fn expire_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String
         let page = host.query_as_system(SIGNIN, &filter)?;
         for id in ids(&page) {
             let si = host.get_as_system(&id)?;
-            // the order would fail, and a failed order aborts the run for all the others
-            if is_frozen(&si) {
-                continue;
-            }
             let st = status(&si, SIGNIN);
             let expired = match st.as_str() {
                 "code" => attr(&si, SIGNIN, "expiresAt")
@@ -1985,20 +2014,31 @@ pub fn expire_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String
             if !expired {
                 continue;
             }
-            let mut ops = vec![
-                json!({ "op": "update", "id": id, "types": { SIGNIN: { "status": "abgelaufen", "userCode": null, "result": "{\"class\":\"time\",\"code\":\"pz.code_expired\"}" } } }),
-            ];
+            // a frozen sign-in stays: writing it would fail, and a failed order aborts the run for all
+            // the others. Its connection still goes back, unless another sign-in is running there
+            let frozen = is_frozen(&si);
+            let mut ops = Vec::new();
+            if !frozen {
+                ops.push(json!({ "op": "update", "id": id, "types": { SIGNIN: { "status": "abgelaufen", "userCode": null, "result": "{\"class\":\"time\",\"code\":\"pz.code_expired\"}" } } }));
+            }
             let mut seen = vec![si.clone()];
             if let Some(c) = reference(&si, "connection")
                 && let Ok(cv) = host.get_as_system(&c)
             {
-                if status(&cv, CONNECTION) == "anmeldung" && !is_frozen(&cv) {
+                if status(&cv, CONNECTION) == "anmeldung"
+                    && !is_frozen(&cv)
+                    && !(frozen && sign_in_running(host, &c)?)
+                {
                     ops.push(json!({ "op": "update", "id": c, "types": { CONNECTION: { "status": back_to_before(&cv), "statusAt": ts(now) } } }));
                 }
                 seen.push(cv);
             }
+            if ops.is_empty() {
+                continue;
+            }
             // one broken sign-in must not stop the others
             match host.order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>())) {
+                Ok(_) if frozen => {}
                 Ok(_) => ended.push(id),
                 Err(_) => skipped.push(id),
             }
@@ -2018,7 +2058,7 @@ pub fn expire_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String
 pub fn delete_ended_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     system_only(host)?;
     let filter = json!({
-        "where": format!("status in ('fertig', 'abgelaufen', 'abgelehnt', 'abgebrochen') and requestedAt < now() - {KEEP_ENDED_DAYS} days"),
+        "where": format!("status in ('fertig', 'abgelaufen', 'abgelehnt', 'abgebrochen') and requestedAt < now() - {KEEP_ENDED_DAYS} days and _frozen = false"),
         "limit": DELETE_PER_RUN,
     });
     let mut views = Vec::new();

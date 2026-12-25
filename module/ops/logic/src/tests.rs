@@ -220,6 +220,9 @@ impl Host for Mock {
                 continue;
             }
             if let Some(w) = filter.get("where").and_then(Value::as_str) {
+                if w.contains("_frozen = false") && o.frozen {
+                    continue;
+                }
                 let allowed: Vec<&str> = w.split('\'').skip(1).step_by(2).collect();
                 if w.starts_with("status in")
                     && !allowed.contains(&p.get("status").and_then(Value::as_str).unwrap_or(""))
@@ -301,9 +304,12 @@ impl Host for Mock {
             }
         }
 
-        // stricter than the kernel, which leaves these operations out in a lifecycle hook and lets a
-        // frozen object be deleted: the module is to send none of them
+        // stricter than the kernel, which leaves these operations out in a lifecycle hook: the module
+        // is to send none of them. Deleting a frozen object is allowed
         for op in ops.as_array().unwrap() {
+            if op["op"] == json!("delete") {
+                continue;
+            }
             let on = op.get("id").or(op.get("from")).and_then(Value::as_str);
             if on.is_some_and(|id| self.objs.borrow().get(id).is_some_and(|o| o.frozen)) {
                 return Err(error_status("object.frozen", "frozen", json!({}), 409));
@@ -1453,6 +1459,13 @@ fn frozen_objects_do_not_stop_the_expiry() {
     assert_eq!(r["skipped"], json!([]));
     assert_eq!(m.a(&kept, SIGNIN, "status"), json!("wartet"));
     assert_eq!(m.a(&frost, CONNECTION, "status"), json!("anmeldung"));
+    // the connection of the frozen sign-in is free again, and a new sign-in there goes on
+    let c = m.view(&kept).unwrap()["references"]["connection"][0].clone();
+    let c = c.as_str().unwrap();
+    assert_eq!(m.a(c, CONNECTION, "status"), json!("getrennt"));
+    sign_in(m.as_("anna"), &json!({ "id": c })).unwrap();
+    expire_sign_ins(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(m.a(c, CONNECTION, "status"), json!("anmeldung"));
     for v in [&on_frozen, &live] {
         assert_eq!(m.a(&id(v, "signIn"), SIGNIN, "status"), json!("abgelaufen"));
     }
@@ -1460,6 +1473,63 @@ fn frozen_objects_do_not_stop_the_expiry() {
         m.a(&id(&live, "connection"), CONNECTION, "status"),
         json!("getrennt")
     );
+}
+
+#[test]
+fn a_frozen_sign_in_does_not_hold_its_connection() {
+    for end in [disconnect, remove] {
+        let m = Mock::new();
+        let (c, si) = started(&m);
+        m.objs.borrow_mut().get_mut(&si).unwrap().frozen = true;
+        end(m.as_("anna"), &json!({ "id": c })).unwrap();
+        forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
+        assert_eq!(m.a(&si, SIGNIN, "status"), {
+            if m.count(CONNECTION) == 0 {
+                Value::Null
+            } else {
+                json!("wartet")
+            }
+        });
+    }
+    // ended ones that are frozen take no place in a run of the deletion
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    cancel_sign_in(m.as_("anna"), &json!({ "id": si })).unwrap();
+    m.objs.borrow_mut().get_mut(&si).unwrap().frozen = true;
+    let next = sign_in(m.as_("anna"), &json!({ "id": c })).unwrap()["signIn"].clone();
+    cancel_sign_in(m.as_("anna"), &json!({ "id": next })).unwrap();
+    m.later(KEEP_ENDED_DAYS * 24 * 60 + 1);
+    let r = delete_ended_sign_ins(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(r["deleted"], json!([next]));
+}
+
+#[test]
+fn an_administrator_removes_a_frozen_connection() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    expired(&m, &c);
+    m.objs.borrow_mut().get_mut(&c).unwrap().frozen = true;
+    assert_eq!(
+        eid(&remove(m.as_("anna"), &json!({ "id": c })).unwrap_err()),
+        "object.frozen"
+    );
+    assert_eq!(
+        eid(&force_remove(m.as_("anna"), &json!({ "id": c })).unwrap_err()),
+        "pz.not_found"
+    );
+    force_remove(m.as_("admin"), &json!({ "id": c })).unwrap();
+    assert_eq!(m.count(CONNECTION), 0);
+}
+
+#[test]
+fn frozen_settings_do_not_stop_the_drone() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    m.objs.borrow_mut().get_mut("cfg").unwrap().frozen = true;
+    m.later(7 * 60);
+    assert_eq!(beat(&m, json!([c])), json!([c]));
+    m.later(7 * 60);
+    assert_eq!(still(&m), json!([]));
 }
 
 #[test]
@@ -1950,6 +2020,7 @@ fn two_calls_replace_the_same_connection_at_once() {
     }));
     let e = connect(m.as_("anna"), &cp(address.as_str().unwrap())).unwrap_err();
     assert_eq!(eid(&e), "pz.busy", "{e}");
+    assert!(!e.contains(&c), "names a connection of others: {e}");
     // the kernel names an object that is gone; only one this order replaces is a race
     let gone = |id: &str| error_status("object.not_found", "", json!({ "id": id }), 404);
     let replaced = [si, c.clone()];

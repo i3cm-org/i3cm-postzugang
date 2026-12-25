@@ -192,7 +192,7 @@ minutes. The page `postzugang` holds the form for `connect`.
 
 | Name | Type | Expression | Used by |
 |---|---|---|---|
-| `signInsOpen` | `postzugang:SignIn` | `status in ('wartet', 'angefordert', 'code')` | Sign-ins the drone has to work on. |
+| `signInsOpen` | `postzugang:SignIn` | `status in ('wartet', 'angefordert', 'code') and _frozen = false` | Sign-ins the drone has to work on. |
 | `tokensToForget` | `postzugang:ForgetToken` | `requestedAt.exists()` | The drone, as `@postzugang:tokensToForget` in a lock by filter: connections whose token it has to drop. The lock leaves out failed work and work waiting for its next attempt. |
 
 ## Rooms

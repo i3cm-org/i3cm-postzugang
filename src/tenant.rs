@@ -1526,7 +1526,10 @@ impl Tenant {
     fn end_stale_signins(&self, log: &mut Vec<String>) {
         for id in self
             .k
-            .list("postzugang:SignIn", "status in ('angefordert', 'code')")
+            .list(
+                "postzugang:SignIn",
+                "status in ('angefordert', 'code') and _frozen = false",
+            )
             .unwrap_or_default()
         {
             let r = self.op("signInFailed", json!({"id": id, "status": "abgelaufen", "error": {"class": "drone", "code": "pz.drone_restarted"}}));
@@ -1541,7 +1544,11 @@ impl Tenant {
         if self.signin_busy.load(Ordering::SeqCst) {
             return;
         }
-        let ids = match self.k.list("postzugang:SignIn", "status = 'wartet'") {
+        // eine eingefrorene nimmt der Kern nie mehr an; sie stünde sonst für immer vor allen anderen
+        let ids = match self
+            .k
+            .list("postzugang:SignIn", "status = 'wartet' and _frozen = false")
+        {
             Ok(x) => x,
             Err(e) => return log.push(format!("Anmeldungen: {e}")),
         };

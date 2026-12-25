@@ -1,6 +1,6 @@
 # Postzugang für Betreiber
 
-Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.5.0) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.10.0.
+Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.5.1) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.11.0.
 
 ## Begriffe
 
