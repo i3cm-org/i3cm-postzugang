@@ -477,6 +477,10 @@ impl Host for Mock {
         Ok(json!({ "failed": true }))
     }
     fn blockers_as_system(&self, ids: &[String]) -> Result<Value, String> {
+        // the kernel tries the delete, and that meets the lock of the drone
+        if self.held.borrow().iter().any(|h| ids.contains(h)) {
+            return Err(error_status("lock.held", "held", json!({}), 409));
+        }
         let objs = self.objs.borrow();
         let found: Vec<Value> = objs
             .values()
@@ -2126,6 +2130,15 @@ fn a_connection_others_point_at_is_not_removed_and_keeps_its_token() {
     assert_eq!(m.a(&c, FORGET, "then"), Value::Null);
     // disconnecting deletes nothing
     disconnect(m.as_("anna"), &json!({ "id": c })).unwrap();
+    // nor does an administrator get rid of it by force
+    m.objs.borrow_mut().get_mut(&c).unwrap().frozen = true;
+    let e = force_remove(m.as_("admin"), &json!({ "id": c })).unwrap_err();
+    assert_eq!(eid(&e), "pz.referenced");
+    m.objs.borrow_mut().get_mut(&c).unwrap().frozen = false;
+    m.held.borrow_mut().push(c.clone());
+    let e = remove(m.as_("anna"), &json!({ "id": c })).unwrap_err();
+    assert_eq!(eid(&e), "pz.busy");
+    m.held.borrow_mut().clear();
     // a frozen object shows the connection as it was and holds nothing
     m.objs.borrow_mut().get_mut("p1").unwrap().frozen = true;
     remove(m.as_("anna"), &json!({ "id": c })).unwrap();

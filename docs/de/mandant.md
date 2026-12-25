@@ -14,7 +14,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 ## Voraussetzungen
 
-- **Kern 0.13.0-alpha.2 oder neuer.**
+- **Kern 0.13.0-beta.1 oder neuer.**
 - **Modul `tasks` 0.7 oder neuer.** Eine abgelaufene Anmeldung wird eine Aufgabe an der Verbindung.
 - **Module `mail` 0.16 oder neuer und `dms` 0.6 oder neuer.** Das Modul `postzugang` verlangt `base`, `dms`, `mail` und `tasks`. Mit einem älteren `mail` verwenden Sie `postzugang` 0.6. `mail` läuft auch ohne `postzugang`.
 - **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
@@ -61,6 +61,13 @@ Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nac
 Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Schalter `paused`. Mit `paused: true` holt die Drohne keine Mails und legt keine Entwürfe ab. Sie fragt den Schalter etwa jede Minute ab und beendet den laufenden Umlauf noch; antwortet der Kern nicht, dauert es länger. Anmeldungen, neue Postfächer und das Vergessen der Token nach einem Trennen laufen weiter. Mit `paused: false` macht sie dort weiter, wo sie aufgehört hat. Die Bestätigung eines Entwurfs gilt 7 Tage, auch während einer Pause; danach muss der Entwurf neu bestätigt werden.
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
+
+### Update auf die Fassung 0.12.0
+
+Diese Fassung braucht Kern 0.13.0-beta.1 oder neuer; die Drohne bleibt bei 0.5.1. Aktualisieren Sie zuerst den Kern: Ein älterer lehnt das Modul ab.
+
+- `remove` und `forceRemove` lehnen eine Verbindung ab, auf die noch Objekte anderer Module zeigen (`pz.referenced`), und zwar bevor die Drohne das Token löscht. Die Meldung nennt Typ und Feld; nehmen Sie die Verbindung dort zuerst heraus. `disconnect` geht in der Zwischenzeit.
+- Verbindungen, Anmeldungen, Räume und Einstellungen des Moduls lassen sich nicht klonen (`object.no_clone`).
 
 ### Update auf die Fassung 0.11.0
 

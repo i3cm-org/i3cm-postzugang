@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.5.1) with its two tools, matching the module `postzugang` 0.11.0.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.5.1) with its two tools, matching the module `postzugang` 0.12.0.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 

@@ -1021,7 +1021,7 @@ pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
 fn not_referenced(host: &dyn Host, id: &str) -> Result<(), String> {
     let mut ids = host.ends_as_system(id, "signIns")?;
     ids.push(id.into());
-    let found = host.blockers_as_system(&ids)?;
+    let found = host.blockers_as_system(&ids).map_err(|e| or_busy(e, id))?;
     let list = found.get("blockers").and_then(Value::as_array);
     let hidden = found.get("more_hidden").and_then(Value::as_bool) == Some(true);
     if list.is_none_or(Vec::is_empty) && !hidden {
@@ -1043,7 +1043,7 @@ fn not_referenced(host: &dyn Host, id: &str) -> Result<(), String> {
     Err(error_status(
         "pz.referenced",
         "other objects point at this connection",
-        json!({ "connection": id, "fields": fields, "hint": "take the connection out of these objects first, or use disconnect: it keeps the connection" }),
+        json!({ "connection": id, "fields": fields, "hint": "take the connection out of these objects first; disconnect works, it keeps the connection" }),
         409,
     ))
 }
@@ -1081,6 +1081,7 @@ pub fn force_remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
             409,
         ));
     }
+    not_referenced(host, &id)?;
     // a task on a frozen connection goes with it; taking it off would be a write
     let mut ops = if frozen {
         Vec::new()

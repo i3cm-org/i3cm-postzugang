@@ -200,7 +200,7 @@ Caller: an administrator. Anyone else gets `pz.not_found`.
 The connection must carry `ForgetToken` with `requestedAt` at least 7 days ago, also when the drone
 has given up and the failure is in the failure list; or it is frozen, then at once, because nothing
 can be written there and `remove` answers `object.frozen`. Otherwise `pz.not_stuck` (409), params
-`{status}`.
+`{status}`. A living object of another module that points at the connection holds it: `pz.referenced` (409).
 
 State changes: the sign-ins of the connection and the connection are deleted. A deleted object holds
 no unique value, so the mailbox can be connected again.
@@ -615,7 +615,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.account_mismatch` | 422 | `signInDone` |
 | `pz.other_account` | 422 | `signInDone` |
 | `pz.mailbox_differs` | 409 | `mailboxCreated` |
-| `pz.referenced` | 409 | `remove` |
+| `pz.referenced` | 409 | `remove`, `forceRemove` |
 | `pz.write_via_operations` | 403 | hook `checkWrite` |
 | `pz.system_only` | 403 | `setup`, `expireSignIns`, `deleteEndedSignIns`, `checkTasks` |
 | `pz.unknown_operation` | 422 | any unknown name |

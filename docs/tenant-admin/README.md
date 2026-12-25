@@ -14,7 +14,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 ## Prerequisites
 
-- **Kernel 0.13.0-alpha.2 or later.**
+- **Kernel 0.13.0-beta.1 or later.**
 - **Module `tasks` 0.7 or later.** An expired sign-in becomes a task at the connection.
 - **Modules `mail` 0.16 or later and `dms` 0.6 or later.** The module `postzugang` requires `base`, `dms`, `mail` and `tasks`. With an older `mail` use `postzugang` 0.6. `mail` also runs without `postzugang`.
 - **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
@@ -61,6 +61,13 @@ Nobody writes the object directly. You can repeat `setDrone`, for example after 
 From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has the switch `paused`. With `paused: true` the drone fetches no mails and deposits no drafts. It asks for the switch about once a minute and finishes the cycle it is in; while the kernel does not answer, it takes longer. Sign-ins, new mailboxes and the dropping of tokens after a disconnect go on. With `paused: false` it goes on where it stopped. A confirmation of a draft is valid for 7 days, also during a pause; after that the draft has to be confirmed again.
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
+
+### Upgrading to version 0.12.0
+
+It needs kernel 0.13.0-beta.1 or later; the drone stays at 0.5.1. Update the kernel first: an older one refuses the module.
+
+- `remove` and `forceRemove` refuse a connection that objects of other modules still point at (`pz.referenced`), before the drone drops the token. The message names the type and the field; take the connection out there first. `disconnect` works meanwhile.
+- Connections, sign-ins, rooms and settings of the module cannot be cloned (`object.no_clone`).
 
 ### Upgrading to version 0.11.0
 
