@@ -1939,6 +1939,30 @@ fn two_first_calls_at_once_make_one_space() {
 }
 
 #[test]
+fn two_calls_replace_the_same_connection_at_once() {
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    cancel_sign_in(m.as_("anna"), &json!({ "id": si })).unwrap();
+    let address = m.a(&c, CONNECTION, "address");
+    let old = c.clone();
+    *m.before_order.borrow_mut() = Some(Box::new(move |m| {
+        m.objs.borrow_mut().remove(&old);
+    }));
+    let e = connect(m.as_("anna"), &cp(address.as_str().unwrap())).unwrap_err();
+    assert_eq!(eid(&e), "pz.busy", "{e}");
+    // the kernel names an object that is gone; only one this order replaces is a race
+    let gone = |id: &str| error_status("object.not_found", "", json!({ "id": id }), 404);
+    let replaced = [si, c.clone()];
+    assert_eq!(eid(&or_replaced(gone(&c), &replaced)), "pz.busy");
+    assert_eq!(
+        eid(&or_replaced(gone("room"), &replaced)),
+        "object.not_found"
+    );
+    let changed = error_status("version.changed", "", json!({ "id": c }), 409);
+    assert_eq!(eid(&or_replaced(changed, &[])), "version.changed");
+}
+
+#[test]
 fn a_frozen_object_keeps_its_reference_and_is_still_found() {
     let m = Mock::new();
     let (_, _, si) = before_plain_ids(&m);

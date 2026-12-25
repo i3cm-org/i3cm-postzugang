@@ -152,6 +152,29 @@ fn or_at_once(e: String) -> String {
     e
 }
 
+/// `connect` replaces a connection that never got connected, and another call wrote or deleted it
+/// (or its sign-ins) first: `replaced` are the objects this order was to delete.
+fn or_replaced(e: String, replaced: &[String]) -> String {
+    let raced = serde_json::from_str::<Value>(&e).is_ok_and(|v| {
+        match v.get("error_id").and_then(Value::as_str) {
+            Some("version.changed" | "order.retry") => !replaced.is_empty(),
+            Some("object.not_found") => v["params"]["id"]
+                .as_str()
+                .is_some_and(|id| replaced.iter().any(|r| r == id)),
+            _ => false,
+        }
+    });
+    if raced {
+        return error_status(
+            "pz.busy",
+            "another call did the same at this moment",
+            json!({ "hint": "try again in a moment" }),
+            409,
+        );
+    }
+    or_at_once(e)
+}
+
 fn ts(t: DateTime<Utc>) -> String {
     t.to_rfc3339_opts(SecondsFormat::Secs, true)
 }
@@ -831,6 +854,10 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
         ops.extend(delete_connection_ops(host, &old)?);
         seen.push(v);
     }
+    let replaced: Vec<String> = ops
+        .iter()
+        .filter_map(|o| o["id"].as_str().map(String::from))
+        .collect();
     let mut attrs = json!({ "address": address, "ownerId": me, "status": "anmeldung", "statusBefore": "getrennt", "statusAt": ts(now), "generation": 0, "importSince": ts(since), "importState": "aus" });
     if let Some(l) = label {
         attrs["label"] = json!(l);
@@ -839,7 +866,7 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
     sign_in_ops(host, &me, "c", &mut ops)?;
     let done = host
         .order_as_system(&guarded(ops, &seen.iter().collect::<Vec<_>>()))
-        .map_err(or_at_once)?;
+        .map_err(|e| or_replaced(e, &replaced))?;
     sync_own_space(host, &me)?;
     Ok(
         json!({ "connection": done.get("c").cloned().unwrap_or(Value::Null), "signIn": done.get("si").cloned().unwrap_or(Value::Null) }),

@@ -596,7 +596,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.mailbox_connected` | 409 | `connect` |
 | `pz.broken_space` | 409 | `connect`, `signIn` |
 | `pz.sign_in_running` | 409 | `signIn` |
-| `pz.busy` | 409 | `connect`, `signIn`; also when two calls at once make the own room of a person or connect the same mailbox |
+| `pz.busy` | 409 | `connect`, `signIn`; also when two calls at once make the own room of a person or connect the same mailbox, or replace the same connection that never got connected |
 | `pz.not_stuck` | 409 | `forceRemove` |
 | `pz.token_not_dropped` | 409 | hook `checkWrite` ("discard" in the failure list) |
 | `pz.still_watched` | 409 | hook `checkWrite` ("discard" in the failure list) |
