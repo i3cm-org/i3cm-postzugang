@@ -42,7 +42,7 @@ holds the tokens and reports every change of state through operations of the mod
 | `tasks` | Its type `tasks:Task` marks a connection whose sign-in expired. See [the task](types.md#task-sign-in-again). |
 | `mail-imap-proposal` (not required) | The way module of the drone that deposits: the profile `depositor` and the lists `readyToDeposit` and `mailboxesWithoutDraftsFolder`. See [its README](../../ways/mail-imap-proposal/README.md). |
 
-`module.ts` declares `requires: ["base", "dms", "mail", "tasks"]` and `minKernel: "0.13.0"`. `mail` does not depend on `postzugang`: it reads
+`module.ts` declares `requires: ["base", "dms", "mail", "tasks"]` and `minKernel: "0.13.0-alpha.2"`. `mail` does not depend on `postzugang`: it reads
 a connection as a plain object by its id, and the connection stores the id of the mailbox as a
 plain string.
 

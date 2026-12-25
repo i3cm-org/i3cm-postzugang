@@ -796,7 +796,7 @@ fn disconnect_and_remove_wait_for_the_drone() {
     forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
     assert_eq!(m.count(CONNECTION), 0);
     assert_eq!(m.count(SIGNIN), 0);
-    // the same mailbox can be connected again (the address of the deleted one is a tombstone)
+    // the same mailbox can be connected again
     let again = connect(m.as_("anna"), &cp("anna@firma.de")).unwrap();
     assert_eq!(
         m.a(again["connection"].as_str().unwrap(), CONNECTION, "address"),
