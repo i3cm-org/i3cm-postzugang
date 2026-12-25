@@ -9,15 +9,15 @@ test-drone:
 	cargo test --locked
 
 test-module:
-	cd module/ops && cargo test --locked -p postzugang-logic
+	cd ops && cargo test --locked -p postzugang-logic
 
 wasm:
-	cd module/ops && cargo build --locked --release --target wasm32-wasip2 -p postzugang-ops
+	cd ops && cargo build --locked --release --target wasm32-wasip2 -p postzugang-ops
 
 clippy:
 	cargo clippy --locked --all-targets -- -D warnings
-	cd module/ops && cargo clippy --locked -p postzugang-logic --all-targets -- -D warnings
+	cd ops && cargo clippy --locked -p postzugang-logic --all-targets -- -D warnings
 
 fmt-check:
 	cargo fmt --check
-	cd module/ops && cargo fmt --check
+	cd ops && cargo fmt --check

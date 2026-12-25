@@ -13,7 +13,7 @@ them.
 
 | Part | Where | What it is |
 |---|---|---|
-| Module `postzugang` | `module/` | A module of the kernel. The declarative part (`module/i3cm/`) holds types, profiles, an aspect, filters, hooks, a schedule, display texts and UI templates. The code (`module/ops/`) is a WebAssembly component with the operations, the hook and the schedule. |
+| Module `postzugang` | `i3cm/`, `ops/` | A module of the kernel. The declarative part (`i3cm/`) holds types, profiles, an aspect, filters, hooks, a schedule, display texts and UI templates. The code (`ops/`) is a WebAssembly component with the operations, the hook and the schedule. |
 | Drone `i3cm-postzugang` | `src/` | A separate program, one per tenant. It talks to the kernel over the REST API with the token of a drone account. It controls two DavMail tools (`signin`, `work`) through the i3cm-runner and talks IMAP to DavMail. It keeps the tokens in an encrypted store. |
 
 The module never holds a token. It holds the state: connections, sign-ins, the settings. The drone
@@ -60,18 +60,17 @@ plain string.
 product/
   Cargo.toml            the drone (crate i3cm-postzugang)
   src/                  the drone
-  module/
-    i3cm/
-      module.ts         name, requirements, rooms, profiles, carrier, filters, operations, hooks, schedule
-      index.ts          re-exports the types for other modules (@i3cm/postzugang)
-      types/postzugang.ts
-      aspects/postzugang.ts
-      i18n/en.ftl, de.ftl
-      ui/postzugang.html, postzugang.ts
-    ops/
-      wit/module.wit    the kernel's WIT world i3cm:module@0.12.0
-      logic/            crate postzugang-logic: the operations against a small Host trait, with tests
-      component/        crate postzugang-ops: the WebAssembly component, Host on the kernel's connection
+  i3cm/
+    module.ts           name, requirements, rooms, profiles, carrier, filters, operations, hooks, schedule
+    index.ts            re-exports the types for other modules (@i3cm/postzugang)
+    types/postzugang.ts
+    aspects/postzugang.ts
+    i18n/en.ftl, de.ftl
+    ui/postzugang.html, postzugang.ts
+  ops/
+    wit/module.wit      the kernel's WIT world i3cm:module@0.12.0
+    logic/              crate postzugang-logic: the operations against a small Host trait, with tests
+    component/          crate postzugang-ops: the WebAssembly component, Host on the kernel's connection
   ways/
     mail-imap-proposal/ the way module for deposits: declarations and texts, no code
   deploy/               container definitions for the drone and its tools
@@ -94,13 +93,13 @@ make all
 
 | Target | What it runs |
 |---|---|
-| `fmt-check` | `cargo fmt --check` for the drone and for `module/ops` |
+| `fmt-check` | `cargo fmt --check` for the drone and for `ops` |
 | `clippy` | `cargo clippy --locked --all-targets -- -D warnings` for the drone and for `postzugang-logic` |
-| `test` | `test-drone` (`cargo test --locked`) and `test-module` (`cargo test --locked -p postzugang-logic` in `module/ops`) |
-| `wasm` | `cargo build --locked --release --target wasm32-wasip2 -p postzugang-ops` in `module/ops` |
+| `test` | `test-drone` (`cargo test --locked`) and `test-module` (`cargo test --locked -p postzugang-logic` in `ops`) |
+| `wasm` | `cargo build --locked --release --target wasm32-wasip2 -p postzugang-ops` in `ops` |
 
 `make all` runs `fmt-check`, `clippy`, `test` and `wasm` in this order. The component lands at
-`module/ops/target/wasm32-wasip2/release/postzugang_ops.wasm`.
+`ops/target/wasm32-wasip2/release/postzugang_ops.wasm`.
 
 The drone has a cargo feature `testkit` for tests without Microsoft. It is not a default. Build the
 product without it.
@@ -108,13 +107,13 @@ product without it.
 ### Packaging the module
 
 The module is packed with the kernel's packaging tool (see "Packaging and signing" in the kernel's
-module documentation). The module root is `module/` (it holds `i3cm/module.ts`). Every module in
+module documentation). The module root is the root of the repository (it holds `i3cm/module.ts`). A tag `v<version of the module>` on `main` packs, signs and publishes the package on GitHub (`.github/workflows/ci.yml`); raise the version in `i3cm/module.ts` and `ops/Cargo.toml` together before. Every module in
 the chain of `requires` must be given: `mail` requires `dms`, so `dms`, `mail` and `tasks` go in. Prerequisites: `npm ci`
 in `$KERNEL/tools/typecat` and a signing key (`node $KERNEL/tools/typecat/pack.mjs keygen keys/`).
 
 ```sh
-node $KERNEL/tools/typecat/pack.mjs $KERNEL/types module \
-     --wasm module/ops/target/wasm32-wasip2/release/postzugang_ops.wasm \
+node $KERNEL/tools/typecat/pack.mjs $KERNEL/types . \
+     --wasm ops/target/wasm32-wasip2/release/postzugang_ops.wasm \
      --version 0.11.0 --out dist \
      --module $KERNEL/deploy/modules/src/dms \
      --module <mail repo, package or registry entry> \

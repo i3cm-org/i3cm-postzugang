@@ -1,0 +1,52 @@
+# Checks every push and, on a tag v<x.y.z> of the module, packs, signs and publishes the module
+# package, with the shared workflows of i3cm-org/.github. The tag carries the version of the module
+# (`i3cm/module.ts` and `ops/Cargo.toml`); the drone has its own version in `Cargo.toml` and is
+# checked here, but not published.
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    uses: i3cm-org/.github/.github/workflows/push.yml@d0a6a64d579262eb05292e411d05812ba06ec01c
+    with:
+      kind: module
+      public: true
+      tag-runner: github
+      rust-toolchain: stable
+      typecat: true
+      # the required modules, as published; `mail` requires `dms`, `dms` requires `tasks`
+      module-deps: |
+        https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.2/tasks-0.8.0-alpha.2.tar.gz b8b578abcbd9aa1134cab1617df3bdf40904d55dcb7efeb850779e733907ccd4
+        https://github.com/i3cm-org/i3cm-dms/releases/download/v0.7.0-alpha.13/dms-0.7.0-alpha.13.tar.gz 3c7aa3b28f03caff298143a46004be6953a8bc27cc45df9f47afd70c8eaeb13f
+        https://github.com/i3cm-org/i3cm-mail/releases/download/v0.16.2-alpha.1/mail-0.16.2-alpha.1.tar.gz 9afaad1243f9cada46d144de7dfce5e505c15704ccf6905bad6f422438a50bf7
+      kernel-ref: v0.13.0-alpha.4
+      # the drone, in the root of the repository
+      lint-command: cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+      clippy-args: -p postzugang-logic --all-targets -- -D warnings
+      build-command: RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$GITHUB_WORKSPACE=/src" cargo build --locked --release --target wasm32-wasip2 -p postzugang-ops
+      test-command: cargo test --locked -p postzugang-logic
+
+  release:
+    needs: ci
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    uses: i3cm-org/.github/.github/workflows/release.yml@d0a6a64d579262eb05292e411d05812ba06ec01c
+    permissions:
+      contents: write
+      packages: write
+    with:
+      kind: module
+      package-name: postzugang
+      package-sha256: ${{ needs.ci.outputs.package-sha256 }}
+      package-artifact: ${{ needs.ci.outputs.package-artifact }}
+      tuf-entry: false
+    secrets:
+      I3CM_SIGNING_KEY: ${{ secrets.I3CM_SIGNING_KEY }}
+      I3CM_REGISTRY_TOKEN: ${{ secrets.I3CM_REGISTRY_TOKEN }}
