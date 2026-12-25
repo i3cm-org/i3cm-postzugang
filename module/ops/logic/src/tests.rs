@@ -20,8 +20,6 @@ struct Mock {
     objs: RefCell<BTreeMap<String, Obj>>,
     /// runs once just before the next order is checked: a concurrent writer
     before_order: RefCell<Option<BeforeOrder>>,
-    /// unique addresses of deleted connections: the kernel deletes softly and keeps them
-    graveyard: RefCell<Vec<Value>>,
     me: RefCell<String>,
     now: RefCell<DateTime<Utc>>,
     next: RefCell<u32>,
@@ -65,7 +63,6 @@ impl Mock {
         let m = Mock {
             objs: RefCell::new(BTreeMap::new()),
             before_order: RefCell::new(None),
-            graveyard: RefCell::new(Vec::new()),
             me: RefCell::new(String::new()),
             now: RefCell::new(parse_ts("2026-12-04T10:00:00Z").unwrap()),
             next: RefCell::new(0),
@@ -336,10 +333,9 @@ impl Host for Mock {
                     }
                     // @unique address
                     if let Some(addr) = o.parts.get(CONNECTION).and_then(|p| p.get("address"))
-                        && (self.graveyard.borrow().contains(addr)
-                            || self.objs.borrow().values().any(|x| {
-                                x.parts.get(CONNECTION).and_then(|p| p.get("address")) == Some(addr)
-                            }))
+                        && self.objs.borrow().values().any(|x| {
+                            x.parts.get(CONNECTION).and_then(|p| p.get("address")) == Some(addr)
+                        })
                     {
                         return Err(error_status(
                             "integrity.not_unique",
@@ -435,13 +431,6 @@ impl Host for Mock {
                 "delete" => {
                     let id = resolve(&local, op["id"].as_str().unwrap());
                     let mut objs = self.objs.borrow_mut();
-                    if let Some(addr) = objs
-                        .get(&id)
-                        .and_then(|o| o.parts.get(CONNECTION))
-                        .and_then(|p| p.get("address"))
-                    {
-                        self.graveyard.borrow_mut().push(addr.clone());
-                    }
                     objs.remove(&id);
                     for o in objs.values_mut() {
                         o.refs.retain(|(_, f, t)| f != &id && t != &id);

@@ -976,16 +976,14 @@ pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(done)
 }
 
-/// Deletes a connection with its sign-ins. The kernel deletes softly and keeps `@unique` values of
-/// deleted objects, so the address is first overwritten with a tombstone: the person can connect
-/// the same mailbox again later.
+/// Deletes a connection with its sign-ins. Its address is free with that, also in the same order:
+/// a deleted object holds no `@unique` value (from kernel 0.13.0-alpha.2 on).
 fn delete_connection_ops(host: &dyn Host, id: &str) -> Result<Vec<Value>, String> {
     let mut ops: Vec<Value> = host
         .ends_as_system(id, "signIns")?
         .into_iter()
         .map(|si| json!({ "op": "delete", "id": si }))
         .collect();
-    ops.push(json!({ "op": "update", "id": id, "types": { CONNECTION: { "address": format!("entfernt:{id}") } } }));
     ops.push(json!({ "op": "delete", "id": id }));
     Ok(ops)
 }

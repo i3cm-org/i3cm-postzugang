@@ -199,9 +199,8 @@ The connection must carry `ForgetToken` with `requestedAt` at least 7 days ago, 
 has given up and the failure is in the failure list. Otherwise
 `pz.not_stuck` (409), params `{status}`.
 
-State changes: the sign-ins of the connection are deleted, `address` becomes `entfernt:<id>`, the
-connection is deleted. The kernel deletes softly and keeps unique values of deleted objects; the
-overwritten address makes the mailbox connectable again.
+State changes: the sign-ins of the connection and the connection are deleted. A deleted object holds
+no unique value, so the mailbox can be connected again.
 
 The drone may still hold an entry for the connection. It drops it during reconciliation (see
 [drone-protocol.md](drone-protocol.md#reconciliation)).
@@ -344,7 +343,7 @@ list clears that.
 | `ForgetToken` on the connection | Effect | Answer |
 |---|---|---|
 | `then = keep` | `ForgetToken` and a task taken off, `revokeHint = true` | `{"connection": "<id>", "status": "getrennt"}` |
-| `then = delete` | Sign-ins deleted, `address = entfernt:<id>`, connection deleted | `{"connection": "<id>", "deleted": true}` |
+| `then = delete` | Sign-ins and connection deleted | `{"connection": "<id>", "deleted": true}` |
 | none | `pz.wrong_state` (409), hint to keep the token | — |
 
 ### `mailboxCreated`

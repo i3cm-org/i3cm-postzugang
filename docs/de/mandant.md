@@ -62,6 +62,10 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Update auf die Fassung 0.10.0
+
+Diese Fassung braucht Kern 0.13.0-alpha.2 oder neuer; die Drohne bleibt bei 0.5.0. Aktualisieren Sie zuerst den Kern: Mit einem älteren bleibt die Adresse einer entfernten Verbindung belegt. Eine entfernte Verbindung behält ihre Adresse jetzt im gelöschten Objekt und in dessen Verlauf; bisher wurde sie im gelöschten Objekt überschrieben und stand nur noch im Verlauf. Das Postfach lässt sich wie bisher neu verbinden.
+
 ### Update auf die Fassung 0.9.0
 
 Aktualisieren Sie das Modul; die Drohne bleibt bei 0.5.0. Der Kern lehnt es ab jetzt ab, eine Verbindung, eine Anmeldung, den Eintrag zum eigenen Raum einer Person (`postzugang:Space`) oder die Einstellungen einzufrieren (`object.no_freeze`). Was schon eingefroren ist, bleibt es, und Einfrieren lässt sich nicht zurücknehmen: Eine eingefrorene Verbindung lässt sich nicht mehr anmelden, trennen oder entfernen, die Drohne behält ihr Token, und ihre Adresse bleibt belegt; bei eingefrorenen Einstellungen wird ein Stillstand womöglich nicht gemeldet. Eine eingefrorene offene Anmeldung hält das Ablaufen der übrigen nicht mehr auf; sie bleibt aber offen, ihre Verbindung bleibt in der Anmeldung stehen, und sie kann die Drohne daran hindern, andere Anmeldungen zu beginnen. Der Betreiber kann ein solches Objekt mit einer Schwärzung weiterhin einfrieren, aber nur mit `--freeze-structure`.

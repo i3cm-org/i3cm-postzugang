@@ -4,7 +4,7 @@ Auch auf Englisch: [../README.md](../README.md). Die englische Fassung ist maßg
 
 Postzugang verbindet Microsoft-365-Postfächer mit i3cm. Eine Verbindung liegt in einem Raum. Die Drohne holt die Mails des Postfachs nur lesend in das Modul `mail`. Das Modul `mail` kann Entwürfe in das Postfach legen. Jede Ablage wird vorher in `mail` bestätigt, von einem Konto, das den Entwurf schreiben darf, Person oder Agent; ein Entwurf sendet nichts.
 
-Diese Dokumentation beschreibt das Modul in der Fassung 0.9.0, das Wegmodul `mail-imap-proposal` in der Fassung 0.1.0 und die Drohne in der Fassung 0.5.0. Sie brauchen Kern 0.13 oder neuer.
+Diese Dokumentation beschreibt das Modul in der Fassung 0.10.0, das Wegmodul `mail-imap-proposal` in der Fassung 0.1.0 und die Drohne in der Fassung 0.5.0. Sie brauchen Kern 0.13 oder neuer.
 
 ## Umfang
 

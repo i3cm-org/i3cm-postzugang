@@ -62,6 +62,10 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading to version 0.10.0
+
+It needs kernel 0.13.0-alpha.2 or later; the drone stays at 0.5.0. Update the kernel first: on an older one the address of a removed connection stays taken. A removed connection now keeps its address in the deleted object and in the history; before, the address was overwritten in the deleted object and stayed only in the history. The mailbox can be connected again as before.
+
 ### Upgrading to version 0.9.0
 
 Update the module; the drone stays at 0.5.0. From now on the kernel refuses to freeze a connection, a sign-in, the own room of a person (`postzugang:Space`) or the settings (`object.no_freeze`). What is frozen already stays frozen, and freezing cannot be undone: a frozen connection can no longer be signed in, disconnected or removed, the drone keeps its token, and its address stays taken; with frozen settings a standstill may not be reported. An open sign-in that was frozen no longer keeps the others from expiring, but it stays open, its connection stays in the state "signing in", and it can keep the drone from starting other sign-ins. The operator can still freeze such an object by a redaction, but only with `--freeze-structure`.
