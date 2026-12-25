@@ -32,7 +32,7 @@ At start the drone runs `startup` once:
 1. If the runner of `work` is busy (a run of an earlier process), it reads the addresses from the
    token file there and retrieves renewed tokens into its store.
 2. It stops `work` and `signin`.
-3. It lists sign-ins with `status in ('angefordert', 'code')` (at most 50) and ends each with
+3. It lists sign-ins with `status in ('angefordert', 'code') and _frozen = false` (at most 50) and ends each with
    `signInFailed {status: "abgelaufen", error: {class: "drone", code: "pz.drone_restarted"}}`.
 
 Before the first cycle and then every minute it checks its profiles (`postzugang:signer`,

@@ -404,8 +404,9 @@ The carrier `postzugang:system` passes. Every other identity, administrators inc
 The task on a connection is the exception. An `update` passes that writes only `tasks:Task`, and of it
 only `status`, `description`, `waitingFor`, `due`, `dueDate`, `deferredTo`, `followUpAt`, `plannedAt`,
 `doneAt`, `advancedAt` and `escalatedAt`; the kernel then checks the right to write `tasks:Task`. The
-hook also runs on `attach` and `detach` at a connection and at the settings and refuses types of `tasks` (also
-`tasks:Deadline`) and `postzugang` there. It does not see links between tasks. Taking `ForgetToken` off,
+hook also runs on `attach` and `detach` at a connection and at the settings and refuses `tasks:Task`,
+`tasks:Deadline` and the types of `postzugang` there. The other types of `tasks` pass: they are the records
+that module keeps on a task itself (`tasks:Open`, `tasks:Escalation`). The hook does not see links between tasks. Taking `ForgetToken` off,
 which is what "discard" in the failure list does, answers `pz.token_not_dropped` (409); taking
 `FetchCheck` or `DroneCheck` off answers `pz.still_watched` (409). The failure types of the module pass:
 the kernel writes them, and it refuses everybody else itself.
@@ -598,7 +599,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.mailbox_connected` | 409 | `connect` |
 | `pz.broken_space` | 409 | `connect`, `signIn` |
 | `pz.sign_in_running` | 409 | `signIn` |
-| `pz.busy` | 409 | `connect`, `signIn`; also when two calls at once make the own room of a person or connect the same mailbox, or replace the same connection that never got connected |
+| `pz.busy` | 409 | `connect`, `signIn`; also when two calls at once make the own room of a person or connect the same mailbox, or replace the same connection that never got connected; `cause` in the params then says what the kernel answered |
 | `pz.not_stuck` | 409 | `forceRemove` |
 | `pz.token_not_dropped` | 409 | hook `checkWrite` ("discard" in the failure list) |
 | `pz.still_watched` | 409 | hook `checkWrite` ("discard" in the failure list) |

@@ -1309,6 +1309,8 @@ fn others_work_on_the_task_but_do_not_attach_it_or_take_it_off() {
     let update = |types: Value| json!({ "type": CONNECTION, "on": "update", "op": { "op": "update", "types": types } });
     assert!(ok(update(json!({ TASK: { "status": "in_progress" } }))));
     assert!(!ok(update(json!({ TASK: {}, CONNECTION: {} }))));
+    assert!(ok(update(json!({ "tasks:Escalation": {} }))));
+    assert!(!ok(update(json!({ "tasks:Deadline": {} }))));
     assert!(!ok(update(
         json!({ CONNECTION: { "status": "verbunden" } })
     )));
@@ -1324,6 +1326,9 @@ fn others_work_on_the_task_but_do_not_attach_it_or_take_it_off() {
         let p = |t: &str| json!({ "type": CONNECTION, "on": on, "typeName": t });
         assert!(!ok(p(TASK)));
         assert!(!ok(p("tasks:Deadline")));
+        // the records `tasks` keeps on every open or escalated task, from 0.8 on
+        assert!(ok(p("tasks:Open")));
+        assert!(ok(p("tasks:Escalation")));
         assert!(!ok(p(SIGNIN)));
         assert!(ok(p("other:Mark")));
         assert!(check_write(m.as_("system"), &p(TASK)).is_ok());
@@ -1477,19 +1482,19 @@ fn frozen_objects_do_not_stop_the_expiry() {
 
 #[test]
 fn a_frozen_sign_in_does_not_hold_its_connection() {
-    for end in [disconnect, remove] {
+    for removing in [false, true] {
         let m = Mock::new();
         let (c, si) = started(&m);
         m.objs.borrow_mut().get_mut(&si).unwrap().frozen = true;
+        let end = if removing { remove } else { disconnect };
         end(m.as_("anna"), &json!({ "id": c })).unwrap();
         forgotten(m.as_("drone"), &json!({ "id": c })).unwrap();
-        assert_eq!(m.a(&si, SIGNIN, "status"), {
-            if m.count(CONNECTION) == 0 {
-                Value::Null
-            } else {
-                json!("wartet")
-            }
-        });
+        if removing {
+            assert_eq!((m.count(CONNECTION), m.count(SIGNIN)), (0, 0));
+        } else {
+            assert_eq!(m.a(&c, CONNECTION, "status"), json!("getrennt"));
+            assert_eq!(m.a(&si, SIGNIN, "status"), json!("wartet"));
+        }
     }
     // ended ones that are frozen take no place in a run of the deletion
     let m = Mock::new();
