@@ -62,13 +62,17 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading to version 0.9.0
+
+Update the module; the drone stays at 0.5.0. From now on the kernel refuses to freeze a connection, a sign-in, the own room of a person (`postzugang:Space`) or the settings (`object.no_freeze`). What is frozen already stays frozen, and freezing cannot be undone: a frozen connection can no longer be signed in, disconnected or removed, the drone keeps its token, and its address stays taken; with frozen settings a standstill may not be reported. An open sign-in that was frozen no longer keeps the others from expiring, but it stays open, its connection stays in the state "signing in", and it can keep the drone from starting other sign-ins. The operator can still freeze such an object by a redaction, but only with `--freeze-structure`.
+
 ### Upgrading to version 0.8.0
 
 Update the module; the drone stays at 0.5.0. Connections, sign-ins and the own rooms of persons name their person only by the account id from now on. The update converts the stock, except frozen objects. This prepares for a coming kernel version in which a reference keeps its target from being deleted: the account of a person can still be deleted there. A task "sign in again" or "revoke the access" that is assigned to the person still names the account; deactivate the account first, then the hourly check hands the task to `processOwner`, at most 20 tasks per run. Reassign by hand: a task that belongs to a task tree or a series, one that was given further assignees by hand, and a closed task "revoke the access".
 
 The update writes every connection once, except frozen ones. If it stops with `lock.held` or `order.retry`, because something else was writing a connection or the account of a person at that moment, the module stays locked with `module.upgrade_pending`; the operator repeats the module sync, and nothing is lost or done twice. A module that an earlier update (0.4.0 to 0.7.0) left in that state because of a frozen connection gets through with this version.
 
-Do not freeze connections, sign-ins or the settings of this module. A frozen connection can no longer be signed in, disconnected or removed, the drone keeps its token, and its address stays taken; with frozen settings a standstill may not be reported.
+Do not freeze connections, sign-ins, the own rooms of persons or the settings of this module; from 0.9.0 on the kernel refuses it.
 
 A connection stays when the account of its person is deleted: it goes on fetching, and when it needs a new sign-in, the task goes to `processOwner`.
 

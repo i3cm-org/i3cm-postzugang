@@ -11,6 +11,9 @@ Only the module writes these objects, except the task on a connection. A hook re
 unlink for every identity except the carrier `postzugang:system` (see
 [operations.md](operations.md#hook-checkwrite)).
 
+None of these objects can be frozen: the types carry `@noFreeze`, and the kernel answers `object.no_freeze`.
+Objects frozen before 0.9.0 stay frozen; the operations and schedules leave them out or answer `object.frozen`.
+
 ## `postzugang:Space`
 
 The own room of one person in the module. It holds the person's sign-ins (and connections created
@@ -107,7 +110,7 @@ six hours as a failure.
 | | | `checkedAt` | about when `checkFetching` last ran, noted once an hour |
 
 A silent drone is one failure, on the settings, not one per connection. After its return the
-connections get six hours before they count again. A connection that carries `FetchCheck` cannot be frozen. The failure stays in the list until somebody retries
+connections get six hours before they count again. The failure stays in the list until somebody retries
 it, also when fetching has recovered by itself; if it has not, the next run reports it again. Discarding
 is refused (`pz.still_watched`): the watch would end unnoticed. Only the carrier reads these types.
 

@@ -1944,6 +1944,10 @@ pub fn expire_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String
         let page = host.query_as_system(SIGNIN, &filter)?;
         for id in ids(&page) {
             let si = host.get_as_system(&id)?;
+            // the order would fail, and a failed order aborts the run for all the others
+            if is_frozen(&si) {
+                continue;
+            }
             let st = status(&si, SIGNIN);
             let expired = match st.as_str() {
                 "code" => attr(&si, SIGNIN, "expiresAt")
@@ -1963,7 +1967,7 @@ pub fn expire_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String
             if let Some(c) = reference(&si, "connection")
                 && let Ok(cv) = host.get_as_system(&c)
             {
-                if status(&cv, CONNECTION) == "anmeldung" {
+                if status(&cv, CONNECTION) == "anmeldung" && !is_frozen(&cv) {
                     ops.push(json!({ "op": "update", "id": c, "types": { CONNECTION: { "status": back_to_before(&cv), "statusAt": ts(now) } } }));
                 }
                 seen.push(cv);
@@ -2013,7 +2017,7 @@ pub fn delete_ended_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, 
     Ok(json!({ "deleted": deleted }))
 }
 
-/// Old enough and not frozen: whoever froze it wants to keep it.
+/// Old enough and not frozen (before 0.9.0, or by a redaction): whoever froze it wants to keep it.
 pub fn may_be_deleted(sign_in: &Value, now: DateTime<Utc>) -> bool {
     sign_in.get("frozen") != Some(&json!(true))
         && attr(sign_in, SIGNIN, "requestedAt")

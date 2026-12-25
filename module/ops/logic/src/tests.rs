@@ -1449,6 +1449,31 @@ fn a_frozen_sign_in_is_left_out() {
 }
 
 #[test]
+fn frozen_objects_do_not_stop_the_expiry() {
+    let m = Mock::new();
+    let (_, kept) = started(&m);
+    let next = |a: &str| connect(m.as_("anna"), &cp(a)).unwrap();
+    let (on_frozen, live) = (next("frost@firma.de"), next("live@firma.de"));
+    let id = |v: &Value, k: &str| v[k].as_str().unwrap().to_string();
+    let frost = id(&on_frozen, "connection");
+    for x in [&kept, &frost] {
+        m.objs.borrow_mut().get_mut(x).unwrap().frozen = true;
+    }
+    m.later(MAX_PENDING_MINUTES + 1);
+    let r = expire_sign_ins(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(r["skipped"], json!([]));
+    assert_eq!(m.a(&kept, SIGNIN, "status"), json!("wartet"));
+    assert_eq!(m.a(&frost, CONNECTION, "status"), json!("anmeldung"));
+    for v in [&on_frozen, &live] {
+        assert_eq!(m.a(&id(v, "signIn"), SIGNIN, "status"), json!("abgelaufen"));
+    }
+    assert_eq!(
+        m.a(&id(&live, "connection"), CONNECTION, "status"),
+        json!("getrennt")
+    );
+}
+
+#[test]
 fn rate_limit_per_hour() {
     let m = Mock::new();
     let (c, si) = started(&m);

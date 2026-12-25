@@ -448,6 +448,7 @@ Runs every 5 minutes (`FREQ=MINUTELY;INTERVAL=5`), only as the carrier (`pz.syst
 An ended sign-in becomes `abgelaufen` with `userCode = null` and `result`
 `{"class":"time","code":"pz.code_expired"}`. Its connection, if in `anmeldung`, goes back to
 `statusBefore` (or `getrennt`). One run looks at up to 20 pages of 100 open sign-ins.
+Frozen sign-ins stay as they are, and so does a frozen connection.
 
 Answer: `{"expired": [<ids>], "skipped": [<ids>]}`. A sign-in whose order failed is listed under
 `skipped`. Under the kernel's module contract a failed order still aborts the whole run at its
