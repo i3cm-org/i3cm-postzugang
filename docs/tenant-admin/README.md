@@ -54,7 +54,7 @@ There is exactly one settings object per tenant.
 | `drone` | The drone account whose reports count. | The administrators with `setDrone`. |
 | `msTenant` | No meaning. The field stays readable, but is no longer set and no longer checked. | Nobody. |
 
-Nobody writes the object directly. You can repeat `setDrone`, for example after replacing the drone account. From kernel 0.13.0-beta.1 the named drone account cannot be deleted (`object.referenced`): name another one with `setDrone` first, or deactivate the account.
+Nobody writes the object directly. You can repeat `setDrone`, for example after replacing the drone account. From kernel 0.13.0-beta.1 the named drone account cannot be deleted (`object.referenced`): name another one with `setDrone` first, or deactivate the account. Frozen settings do not protect it.
 
 ### Pausing the drone
 

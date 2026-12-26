@@ -54,7 +54,7 @@ Es gibt genau ein Einstellungsobjekt je Mandant.
 | `drone` | Das Drohnenkonto, dessen Meldungen zählen. | Die Verwaltung mit `setDrone`. |
 | `msTenant` | Ohne Bedeutung. Das Feld bleibt lesbar, wird aber nicht mehr gesetzt und nicht mehr geprüft. | Niemand. |
 
-Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nach einem Tausch des Drohnenkontos. Ab Kern 0.13.0-beta.1 lässt sich das benannte Drohnenkonto nicht löschen (`object.referenced`): Benennen Sie vorher mit `setDrone` ein anderes, oder deaktivieren Sie das Konto.
+Niemand schreibt das Objekt direkt. `setDrone` können Sie wiederholen, etwa nach einem Tausch des Drohnenkontos. Ab Kern 0.13.0-beta.1 lässt sich das benannte Drohnenkonto nicht löschen (`object.referenced`): Benennen Sie vorher mit `setDrone` ein anderes, oder deaktivieren Sie das Konto. Eingefrorene Einstellungen schützen es nicht.
 
 ### Die Drohne pausieren
 
