@@ -64,7 +64,9 @@ A pause is no lock-out: the account keeps its rights and its token. To shut the 
 
 ### Upgrading to version 0.12.0
 
-It needs kernel 0.13.0-beta.1 or later; the drone stays at 0.5.1. Update the kernel first: an older one refuses the module.
+It needs kernel 0.13.0-beta.1 or later; an older one refuses the module. The drone stays at 0.5.1.
+
+**Coming from a version before 0.11.0, install 0.11.0 first, then update the kernel, then install 0.12.0.** The image of kernel 0.13.0-beta.1 brings `tasks` 0.8 with it, and with an older version of this module the update of `tasks` can fail (see version 0.11.0 below). If that has happened, install 0.12.0; the next module sync brings the update of `tasks` to its end.
 
 - `remove` and `forceRemove` refuse a connection that other objects still point at, or at one of its sign-ins (`pz.referenced`), before the drone drops the token; a task that concerns the connection is one. The message names the type and the field where the module can read them (`fields`), or only that there are such objects (`moreHidden`); `GET /v1/objects/{id}/blockers` lists them for a tenant administrator. Take the connection out there first. If something points at the connection only after `remove`, the drone drops the token, the connection stays as `getrennt` in the failure list, and a retry deletes it once nothing points at it. `disconnect` works meanwhile.
 - An ended sign-in that something points at is not deleted after 30 days, but stays until nothing does.

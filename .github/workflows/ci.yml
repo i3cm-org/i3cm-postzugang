@@ -22,12 +22,13 @@ jobs:
       tag-runner: github
       rust-toolchain: stable
       typecat: true
-      # the required modules, as published; `mail` requires `dms`, `dms` requires `tasks`
+      # the required modules, as published; `mail` requires `dms` and `tpl`, both require `tasks`
       module-deps: |
-        https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.2/tasks-0.8.0-alpha.2.tar.gz b8b578abcbd9aa1134cab1617df3bdf40904d55dcb7efeb850779e733907ccd4
-        https://github.com/i3cm-org/i3cm-dms/releases/download/v0.7.0-alpha.13/dms-0.7.0-alpha.13.tar.gz 3c7aa3b28f03caff298143a46004be6953a8bc27cc45df9f47afd70c8eaeb13f
-        https://github.com/i3cm-org/i3cm-mail/releases/download/v0.16.2-alpha.1/mail-0.16.2-alpha.1.tar.gz 9afaad1243f9cada46d144de7dfce5e505c15704ccf6905bad6f422438a50bf7
-      kernel-ref: v0.13.0-alpha.4
+        https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.3/tasks-0.8.0-alpha.3.tar.gz 8ac35ffa7008070bb9ebfa6971aa59b7c1b97349b4658a9541a7354fbafe025e
+        https://github.com/i3cm-org/i3cm-dms/releases/download/v0.7.0-alpha.15/dms-0.7.0-alpha.15.tar.gz 1611e4489e47114deb2b19d27af77e6639dfd3dfd6f2f0965cb0717f4ad5e685
+        https://github.com/i3cm-org/i3cm-text/releases/download/v0.5.0-alpha.3/tpl-0.5.0-alpha.3.tar.gz bb9ba5afdff2a49242fd3685eec278299d0b8b1b706d2b0cf330bd3d9bb9da0c
+        https://github.com/i3cm-org/i3cm-mail/releases/download/v0.17.0-alpha.1/mail-0.17.0-alpha.1.tar.gz 084a4a3411dd0aa2dae0c03b7c42bf270652cd1b5db0781d9695042de47c6939
+      kernel-ref: v0.13.0-beta.1
       # the version in both places (the release compares only that of Cargo with the tag); then the
       # drone, in the root of the repository
       lint-command: >-
