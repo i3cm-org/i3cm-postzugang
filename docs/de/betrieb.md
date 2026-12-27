@@ -79,7 +79,8 @@ Die Datei `.env` neben `compose.yaml` stellt den Stack eines Mandanten ein.
 | `PZ_KERN_NETZ` | ja | Vorhandenes Netz, in dem der Kern unter diesem Namen erreichbar ist. Nur die Drohne hängt darin. |
 | `PZ_DAVMAIL_IMAGE` | ja | DavMail-Image mit Digest. |
 | `PZ_RUNNER` | ja | Pfad des i3cm-runner auf dem Host; schreibgeschützt in beide Werkzeuge eingebunden. |
-| `PZ_VERSION` | nein | Tag des Drohnen-Images. |
+| `PZ_IMAGE` | nein | Veröffentlichtes Image der Drohne mit Digest, `ghcr.io/i3cm-org/i3cm-postzugang-drone@sha256:…`; prüfen Sie zuerst die Signatur (`deploy/mandant/README.md`). Ohne diese Angabe nimmt der Stack das selbst gebaute Image. |
+| `PZ_VERSION` | nein (Vorgabe `lokal`) | Tag des selbst gebauten Images; ohne Wirkung, wenn `PZ_IMAGE` gesetzt ist. |
 | `PZ_NGINX_IMAGE` | nein (Vorgabe `nginx:alpine`) | Image von `ausgang`. |
 | `PZ_WERKZEUG_NETZ`, `PZ_WERKZEUG_BEREICH`, `PZ_AUSGANG_IP` | nein | Subnetz des Werkzeugnetzes, Bereich für dynamische Adressen und feste Adresse von `ausgang`. Setzen Sie sie, wenn sich die Netze mehrerer Mandanten auf einem Host nicht überschneiden dürfen. |
 | `PZ_STORE_NEW` | nein | Wird an die Drohne weitergereicht, siehe unten. |

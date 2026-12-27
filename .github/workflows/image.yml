@@ -1,0 +1,138 @@
+# Builds the image of the drone for amd64 and arm64. On a tag drone-v<x.y.z> it is pushed to
+# ghcr.io/i3cm-org/i3cm-postzugang-drone:v<x.y.z> and signed by digest with the organisation's cosign
+# key; the signature is checked against deploy/cosign.pub before the job ends. Nothing goes to a
+# public transparency log: whoever verifies uses the key.
+#
+# The drone has its own version (`Cargo.toml`) and its own tags; a tag v<x.y.z> is one of the module
+# (ci.yml). A push that changes the files of the image builds it without publishing.
+name: image
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["drone-v[0-9]*"]
+    paths:
+      - .github/workflows/image.yml
+      - deploy/drone/**
+      - deploy/cosign.pub
+
+concurrency:
+  group: image-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/i3cm-org/i3cm-postzugang-drone
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Version matches the tag
+        if: github.ref_type == 'tag'
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "drone-v$v" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME but version $v"; exit 1; }
+      - name: Toolchain
+        run: |
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends musl-tools
+          rustup target add ${{ matrix.target }}
+      - name: Test
+        run: cargo test --locked --target ${{ matrix.target }}
+      - name: Build
+        run: |
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$GITHUB_WORKSPACE=/src"
+          cargo build --locked --release --target ${{ matrix.target }}
+          mkdir -p out && cp target/${{ matrix.target }}/release/i3cm-postzugang out/
+          file out/i3cm-postzugang
+          if file out/i3cm-postzugang | grep -q "dynamically linked"; then echo "not static"; exit 1; fi
+          if grep -q TESTBAUSATZ out/i3cm-postzugang; then echo "built with the test kit"; exit 1; fi
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: bin-${{ matrix.arch }}
+          path: out
+          if-no-files-found: error
+
+  image:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: bin-*
+      - name: Arrange the programs
+        run: |
+          for a in amd64 arm64; do mkdir -p bin/$a && mv bin-$a/* bin/$a/; done
+          ls -l bin/*
+          echo "VERSION=${GITHUB_REF_NAME#drone-}" >> "$GITHUB_ENV"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build without publishing
+        if: github.ref_type != 'tag'
+        run: |
+          docker buildx build --platform linux/amd64,linux/arm64 -f deploy/drone/Containerfile .
+          docker buildx build --load -t check -f deploy/drone/Containerfile .
+          # without its settings the drone ends with code 2 and names what is missing
+          code=0; docker run --rm --read-only --cap-drop ALL check || code=$?
+          test "$code" = 2
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        if: github.ref_type == 'tag'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
+        id: push
+        if: github.ref_type == 'tag'
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: .
+          file: deploy/drone/Containerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          provenance: false
+          tags: ${{ env.IMAGE }}:${{ env.VERSION }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/i3cm-org/i3cm-postzugang
+            org.opencontainers.image.version=${{ env.VERSION }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.licenses=Apache-2.0
+      # cosign v2 on purpose: its signature lies under the tag sha256-<digest>.sig, where a starter
+      # looks for it; cosign v3 stores it elsewhere.
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        if: github.ref_type == 'tag'
+        with:
+          cosign-release: v2.6.6
+      - name: Sign
+        if: github.ref_type == 'tag'
+        env:
+          COSIGN_KEY: ${{ secrets.I3CM_COSIGN_KEY }}
+          COSIGN_PASSWORD: ${{ secrets.I3CM_COSIGN_PASSWORD }}
+          REF: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
+        run: |
+          test -n "$COSIGN_KEY" || { echo "cosign key missing"; exit 1; }
+          test -n "$COSIGN_PASSWORD" || { echo "cosign password missing"; exit 1; }
+          cosign sign --yes --key env://COSIGN_KEY --tlog-upload=false "$REF"
+          cosign verify --key deploy/cosign.pub --insecure-ignore-tlog=true "$REF" > /dev/null
+          echo "$REF" | tee -a "$GITHUB_STEP_SUMMARY"

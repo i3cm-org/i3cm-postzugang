@@ -15,7 +15,8 @@ The file `.env` next to `compose.yaml` sets the stack of one tenant.
 | `PZ_KERN_NETZ` | yes | Existing network in which the kernel is reachable under that name. Only the drone is attached to it. |
 | `PZ_DAVMAIL_IMAGE` | yes | DavMail image with digest. |
 | `PZ_RUNNER` | yes | Path of the i3cm-runner on the host; mounted read-only into both tools. |
-| `PZ_VERSION` | no | Tag of the drone image. |
+| `PZ_IMAGE` | no | Published image of the drone with digest, `ghcr.io/i3cm-org/i3cm-postzugang-drone@sha256:…`; check its signature first (`deploy/mandant/README.md`). Without it the stack uses the image you build yourself. |
+| `PZ_VERSION` | no (default `lokal`) | Tag of the image you build yourself; without effect when `PZ_IMAGE` is set. |
 | `PZ_NGINX_IMAGE` | no (default `nginx:alpine`) | Image of `ausgang`. |
 | `PZ_WERKZEUG_NETZ`, `PZ_WERKZEUG_BEREICH`, `PZ_AUSGANG_IP` | no | Subnet of the tool network, range for dynamic addresses and fixed address of `ausgang`. Set them when the networks of several tenants on one host must not overlap. |
 | `PZ_STORE_NEW` | no | Passed to the drone, see below. |

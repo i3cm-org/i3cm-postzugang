@@ -10,7 +10,8 @@ name: ${PZ_PROJEKT:-pz}
 services:
   drohne:
     build: .
-    image: i3cm-postzugang-drohne:${PZ_VERSION:-lokal}
+    # veröffentlichtes Image mit Digest (PZ_IMAGE) oder selbst gebaut (`docker compose build`)
+    image: ${PZ_IMAGE:-i3cm-postzugang-drohne:${PZ_VERSION:-lokal}}
     environment:
       PZ_KERN: ${PZ_KERN:?Adresse des Kerns, z. B. http://kern:8480}
       PZ_KERN_TOKEN_FILE: /run/secrets/kern_token

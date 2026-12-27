@@ -1,7 +1,7 @@
 # Checks every push and, on a tag v<x.y.z> of the module, packs, signs and publishes the module
 # package, with the shared workflows of i3cm-org/.github. The tag carries the version of the module
 # (`i3cm/module.ts` and `ops/Cargo.toml`); the drone has its own version in `Cargo.toml` and is
-# checked here, but not published; nor is the way module in `ways/`, which is not checked either.
+# checked here and published by image.yml. The way module in `ways/` is neither checked nor published.
 name: ci
 
 on:
