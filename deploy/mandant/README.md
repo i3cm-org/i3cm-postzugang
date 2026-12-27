@@ -25,7 +25,7 @@ Some names in this stack are German: `mandant` (tenant), `geheim` (secret), `ein
      cosign verify --key ../cosign.pub --insecure-ignore-tlog=true ghcr.io/i3cm-org/i3cm-postzugang-drone@sha256:<digest>
      ```
 
-     The option is needed because the signatures are in no public transparency log. Put the checked reference, with its digest, into `.env` as `PZ_IMAGE`.
+     The images are signed with cosign 2. The option is needed because the signatures are in no public transparency log. Put the checked reference, with its digest, into `.env` as `PZ_IMAGE`.
    - **Your own build:** build the program without the test kit (`cargo build --release`) and put it as `i3cm-postzugang` next to `Dockerfile`. Leave `PZ_IMAGE` unset.
 2. Create `.env`:
    - `PZ_PROJEKT` (name per tenant; default `pz`);

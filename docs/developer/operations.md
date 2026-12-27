@@ -202,7 +202,7 @@ Caller: an administrator. Anyone else gets `pz.not_found`.
 The connection must carry `ForgetToken` with `requestedAt` at least 7 days ago, also when the drone
 has given up and the failure is in the failure list; or it is frozen, then at once, because nothing
 can be written there and `remove` answers `object.frozen`. Otherwise `pz.not_stuck` (409), params
-`{status}`. A living object that points at the connection or a sign-in holds it: `pz.referenced` (409).
+`{status}`. A living object that points at the connection or a sign-in with a reference that protects it holds it: `pz.referenced` (409).
 
 State changes: the sign-ins of the connection and the connection are deleted. A deleted object holds
 no unique value, so the mailbox can be connected again.
@@ -465,7 +465,7 @@ end; the next run tries again.
 Runs every hour (`FREQ=HOURLY;INTERVAL=1`), only as the carrier (`pz.system_only`). It deletes
 sign-ins in `fertig`, `abgelaufen`, `abgelehnt` or `abgebrochen` more than 30 days after
 `requestedAt`, at most 50 per run, in one order. Connections do not change. Frozen sign-ins stay.
-Those a living object points at stay. If one cannot be deleted for another reason, for example because
+Those a living object points at with a reference that protects them stay. If one cannot be deleted for another reason, for example because
 somebody holds a lock on it, the whole run fails and the next one tries again.
 
 Answer: `{"deleted": [<ids>]}`.
