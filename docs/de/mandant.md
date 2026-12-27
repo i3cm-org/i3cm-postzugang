@@ -14,7 +14,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 ## Voraussetzungen
 
-- **Kern 0.13.0-beta.1 oder neuer.**
+- **Kern 0.13.0-beta.3 oder neuer.**
 - **Modul `tasks` 0.7 oder neuer.** Eine abgelaufene Anmeldung wird eine Aufgabe an der Verbindung.
 - **Module `mail` 0.16 oder neuer und `dms` 0.6 oder neuer.** Das Modul `postzugang` verlangt `base`, `dms`, `mail` und `tasks`. Mit einem älteren `mail` verwenden Sie `postzugang` 0.6. `mail` läuft auch ohne `postzugang`.
 - **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
@@ -62,13 +62,17 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Update auf die Fassung 0.12.1
+
+Diese Fassung braucht Kern 0.13.0-beta.3 oder neuer; ein älterer lehnt das Modul ab. Aktualisieren Sie zuerst den Kern, dann das Modul. Die Drohne bleibt bei 0.5.1. Operationen und Typen sind die von 0.12.0.
+
+Eine Aufgabe, die eine Verbindung oder eine Anmeldung betrifft, hält `remove` und `forceRemove` nicht mehr auf, ein Dokument aus `dms` ebenso wenig: Mit dem `tasks`, das Kern 0.13.0-beta.3 mitbringt (0.8.0-alpha.8), und mit `dms` ab 0.7.0-alpha.20 endet ein solcher Verweis, wenn die Verbindung gelöscht wird; die Aufgabe oder das Dokument bleibt.
+
 ### Update auf die Fassung 0.12.0
 
-Diese Fassung braucht Kern 0.13.0-beta.1 oder neuer; ein älterer lehnt das Modul ab. Die Drohne bleibt bei 0.5.1.
+**Haben Sie noch eine Fassung vor 0.11.0, installieren Sie zuerst 0.11.0, aktualisieren dann den Kern und installieren danach 0.12.0 oder neuer.** Das Image von Kern 0.13.0 bringt `tasks` 0.8 mit, und mit einer älteren Fassung dieses Moduls kann das Update von `tasks` scheitern (siehe Fassung 0.11.0 unten). Ist das schon geschehen, installieren Sie die neueste Fassung; der nächste Modulabgleich bringt das Update von `tasks` zu Ende.
 
-**Haben Sie noch eine Fassung vor 0.11.0, installieren Sie zuerst 0.11.0, aktualisieren dann den Kern und installieren danach 0.12.0.** Das Image von Kern 0.13.0-beta.1 bringt `tasks` 0.8 mit, und mit einer älteren Fassung dieses Moduls kann das Update von `tasks` scheitern (siehe Fassung 0.11.0 unten). Ist das schon geschehen, installieren Sie 0.12.0; der nächste Modulabgleich bringt das Update von `tasks` zu Ende.
-
-- `remove` und `forceRemove` lehnen eine Verbindung ab, auf die oder auf deren Anmeldungen noch andere Objekte zeigen (`pz.referenced`), und zwar bevor die Drohne das Token löscht. Dazu gehört auch eine Aufgabe, die die Verbindung betrifft. Die Meldung nennt Typ und Feld, soweit das Modul sie lesen darf (`fields`), sonst nur, dass es solche Objekte gibt (`moreHidden`); der Mandantenverwaltung listet `GET /v1/objects/{id}/blockers` sie auf. Nehmen Sie die Verbindung dort zuerst heraus. Entsteht ein solcher Verweis erst nach dem `remove`, löscht die Drohne das Token, die Verbindung steht als `getrennt` in der Fehlerliste, und ein erneuter Versuch löscht sie, sobald nichts mehr auf sie zeigt. `disconnect` geht in der Zwischenzeit.
+- `remove` und `forceRemove` lehnen eine Verbindung ab, auf die oder auf deren Anmeldungen noch andere Objekte mit einem schützenden Verweis zeigen (`pz.referenced`), und zwar bevor die Drohne das Token löscht. Die Meldung nennt Typ und Feld, soweit das Modul sie lesen darf (`fields`), sonst nur, dass es solche Objekte gibt (`moreHidden`); der Mandantenverwaltung listet `GET /v1/objects/{id}/blockers` sie auf. Nehmen Sie die Verbindung dort zuerst heraus. Entsteht ein solcher Verweis erst nach dem `remove`, löscht die Drohne das Token, die Verbindung steht als `getrennt` in der Fehlerliste, und ein erneuter Versuch löscht sie, sobald nichts mehr auf sie zeigt. `disconnect` geht in der Zwischenzeit.
 - Eine beendete Anmeldung, auf die etwas zeigt, wird nicht nach 30 Tagen gelöscht, sondern bleibt, bis nichts mehr auf sie zeigt.
 - Verbindungen, Anmeldungen, Räume und Einstellungen des Moduls lassen sich nicht klonen (`object.no_clone`).
 

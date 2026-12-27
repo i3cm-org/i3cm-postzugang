@@ -182,7 +182,7 @@ Caller: as for `disconnect`, or an administrator.
   `{"class":"user","code":"pz.removed"}`, and the connection becomes `getrennt` and carries
   `ForgetToken` with `then = delete`.
 - While the drone holds its lock on the connection: `pz.busy` (409); try again in a moment.
-- When a living object points at the connection or one of its sign-ins (such as a task that concerns it):
+- When a living object points at the connection or one of its sign-ins with a reference that protects it (a task or a document of `dms` that only concerns it does not):
   `pz.referenced` (409), and nothing changes. `fields` in the params names the fields (`<type>.<field>`) that the module
   can read, not the objects; `moreHidden` says that there are others, of modules it does not read.
   `GET /v1/objects/{id}/blockers` lists those the caller reads; `disconnect` works. The task on the connection and its subtasks do not count.

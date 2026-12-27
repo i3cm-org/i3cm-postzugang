@@ -14,7 +14,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 ## Prerequisites
 
-- **Kernel 0.13.0-beta.1 or later.**
+- **Kernel 0.13.0-beta.3 or later.**
 - **Module `tasks` 0.7 or later.** An expired sign-in becomes a task at the connection.
 - **Modules `mail` 0.16 or later and `dms` 0.6 or later.** The module `postzugang` requires `base`, `dms`, `mail` and `tasks`. With an older `mail` use `postzugang` 0.6. `mail` also runs without `postzugang`.
 - **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
@@ -62,13 +62,17 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading to version 0.12.1
+
+It needs kernel 0.13.0-beta.3 or later; an older one refuses the module. Update the kernel first, then the module. The drone stays at 0.5.1. The operations and the types are those of 0.12.0.
+
+A task that concerns a connection or a sign-in no longer keeps `remove` and `forceRemove` from deleting it, nor does a document of `dms`: with the `tasks` that kernel 0.13.0-beta.3 brings (0.8.0-alpha.8) and with `dms` 0.7.0-alpha.20 or later, such a link ends when the connection is deleted, and the task or the document stays.
+
 ### Upgrading to version 0.12.0
 
-It needs kernel 0.13.0-beta.1 or later; an older one refuses the module. The drone stays at 0.5.1.
+**Coming from a version before 0.11.0, install 0.11.0 first, then update the kernel, then install 0.12.0 or later.** The image of kernel 0.13.0 brings `tasks` 0.8 with it, and with an older version of this module the update of `tasks` can fail (see version 0.11.0 below). If that has happened, install the newest version; the next module sync brings the update of `tasks` to its end.
 
-**Coming from a version before 0.11.0, install 0.11.0 first, then update the kernel, then install 0.12.0.** The image of kernel 0.13.0-beta.1 brings `tasks` 0.8 with it, and with an older version of this module the update of `tasks` can fail (see version 0.11.0 below). If that has happened, install 0.12.0; the next module sync brings the update of `tasks` to its end.
-
-- `remove` and `forceRemove` refuse a connection that other objects still point at, or at one of its sign-ins (`pz.referenced`), before the drone drops the token; a task that concerns the connection is one. The message names the type and the field where the module can read them (`fields`), or only that there are such objects (`moreHidden`); `GET /v1/objects/{id}/blockers` lists them for a tenant administrator. Take the connection out there first. If something points at the connection only after `remove`, the drone drops the token, the connection stays as `getrennt` in the failure list, and a retry deletes it once nothing points at it. `disconnect` works meanwhile.
+- `remove` and `forceRemove` refuse a connection that other objects still point at with a reference that protects it, or at one of its sign-ins (`pz.referenced`), before the drone drops the token. The message names the type and the field where the module can read them (`fields`), or only that there are such objects (`moreHidden`); `GET /v1/objects/{id}/blockers` lists them for a tenant administrator. Take the connection out there first. If something points at the connection only after `remove`, the drone drops the token, the connection stays as `getrennt` in the failure list, and a retry deletes it once nothing points at it. `disconnect` works meanwhile.
 - An ended sign-in that something points at is not deleted after 30 days, but stays until nothing does.
 - Connections, sign-ins, rooms and settings of the module cannot be cloned (`object.no_clone`).
 
