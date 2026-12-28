@@ -62,6 +62,10 @@ pub const DELETE_PER_RUN: usize = 50;
 pub const SETUP_PER_SECTION: usize = 50;
 /// Connections per section: an expired one costs several reads and the checks of `tasks`.
 pub const CONNECTIONS_PER_SECTION: usize = 20;
+/// Seconds after which a section of `setup` or a run of `checkTasks` leaves the rest to the next
+/// one. The kernel ends an order after 10 seconds of wall-clock time, and on a busy host a single
+/// connection can take a good part of a second.
+pub const WORK_SECONDS: i64 = 3;
 /// Connections whose task the schedule `checkTasks` changes per run.
 pub const TASKS_PER_RUN: usize = 20;
 /// Pages of 100 connections `checkTasks` looks at per run; the run has to fit the time limit.
@@ -1791,11 +1795,13 @@ fn plain_person_ops(view: &Value, id: &str, t: &str) -> Vec<Value> {
     ops
 }
 
-/// Schedule `checkTasks`: puts the tasks of connections in order, at most `TASKS_PER_RUN` per run.
+/// Schedule `checkTasks`: puts the tasks of connections in order, at most `TASKS_PER_RUN` per run
+/// and for about `WORK_SECONDS`; what it has put in order needs nothing in the next run.
 /// One that cannot be written fails the whole run, and the next one starts again. First those whose token the drone has not dropped for a day, then the expired ones:
 /// people leave and tasks are closed by hand after the connection expired.
 pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     system_only(host)?;
+    let started = host.now();
     let mut changed: Vec<String> = Vec::new();
     let sources: [(&str, Option<&str>); 2] = [
         (FORGET, None),
@@ -1831,7 +1837,7 @@ pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
                 }
                 host.order_as_system(&guarded(ops, &[&v]))?;
                 changed.push(id);
-                if changed.len() == TASKS_PER_RUN {
+                if changed.len() == TASKS_PER_RUN || out_of_time(host, started) {
                     break 'sources;
                 }
             }
@@ -1842,6 +1848,11 @@ pub fn check_tasks(host: &dyn Host, _params: &Value) -> Result<Value, String> {
         }
     }
     Ok(json!({ "changed": changed }))
+}
+
+/// Has the work that began at `started` used up its time?
+fn out_of_time(host: &dyn Host, started: DateTime<Utc>) -> bool {
+    host.now() - started >= Duration::seconds(WORK_SECONDS)
 }
 
 /// Lifecycle `activate` and `upgrade`, in sections that may each run twice: gives connections from
@@ -1869,23 +1880,31 @@ pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
     if let Some(after) = state.get("after").and_then(Value::as_str) {
         filter["after"] = json!(after);
     }
+    let started = host.now();
     let page = host.query_as_system(phase, &filter)?;
-    let now = ts(host.now());
-    for (i, id) in ids(&page).into_iter().enumerate() {
+    let now = ts(started);
+    let all = ids(&page);
+    // the last object done, when the time ran out before the end of the page
+    let mut stopped: Option<&str> = None;
+    for (i, id) in all.iter().enumerate() {
+        if i > 0 && out_of_time(host, started) {
+            stopped = Some(&all[i - 1]);
+            break;
+        }
         if phase == CONNECTION {
-            take_over(host, &id, &now)?;
+            take_over(host, id, &now)?;
             continue;
         }
-        plain_person(host, &id, phase)?;
+        plain_person(host, id, phase)?;
         if phase == SPACE {
-            match sync_owner(host, &id, &format!("assignment{i}"))? {
+            match sync_owner(host, id, &format!("assignment{i}"))? {
                 OwnerSync::Created => created += 1,
                 OwnerSync::Skipped => skipped += 1,
                 OwnerSync::Present => {}
             }
         }
     }
-    let next = page.get("next").and_then(Value::as_str);
+    let next = stopped.or_else(|| page.get("next").and_then(Value::as_str));
     // connections, then spaces, then sign-ins
     let going_on = match (phase, next) {
         (CONNECTION, Some(_)) => Some("connections"),

@@ -68,9 +68,16 @@ It needs kernel 0.13.0-beta.3 or later; an older one refuses the module. Update 
 
 A task that concerns a connection or a sign-in no longer keeps `remove` and `forceRemove` from deleting it, nor does a document of `dms`: with the `tasks` that kernel 0.13.0-beta.3 brings (0.8.0-alpha.8) and with `dms` 0.7.0-alpha.20 or later, such a link ends when the connection is deleted, and the task or the document stays.
 
+The upgrade works in shorter sections. Up to 0.12.0 it could run into the kernel's time limit on a busy host with many expired connections; the module then stayed blocked (`module.upgrade_pending`, in the log `module.timeout`). If that has happened, install 0.12.1.
+
 ### Upgrading to version 0.12.0
 
-**Coming from a version before 0.11.0, install 0.11.0 first, then update the kernel, then install 0.12.0 or later.** The image of kernel 0.13.0 brings `tasks` 0.8 with it, and with an older version of this module the update of `tasks` can fail (see version 0.11.0 below). If that has happened, install the newest version; the next module sync brings the update of `tasks` to its end.
+**Coming from a version before 0.11.0**, the order depends on the kernel you have. The image of kernel 0.13.0 brings `tasks` 0.8 with it.
+
+- **From a stable kernel 0.12** (it runs this module up to 0.3.1 and refuses every later version): update the kernel first, then install `dms`, `tpl`, `mail` and this module in this order, each in its newest version and by its own guide. Versions up to 0.3.1 put no tasks on connections, so the update of `tasks` has nothing to trip over. Until this module is updated, an expired sign-in is not reported by a task.
+- **From a pre-release of kernel 0.13 with version 0.4.0 to 0.10.0:** install 0.11.0 first, then update the kernel, then install 0.12.0 or later. With an older version on the new kernel the update of `tasks` can fail (see version 0.11.0 below). If that has happened, install the newest version; the next module sync brings the update of `tasks` to its end.
+
+What changed in 0.12.0:
 
 - `remove` and `forceRemove` refuse a connection that other objects still point at with a reference that protects it, or at one of its sign-ins (`pz.referenced`), before the drone drops the token. The message names the type and the field where the module can read them (`fields`), or only that there are such objects (`moreHidden`); `GET /v1/objects/{id}/blockers` lists them for a tenant administrator. Take the connection out there first. If something points at the connection only after `remove`, the drone drops the token, the connection stays as `getrennt` in the failure list, and a retry deletes it once nothing points at it. `disconnect` works meanwhile.
 - An ended sign-in that something points at is not deleted after 30 days, but stays until nothing does.

@@ -68,9 +68,16 @@ Diese Fassung braucht Kern 0.13.0-beta.3 oder neuer; ein älterer lehnt das Modu
 
 Eine Aufgabe, die eine Verbindung oder eine Anmeldung betrifft, hält `remove` und `forceRemove` nicht mehr auf, ein Dokument aus `dms` ebenso wenig: Mit dem `tasks`, das Kern 0.13.0-beta.3 mitbringt (0.8.0-alpha.8), und mit `dms` ab 0.7.0-alpha.20 endet ein solcher Verweis, wenn die Verbindung gelöscht wird; die Aufgabe oder das Dokument bleibt.
 
+Das Update arbeitet in kürzeren Abschnitten. Bis 0.12.0 konnte es auf einem ausgelasteten Host mit vielen abgelaufenen Verbindungen an die Zeitgrenze des Kerns stoßen; das Modul blieb dann gesperrt (`module.upgrade_pending`, im Log `module.timeout`). Ist das geschehen, installieren Sie 0.12.1.
+
 ### Update auf die Fassung 0.12.0
 
-**Haben Sie noch eine Fassung vor 0.11.0, installieren Sie zuerst 0.11.0, aktualisieren dann den Kern und installieren danach 0.12.0 oder neuer.** Das Image von Kern 0.13.0 bringt `tasks` 0.8 mit, und mit einer älteren Fassung dieses Moduls kann das Update von `tasks` scheitern (siehe Fassung 0.11.0 unten). Ist das schon geschehen, installieren Sie die neueste Fassung; der nächste Modulabgleich bringt das Update von `tasks` zu Ende.
+**Haben Sie noch eine Fassung vor 0.11.0**, hängt die Reihenfolge von Ihrem Kern ab. Das Image von Kern 0.13.0 bringt `tasks` 0.8 mit.
+
+- **Von einem stabilen Kern 0.12** (er führt dieses Modul bis 0.3.1 aus und lehnt jede spätere Fassung ab): Aktualisieren Sie zuerst den Kern und installieren Sie danach `dms`, `tpl`, `mail` und dieses Modul in dieser Reihenfolge, jeweils in der neuesten Fassung und nach der eigenen Anleitung. Fassungen bis 0.3.1 hängen keine Aufgaben an Verbindungen, das Update von `tasks` kann also nicht daran scheitern. Bis dieses Modul aktualisiert ist, meldet keine Aufgabe eine abgelaufene Anmeldung.
+- **Von einer Vorabfassung von Kern 0.13 mit Fassung 0.4.0 bis 0.10.0:** Installieren Sie zuerst 0.11.0, aktualisieren dann den Kern und installieren danach 0.12.0 oder neuer. Mit einer älteren Fassung auf dem neuen Kern kann das Update von `tasks` scheitern (siehe Fassung 0.11.0 unten). Ist das schon geschehen, installieren Sie die neueste Fassung; der nächste Modulabgleich bringt das Update von `tasks` zu Ende.
+
+Neu in 0.12.0:
 
 - `remove` und `forceRemove` lehnen eine Verbindung ab, auf die oder auf deren Anmeldungen noch andere Objekte mit einem schützenden Verweis zeigen (`pz.referenced`), und zwar bevor die Drohne das Token löscht. Die Meldung nennt Typ und Feld, soweit das Modul sie lesen darf (`fields`), sonst nur, dass es solche Objekte gibt (`moreHidden`); der Mandantenverwaltung listet `GET /v1/objects/{id}/blockers` sie auf. Nehmen Sie die Verbindung dort zuerst heraus. Entsteht ein solcher Verweis erst nach dem `remove`, löscht die Drohne das Token, die Verbindung steht als `getrennt` in der Fehlerliste, und ein erneuter Versuch löscht sie, sobald nichts mehr auf sie zeigt. `disconnect` geht in der Zwischenzeit.
 - Eine beendete Anmeldung, auf die etwas zeigt, wird nicht nach 30 Tagen gelöscht, sondern bleibt, bis nichts mehr auf sie zeigt.

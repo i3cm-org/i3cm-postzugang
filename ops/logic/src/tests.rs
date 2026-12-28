@@ -32,6 +32,8 @@ struct Mock {
     failed: RefCell<Vec<(String, Value)>>,
     /// objects somebody else holds a lock on, for `fail`
     held: RefCell<Vec<String>>,
+    /// milliseconds an order takes: a busy host
+    slow: RefCell<i64>,
 }
 
 /// Reverse end names of the references the module uses.
@@ -71,6 +73,7 @@ impl Mock {
             assigned: RefCell::new(Vec::new()),
             failed: RefCell::new(Vec::new()),
             held: RefCell::new(Vec::new()),
+            slow: RefCell::new(0),
         };
         m.put("r1", "root", ROOM, json!({ "name": "Buchhaltung" }));
         m.put("r2", "root", ROOM, json!({ "name": "Verein" }));
@@ -287,6 +290,8 @@ impl Host for Mock {
     }
     fn order_as_system(&self, order: &Value) -> Result<Value, String> {
         let ops = order.get("ops").unwrap_or(order);
+        let took = Duration::milliseconds(*self.slow.borrow());
+        *self.now.borrow_mut() += took;
         let hook = self.before_order.borrow_mut().take();
         if let Some(hook) = hook {
             hook(self);
@@ -1931,6 +1936,61 @@ fn setup_works_in_sections_and_leaves_out_broken_spaces() {
     let (out, _) = run_setup(&m);
     assert_eq!(out, json!({ "config": "cfg", "created": 0, "skipped": 2 }));
     assert_eq!(m.assigned.borrow().len(), 120);
+}
+
+/// `n` connections whose sign-in ran out before the module knew tasks.
+fn expired_without_task(m: &Mock, n: usize) {
+    for i in 0..n {
+        m.put(
+            &format!("conn{i:03}"),
+            "r1",
+            CONNECTION,
+            json!({ "address": format!("a{i}@firma.de"), "status": "abgelaufen" }),
+        );
+    }
+}
+
+#[test]
+fn on_a_busy_host_a_section_ends_before_the_time_limit_and_no_connection_is_left_out() {
+    let m = Mock::new();
+    expired_without_task(&m, 45);
+    *m.slow.borrow_mut() = 900;
+    let mut params = json!({});
+    let mut sections = 0;
+    loop {
+        let before = *m.now.borrow();
+        let out = setup(m.as_("system"), &params).unwrap();
+        sections += 1;
+        assert!(*m.now.borrow() - before < Duration::seconds(5));
+        if out.get("more") != Some(&json!(true)) {
+            break;
+        }
+        params = json!({ "state": out["state"], "section": sections });
+        assert!(sections < 100);
+    }
+    // four connections of 900 ms each, then the round is over
+    assert_eq!(sections, 14);
+    for i in 0..45 {
+        let c = format!("conn{i:03}");
+        assert!(!m.a(&c, CONNECTION, "importSince").is_null(), "{c}");
+        assert!(part(&m.view(&c).unwrap(), "tasks:Task").is_some(), "{c}");
+    }
+    // nothing is left to do
+    *m.slow.borrow_mut() = 0;
+    let run = check_tasks(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(run["changed"], json!([]));
+}
+
+#[test]
+fn on_a_busy_host_check_tasks_leaves_the_rest_to_the_next_run() {
+    let m = Mock::new();
+    expired_without_task(&m, 10);
+    *m.slow.borrow_mut() = 900;
+    let run = |m: &Mock| {
+        let out = check_tasks(m.as_("system"), &json!({})).unwrap();
+        out["changed"].as_array().unwrap().len()
+    };
+    assert_eq!([run(&m), run(&m), run(&m), run(&m)], [4, 4, 2, 0]);
 }
 
 #[test]
