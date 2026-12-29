@@ -64,7 +64,7 @@ A pause is no lock-out: the account keeps its rights and its token. To shut the 
 
 ### Upgrading to version 0.12.3
 
-From `tasks` 0.9 an expired connection also lies in the task tray of the person who has to sign in again. When that person signs in, the notice mail of versions up to 0.12.2 may name the tray instead of the connection's room. Version 0.12.3 names the connection's room. Rights, fetching and stored data are not affected; the drone stays at 0.5.1.
+From `tasks` 0.9 an expired connection also lies in the task tray of the person who has to sign in again. When that person signs in, the notice mail of versions up to 0.12.2 may name the tray instead of the connection's room. Version 0.12.3 names the connection's room. With `tasks` 0.9 the assigned person, and the deputy named for an absence, see this task in the tray, with the mailbox address in its subject; the tray does not show them the connection or its mails. This version changes no rights and no stored data; the drone stays at 0.5.1.
 
 ### Upgrading to version 0.12.2
 

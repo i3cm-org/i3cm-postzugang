@@ -225,9 +225,13 @@ When a connection becomes `abgelaufen` or `fehler`, only a person can help. The 
 - Do not hang subtasks under it. A subtask without a room of its own keeps the kernel from taking the
   task off (`object.last_room`), and with it the sign-in, `disconnect` and `remove`, until the
   subtask is moved or deleted.
-- Being assigned gives no right by itself in `tasks` 0.7.0-alpha.12. Until `tasks` files a task with
-  its assignees, the person sees it only through a profile that reads `tasks:Task` in the room of
-  the connection. The module gives none to `connector`, because it would show every task of the room.
+- From `tasks` 0.9 the kernel also places the connection in the task tray of each assignee. There
+  the assignee reads the task and works on it, and the deputy of an absent assignee reads it: the
+  subject names the address of the mailbox. Neither reads `postzugang:Connection` through the tray,
+  and `checkWrite` refuses deleting the connection from there. Up to `tasks` 0.8 being assigned
+  gives no right by itself: the person sees the task only through a profile that reads `tasks:Task`
+  in the room of the connection. The module gives none to `connector`, because it would show every
+  task of the room.
 
 ## Task "revoke the access"
 

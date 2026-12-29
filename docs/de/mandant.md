@@ -64,7 +64,7 @@ Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein 
 
 ### Update auf die Fassung 0.12.3
 
-Ab `tasks` 0.9 liegt eine abgelaufene Verbindung zusätzlich im Aufgabenfach der Person, die sich neu anmelden soll. Meldet sie sich an, kann die Hinweis-Mail bis Fassung 0.12.2 das Fach statt des Raums der Verbindung nennen. Fassung 0.12.3 nennt den Raum der Verbindung. Rechte, Abruf und gespeicherte Daten sind nicht betroffen; die Drohne bleibt bei 0.5.1.
+Ab `tasks` 0.9 liegt eine abgelaufene Verbindung zusätzlich im Aufgabenfach der Person, die sich neu anmelden soll. Meldet sie sich an, kann die Hinweis-Mail bis Fassung 0.12.2 das Fach statt des Raums der Verbindung nennen. Fassung 0.12.3 nennt den Raum der Verbindung. Mit `tasks` 0.9 sehen die zuständige Person und die bei Abwesenheit benannte Vertretung diese Aufgabe im Fach, mit der Postfachadresse im Betreff; die Verbindung und ihre Mails zeigt das Fach ihnen nicht. Diese Fassung ändert keine Rechte und keine gespeicherten Daten; die Drohne bleibt bei 0.5.1.
 
 ### Update auf die Fassung 0.12.2
 
