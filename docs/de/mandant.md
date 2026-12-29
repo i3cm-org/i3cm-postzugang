@@ -62,6 +62,10 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Update auf die Fassung 0.12.3
+
+Ab `tasks` 0.9 liegt eine abgelaufene Verbindung zusätzlich im Aufgabenfach der Person, die sich neu anmelden soll. Meldet sie sich an, kann die Hinweis-Mail bis Fassung 0.12.2 das Fach statt des Raums der Verbindung nennen. Fassung 0.12.3 nennt den Raum der Verbindung. Rechte, Abruf und gespeicherte Daten sind nicht betroffen; die Drohne bleibt bei 0.5.1.
+
 ### Update auf die Fassung 0.12.2
 
 Ab Kern 0.13.0-beta.5 steht der Name eines Raums an anderer Stelle. Fassungen bis 0.12.1 finden ihn dort nicht: In der Hinweis-Mail im neu verbundenen Postfach steht „Raum: (unbekannt)“ statt des Raums, und das Formular zum Verbinden zeigt Räume mit ihrer Kennung. Rechte, Abruf und gespeicherte Daten sind nicht betroffen. Fassung 0.12.2 findet den Namen auf jedem Kern ab 0.13.0-beta.3. Von 0.12.1 aus können Sie Kern und Modul in beliebiger Reihenfolge aktualisieren. Die Drohne bleibt bei 0.5.1.

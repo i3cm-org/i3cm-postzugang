@@ -682,6 +682,20 @@ fn rooms_of(view: &Value) -> Vec<&str> {
         .unwrap_or_default()
 }
 
+/// The room an object was created in or moved to. A placement rule may add others: from `tasks` 0.9
+/// a connection with an open task also lies in the tray of its assignee, and `room` may name that.
+fn own_room(view: &Value) -> Option<&str> {
+    view.get("placements")
+        .and_then(Value::as_array)
+        .and_then(|a| {
+            a.iter()
+                .find(|p| p.get("origin").and_then(Value::as_str) == Some("own"))
+        })
+        .and_then(|p| p.get("room"))
+        .or_else(|| view.get("room"))
+        .and_then(Value::as_str)
+}
+
 /// What `sync_owner` found or did.
 #[derive(Debug, PartialEq, Eq)]
 pub enum OwnerSync {
@@ -1221,9 +1235,7 @@ pub fn sign_in_start(host: &dyn Host, params: &Value) -> Result<Value, String> {
                 .or_else(|| attr(a, ACCOUNT, "displayName"))
         })
         .unwrap_or_default();
-    let room_name = cv
-        .get("room")
-        .and_then(Value::as_str)
+    let room_name = own_room(&cv)
         .and_then(|r| host.get_as_system(r).ok())
         .and_then(|r| attr(&r, STRUCTURE, "name").or_else(|| attr(&r, ROOM, "name")))
         .unwrap_or_default();

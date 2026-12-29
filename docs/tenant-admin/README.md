@@ -62,6 +62,10 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading to version 0.12.3
+
+From `tasks` 0.9 an expired connection also lies in the task tray of the person who has to sign in again. When that person signs in, the notice mail of versions up to 0.12.2 may name the tray instead of the connection's room. Version 0.12.3 names the connection's room. Rights, fetching and stored data are not affected; the drone stays at 0.5.1.
+
 ### Upgrading to version 0.12.2
 
 From kernel 0.13.0-beta.5 a room keeps its name in another place. Versions up to 0.12.1 do not find it there: the notice mail in a newly connected mailbox says "Raum: (unbekannt)" instead of the room, and the form for connecting a mailbox lists rooms by their ids. Rights, fetching and stored data are not affected. Version 0.12.2 finds the name on every kernel from 0.13.0-beta.3. Coming from 0.12.1, kernel and module can be updated in either order. The drone stays at 0.5.1.

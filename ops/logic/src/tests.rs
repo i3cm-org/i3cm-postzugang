@@ -1707,6 +1707,19 @@ fn sign_in_start_names_a_room_whose_name_is_in_its_structure() {
     assert_eq!(r["roomName"], json!("Buchhaltung"));
 }
 
+/// From `tasks` 0.9 a connection with an open task also lies in the tray of its assignee.
+#[test]
+fn own_room_is_not_one_a_placement_rule_added() {
+    let v = json!({ "room": "tray", "rooms": ["tray", "r1"], "placements": [
+        { "room": "tray", "origin": "rule" }, { "room": "r1", "origin": "own" }] });
+    assert_eq!(own_room(&v), Some("r1"));
+    assert_eq!(
+        own_room(&json!({ "room": "r1", "rooms": ["r1"] })),
+        Some("r1")
+    );
+    assert_eq!(own_room(&json!({ "room": null, "placements": [] })), None);
+}
+
 #[test]
 fn mailbox_is_recorded_once() {
     let m = Mock::new();
