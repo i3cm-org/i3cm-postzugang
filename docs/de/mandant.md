@@ -62,6 +62,10 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Update auf die Fassung 0.12.2
+
+Ab Kern 0.13.0-beta.5 steht der Name eines Raums an anderer Stelle. Fassungen bis 0.12.1 finden ihn dort nicht: In der Hinweis-Mail im neu verbundenen Postfach steht „Raum: (unbekannt)“ statt des Raums, und das Formular zum Verbinden zeigt Räume mit ihrer Kennung. Rechte, Abruf und gespeicherte Daten sind nicht betroffen. Fassung 0.12.2 findet den Namen auf jedem Kern ab 0.13.0-beta.3. Von 0.12.1 aus können Sie Kern und Modul in beliebiger Reihenfolge aktualisieren. Die Drohne bleibt bei 0.5.1.
+
 ### Update auf die Fassung 0.12.1
 
 Diese Fassung braucht Kern 0.13.0-beta.3 oder neuer; ein älterer lehnt das Modul ab. Aktualisieren Sie zuerst den Kern, dann das Modul. Die Drohne bleibt bei 0.5.1. Operationen und Typen sind die von 0.12.0.

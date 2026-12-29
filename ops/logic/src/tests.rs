@@ -1690,6 +1690,23 @@ fn sign_in_start_tells_the_drone_what_it_needs() {
     assert_eq!(r["roomName"], json!("Buchhaltung"));
 }
 
+/// From kernel 0.13.0-beta.5 a view shows the name of a room in `base:Structure`.
+#[test]
+fn sign_in_start_names_a_room_whose_name_is_in_its_structure() {
+    let m = Mock::new();
+    let (_, si) = started(&m);
+    {
+        let mut objs = m.objs.borrow_mut();
+        let r = objs.get_mut("r1").unwrap();
+        r.parts.insert(ROOM.into(), Default::default());
+        let name = json!({ "name": "Buchhaltung" });
+        r.parts
+            .insert(STRUCTURE.into(), name.as_object().unwrap().clone());
+    }
+    let r = sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    assert_eq!(r["roomName"], json!("Buchhaltung"));
+}
+
 #[test]
 fn mailbox_is_recorded_once() {
     let m = Mock::new();

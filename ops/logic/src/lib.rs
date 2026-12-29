@@ -20,6 +20,8 @@ pub const CONNECTION: &str = "postzugang:Connection";
 pub const SIGNIN: &str = "postzugang:SignIn";
 pub const CONFIG: &str = "postzugang:Config";
 pub const ROOM: &str = "base:Room";
+/// Holds the name of rooms from kernel 0.13.0-beta.5; before, `base:Room` did.
+pub const STRUCTURE: &str = "base:Structure";
 pub const PERSON_ACCOUNT: &str = "base:PersonAccount";
 pub const ACCOUNT: &str = "base:Account";
 pub const DRONE_ACCOUNT: &str = "base:DroneAccount";
@@ -1223,7 +1225,7 @@ pub fn sign_in_start(host: &dyn Host, params: &Value) -> Result<Value, String> {
         .get("room")
         .and_then(Value::as_str)
         .and_then(|r| host.get_as_system(r).ok())
-        .and_then(|r| attr(&r, ROOM, "name"))
+        .and_then(|r| attr(&r, STRUCTURE, "name").or_else(|| attr(&r, ROOM, "name")))
         .unwrap_or_default();
     host.order_as_system(&guarded(
         vec![json!({ "op": "update", "id": id, "types": { SIGNIN: { "status": "angefordert" } } })],

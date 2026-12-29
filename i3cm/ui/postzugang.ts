@@ -33,7 +33,9 @@ async function rooms(api: I3cmElement["api"]): Promise<{ list: Room[]; cut: bool
       try {
         const o = (await (await api(`/v1/objects/${encodeURIComponent(id)}`)).json()) as Record<string, unknown>;
         const parts = (Array.isArray(o.parts) ? o.parts : []) as Array<{ type?: string; attributes?: Record<string, unknown> }>;
-        const name = parts.find((p) => p.type === "base:Room")?.attributes?.name;
+        // from kernel 0.13.0-beta.5 the name is in base:Structure, before in base:Room
+        const nameIn = (t: string) => parts.find((p) => p.type === t)?.attributes?.name;
+        const name = nameIn("base:Structure") ?? nameIn("base:Room");
         info.set(id, { name: typeof name === "string" && name ? name : id, parent: typeof o.room === "string" ? o.room : null });
       } catch {
         // not readable: not offered (the id can still be typed)
