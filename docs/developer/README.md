@@ -68,7 +68,7 @@ product/
     i18n/en.ftl, de.ftl
     ui/postzugang.html, postzugang.ts
   ops/
-    wit/module.wit      the kernel's WIT world i3cm:module@0.12.0
+    wit/module.wit      the kernel's WIT world i3cm:module@0.13.0
     logic/              crate postzugang-logic: the operations against a small Host trait, with tests
     component/          crate postzugang-ops: the WebAssembly component, Host on the kernel's connection
   ways/
@@ -126,5 +126,5 @@ with the same `--module` options (see "Building against the kernel" in the kerne
 documentation; it also runs `i3cm-server catalog check` unless `--server none` is given). This call follows the kernel's tool and has not been run as part of this
 documentation.
 
-The component is built against `i3cm:module@0.12.0`. It uses `may`, `rooms`, `ends`,
+The component is built against `i3cm:module@0.13.0`. It uses `may`, `rooms`, `ends`,
 `impersonate` and `order` with `expectVersions`.
