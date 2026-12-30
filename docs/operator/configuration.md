@@ -20,6 +20,9 @@ The file `.env` next to `compose.yaml` sets the stack of one tenant.
 | `PZ_NGINX_IMAGE` | no (default `nginx:alpine`) | Image of `ausgang`. |
 | `PZ_WERKZEUG_NETZ`, `PZ_WERKZEUG_BEREICH`, `PZ_AUSGANG_IP` | no | Subnet of the tool network, range for dynamic addresses and fixed address of `ausgang`. Set them when the networks of several tenants on one host must not overlap. |
 | `PZ_STORE_NEW` | no | Passed to the drone, see below. |
+| `PZ_DEPOSIT` | no | Passed to the drone, see below. Earlier versions of `compose.yaml` did not pass it: check the log of the drone for the start line `PZ_DEPOSIT=off, no drafts are deposited`. |
+
+A variable of the drone that is not in this table does not reach it from `.env`. Enter it in `compose.yaml` at the service `drohne` under `environment`.
 
 The token of the drone account and the secret lie as files in `./geheim` (`kern_token`, `pz_secret`, mode 400, owner 10001); `einrichten.sh` creates them. `egress.conf` holds the list of names `ausgang` lets through.
 

@@ -21,6 +21,7 @@ services:
       PZ_WORK_RUNNER: http://work:8700
       PZ_WORK_IMAP: work:1143
       PZ_STORE_NEW: ${PZ_STORE_NEW:-}
+      PZ_DEPOSIT: ${PZ_DEPOSIT:-}
     secrets: [kern_token, pz_secret]
     volumes: ["daten:/data"]
     read_only: true

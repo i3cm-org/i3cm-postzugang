@@ -84,6 +84,9 @@ Die Datei `.env` neben `compose.yaml` stellt den Stack eines Mandanten ein.
 | `PZ_NGINX_IMAGE` | nein (Vorgabe `nginx:alpine`) | Image von `ausgang`. |
 | `PZ_WERKZEUG_NETZ`, `PZ_WERKZEUG_BEREICH`, `PZ_AUSGANG_IP` | nein | Subnetz des Werkzeugnetzes, Bereich für dynamische Adressen und feste Adresse von `ausgang`. Setzen Sie sie, wenn sich die Netze mehrerer Mandanten auf einem Host nicht überschneiden dürfen. |
 | `PZ_STORE_NEW` | nein | Wird an die Drohne weitergereicht, siehe unten. |
+| `PZ_DEPOSIT` | nein | Wird an die Drohne weitergereicht, siehe unten. Ältere Fassungen von `compose.yaml` reichten sie nicht weiter: Prüfen Sie im Log der Drohne die Startzeile `PZ_DEPOSIT=off, no drafts are deposited`. |
+
+Eine Variable der Drohne, die nicht in dieser Tabelle steht, erreicht sie aus `.env` nicht. Tragen Sie sie in `compose.yaml` beim Dienst `drohne` unter `environment` ein.
 
 Das Token des Drohnenkontos und das Secret liegen als Dateien in `./geheim` (`kern_token`, `pz_secret`, Modus 400, Besitzer 10001); `einrichten.sh` legt sie an. `egress.conf` enthält die Liste der Namen, die `ausgang` durchlässt.
 
