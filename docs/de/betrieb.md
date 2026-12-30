@@ -469,7 +469,7 @@ Ab Fassung 0.6.0 braucht die Ablage `mail` 0.22.4 oder neuer: Vor dem Schreiben 
 | `server/pz.append_refused` | endgültig oder später | Das Postfach lehnte die Nachricht ab. Später, wenn es sie erst nach der Übergabe ablehnte: Der nächste Versuch sucht. |
 | `server/pz.unverifiable` | später | Das Postfach nahm die Nachricht an, aber die Drohne findet sie noch nicht. Der nächste Versuch sucht. |
 | `target/mail.folder_mismatch` nach dem Schreiben | unklar | Das Postfach nahm die Nachricht an, aber der Ordner ist nicht mehr derselbe. |
-| `server/pz.begun_not_found` | unklar | Ein früherer Versuch begann und wurde nicht gemeldet, und der Entwurf liegt nicht im Ordner. |
+| `server/pz.begun_not_found` | unklar | Ein früherer Versuch begann und meldete kein Ergebnis, und der Entwurf liegt nicht im Ordner. |
 | `kernel/pz.begin_refused` | später | `mail` vermerkte den Beginn nicht, deshalb wurde nichts geschrieben. Bleibt es dabei, ist `mail` älter als 0.22.4: Aktualisieren Sie `mail`. |
 | `kernel/pz.begin_lost`, `pz.lock_too_old`, `pz.begun_elsewhere` | später | Keine Antwort von `mail`, zu wenig Zeit übrig, oder ein anderer Versuch hat begonnen. Dieser Versuch schrieb nichts. |
 | `network/pz.append_io` | später | Die Verbindung brach beim Schreiben ab. Die Drohne meldet sich neu an und sucht: Liegt der Entwurf da, gilt er als abgelegt, sonst sucht der nächste Versuch noch einmal. |

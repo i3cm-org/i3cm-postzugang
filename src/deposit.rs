@@ -777,7 +777,7 @@ fn work(
 }
 
 /// So lange wartet die Drohne auf die Antwort zum APPEND. DavMail antwortet erst, wenn Microsoft
-/// die Nachricht angelegt hat; zusammen mit der halben Sperrzeit davor bleibt das unter ihrer Frist.
+/// die Nachricht angelegt hat. Läuft die Sperre darüber doch ab, sucht der nächste Umlauf nur noch.
 const APPEND_PATIENCE: Duration = Duration::from_secs(180);
 
 /// Öffnet den Ordner neu und sucht den Entwurf: seine UIDVALIDITY und die UID, falls er daliegt.
@@ -786,6 +786,7 @@ fn look(
     folder: &str,
     deposit_id: &str,
 ) -> Result<(u64, Option<u64>), String> {
+    sess.set_read_timeout(Duration::from_secs(30));
     Ok((sess.examine_uidvalidity(folder)?, find(sess, deposit_id)?))
 }
 
@@ -863,6 +864,10 @@ fn report(k: &Kern, id: &str, lock: &str, o: &Outcome) -> Result<Value, String> 
             Err(e) if !e.starts_with("Kern 4") => {
                 std::thread::sleep(REPORT_AGAIN);
                 r = k.op("deposited", p.clone(), Some(lock));
+                // die Meldung davor kam an, nur ihre Antwort nicht
+                if matches!(&r, Err(e) if e.ends_with("mail.not_deposit_queued")) {
+                    return Ok(Value::Null);
+                }
             }
             _ => break,
         }
