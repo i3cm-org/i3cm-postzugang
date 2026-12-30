@@ -2,7 +2,7 @@
 
 Due to limitations in my Claude plan, work on the next milestone is paused: this repo contains the current implementation plus the spec and decisions for the next milestone; its implementation will be delivered soon.
 
-Postzugang connects Microsoft 365 mailboxes to i3cm. A person connects a mailbox to a room and signs in once with a device code; a drone then fetches the mails read-only and stores them in that room through the `mail` module. Everyone who may read the room sees the mails.
+Postzugang connects Microsoft 365 mailboxes to i3cm. A person connects a mailbox to a room and signs in once with a device code; a drone then fetches the mails read-only and stores them in that room through the `mail` module. Everyone who may read the room sees the mails. The drone writes to the mailbox in two cases only: it deposits drafts that a person has confirmed in `mail` (`PZ_DEPOSIT=off` turns this off), and it puts a notice mail into the inbox at every sign-in. It sends nothing.
 
 This repository holds the `postzugang` module (types, operations, user interface) and its drone, which runs DavMail unchanged as a tool.
 
