@@ -234,6 +234,7 @@ fn props(t: &Tool, signin: Option<&str>, tid: &str) -> Result<String, String> {
          davmail.allowRemote=true\n\
          davmail.bindAddress=\n\
          davmail.enableKeepAlive=false\n\
+         davmail.disableUpdateCheck=true\n\
          davmail.imapAlwaysApproxMsgSize=true\n\
          davmail.oauth.persistToken=true\n\
          davmail.oauth.tokenFilePath={w}/oauth.properties\n\
@@ -487,6 +488,16 @@ mod tests {
             imap: "x:1143".into(),
             workdir: "/work/pz".into(),
             davmail: "/davmail/entrypoint.sh".into(),
+        }
+    }
+
+    #[test]
+    fn davmail_speaks_to_microsoft_only() {
+        let tid = "11111111-2222-3333-4444-555555555555";
+        for signin in [None, Some("anna@firma.de")] {
+            let p = props(&tool(), signin, tid).unwrap();
+            // else DavMail asks its project page for a new version at every start
+            assert!(p.lines().any(|l| l == "davmail.disableUpdateCheck=true"));
         }
     }
 

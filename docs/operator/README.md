@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.7.0) with its two tools, matching the module `postzugang` 0.12.3.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.7.1) with its two tools, matching the module `postzugang` 0.12.3.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 
@@ -69,7 +69,7 @@ The runner accepts every order without authentication. Whoever reaches it can ex
 - **IMAP, too, only for the drone.** In both tools DavMail accepts IMAP connections from the whole network. Every connection has a password of its own, but the port is open. Nobody except the drone may reach it.
 - **No published port.** Neither runner nor IMAP are reachable from outside.
 - **The runner must not be reachable from the host.** The drone therefore runs as a container in the network of the tenant, not as a process on the host. After the setup, check from the host that no runner answers.
-- **Tools without incoming connections from outside, outgoing only to Microsoft.** DavMail needs the sign-in and Graph endpoints of Microsoft over HTTPS. Block everything else. In the stack under `deploy/mandant` the tools sit in an internal network without a route outside; the two Microsoft names point to `ausgang` (`extra_hosts`), which alone is also attached to an outside network.
+- **Tools without incoming connections from outside, outgoing only to Microsoft.** DavMail needs the sign-in and Graph endpoints of Microsoft over HTTPS. From 0.7.1 on the drone switches off DavMail's check for new versions; before, DavMail asked `davmail.sourceforge.net` at every start. Block everything else. In the stack under `deploy/mandant` the tools sit in an internal network without a route outside; the two Microsoft names point to `ausgang` (`extra_hosts`), which alone is also attached to an outside network.
 - **Drone to kernel.** The drone talks to the kernel over HTTP. TLS is not built into this version. Route this path only over an internal network. The token of the drone account, the messages to be deposited and all fetched mails travel over it.
 - **The drone needs no internet.** It talks only to the kernel and the two tools.
 

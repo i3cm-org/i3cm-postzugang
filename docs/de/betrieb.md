@@ -1,6 +1,6 @@
 # Postzugang für Betreiber
 
-Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.7.0) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.12.3.
+Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.7.1) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.12.3.
 
 ## Begriffe
 
@@ -62,7 +62,7 @@ Der Runner nimmt jeden Auftrag ohne Anmeldung an. Wer ihn erreicht, kann im Werk
 - **Auch IMAP nur für die Drohne.** DavMail nimmt in beiden Werkzeugen IMAP-Verbindungen aus dem ganzen Netz an. Jede Verbindung hat ein eigenes Passwort, aber der Port ist offen. Niemand außer der Drohne darf ihn erreichen.
 - **Kein veröffentlichter Port.** Weder Runner noch IMAP sind von außen erreichbar.
 - **Der Runner darf vom Host aus nicht erreichbar sein.** Die Drohne läuft deshalb als Container im Netz des Mandanten, nicht als Prozess auf dem Host. Prüfen Sie nach dem Aufbau vom Host aus, dass kein Runner antwortet.
-- **Werkzeuge ohne eingehende Verbindungen von außen, ausgehend nur zu Microsoft.** DavMail braucht die Anmelde- und Graph-Endpunkte von Microsoft über HTTPS. Alles andere sperren Sie. Im Stack unter `deploy/mandant` liegen die Werkzeuge in einem internen Netz ohne Weg nach draußen; die beiden Microsoft-Namen zeigen auf `ausgang` (`extra_hosts`), der als einziger zusätzlich in einem Netz nach draußen hängt.
+- **Werkzeuge ohne eingehende Verbindungen von außen, ausgehend nur zu Microsoft.** DavMail braucht die Anmelde- und Graph-Endpunkte von Microsoft über HTTPS. Die Suche nach neuen Fassungen von DavMail schaltet die Drohne ab 0.7.1 aus; vorher fragte DavMail bei jedem Start `davmail.sourceforge.net`. Alles andere sperren Sie. Im Stack unter `deploy/mandant` liegen die Werkzeuge in einem internen Netz ohne Weg nach draußen; die beiden Microsoft-Namen zeigen auf `ausgang` (`extra_hosts`), der als einziger zusätzlich in einem Netz nach draußen hängt.
 - **Drohne zum Kern.** Die Drohne spricht den Kern über HTTP an. TLS ist in dieser Fassung nicht eingebaut. Führen Sie diese Strecke nur über ein internes Netz. Über sie gehen das Token des Drohnenkontos, die abzulegenden Nachrichten und alle geholten Mails.
 - **Die Drohne braucht kein Internet.** Sie spricht nur mit dem Kern und den zwei Werkzeugen.
 
