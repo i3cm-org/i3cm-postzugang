@@ -425,7 +425,7 @@ From version 0.6.0 depositing needs `mail` 0.22.4 or later: before it writes, th
 | `target/mail.folder_mismatch` after writing | unclear | The mailbox took the message, but the folder is no longer the same. |
 | `server/pz.begun_not_found` | unclear | An earlier attempt began and did not report a result, and the draft is not in the folder. |
 | `kernel/pz.begin_refused` | later | `mail` did not note the beginning, so nothing was written. If it stays, `mail` is older than 0.22.4: update `mail`. |
-| `kernel/pz.begin_lost`, `pz.lock_too_old`, `pz.begun_elsewhere` | later | No answer from `mail`, too little time left, or another attempt has begun. This attempt wrote nothing. |
+| `kernel/pz.begin_lost`, `pz.lock_too_old`, `pz.begun_elsewhere` | later | No answer from `mail`, too little time left, or another attempt has begun. This attempt wrote nothing. After `pz.begin_lost` the next attempt may end as unclear. |
 | `network/pz.append_io` | later | The connection broke while writing. The drone signs in again and searches: if the draft is there, it counts as deposited, otherwise the next attempt searches once more. |
 | `config/pz.no_credentials`, `pz.bad_credential_ref`, `pz.credential_mismatch`, `pz.tls_not_built`, `network/pz.connect` | later | The mailbox in `mail` does not use an access through Postzugang. The drone treats it as a test access and never deposits. Not intended in operation. |
 
