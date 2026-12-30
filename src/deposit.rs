@@ -887,8 +887,10 @@ fn report(k: &Kern, id: &str, lock: &str, o: &Outcome) -> Result<Value, String> 
             Err(e) if !e.starts_with("Kern 4") => {
                 std::thread::sleep(REPORT_AGAIN);
                 r = k.op("deposited", p.clone(), Some(lock));
-                // die Meldung davor kam an, nur ihre Antwort nicht
-                if matches!(&r, Err(e) if e.ends_with("mail.not_deposit_queued")) {
+                // die Meldung davor kam an, nur ihre Antwort nicht: Die Ablage ist nicht mehr
+                // eingereiht, oder sie hat den Arbeitsraum verlassen und die Drohne liest sie nicht mehr
+                if matches!(&r, Err(e) if e.ends_with("mail.not_deposit_queued") || e.ends_with("mail.not_depositor"))
+                {
                     return Ok(Value::Null);
                 }
             }
