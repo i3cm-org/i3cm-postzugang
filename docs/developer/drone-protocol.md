@@ -282,7 +282,7 @@ the IMAP server is complete. If anything fails before, the drone gives up the se
 | success with `duplicateOf` set or `duplicate: true`; `mail.duplicate`; `integrity.not_unique` on `contentHash` | duplicate (done) |
 | success otherwise, also with `cut: "pending"` | imported |
 | on the call `import`: `rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`; on upload or `import`: `401`/`403` without a code or with `auth.*` | stop fetching this connection for 60 minutes |
-| `500` on the call `import` three times for the same message, in three cycles, while the next message gets another answer | refused (`kernel.failed`): retry after 1 hour, 4 hours, then daily |
+| `500` on the call `import` three times for the same message, in three cycles | put back (`kernel.failed`): retry every hour for a day, then daily |
 | `429`, any other `5xx`, network; `upload.too_many`, `upload.staging_full`, `upload.completing`, `ticket.too_many`, `idempotency.in_progress`; `dms.channel_paused` (never reported as an error) | end the slice, retry in the next cycle |
 | any other code, including a refused upload | refused: retry after 1 hour, 4 hours, then daily |
 
