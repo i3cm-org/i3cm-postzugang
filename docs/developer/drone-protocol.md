@@ -345,7 +345,7 @@ and reports `POST /v1/modules/mail/ops/draftsFolderFound {"mailbox", "name", "ui
    order carries `begun`, the drone reports `unclear` and writes nothing: the person may have sent or
    moved the draft.
 6. While at least half of the lock's time is left, `mail:beginDeposit {"id"}` with `I3cm-Lock`. Without
-   a successful answer, or with `repeated: true`, the drone writes nothing.
+   an answer that names the beginning (`begun.at`), or with `repeated: true`, the drone writes nothing.
 7. The drone appends the message with the target's flags. Without `APPENDUID`, or when the server
    refuses after it took the message, it searches for the header again. When the connection breaks
    after the message went out, it signs in anew and searches. If the message is not there, the drone
@@ -360,15 +360,15 @@ Report format:
 {"id": "<order>", "status": "deposited", "folder": "Drafts", "uidValidity": 7, "uid": 1234}
 {"id": "<order>", "status": "retry", "folder": "Drafts", "error": {"class": "pending", "code": "pz.not_yet_injected"}, "retryAfter": 60}
 {"id": "<order>", "status": "failed", "folder": "Drafts", "error": {"class": "target", "code": "mail.folder_mismatch"}, "uidValidity": 9}
-{"id": "<order>", "status": "retry", "folder": "Drafts", "error": {"class": "server", "code": "pz.over_quota"}, "written": false}
+{"id": "<order>", "status": "retry", "folder": "Drafts", "error": {"class": "server", "code": "pz.over_quota"}, "written": false, "begun": "2026-12-30T14:00:00Z"}
 {"id": "<order>", "status": "unclear", "folder": "Drafts", "error": {"class": "server", "code": "pz.begun_not_found"}}
 ```
 
 | `status` | Fields | Meaning |
 |---|---|---|
 | `deposited` | `folder`, `uidValidity`, `uid` (if known) | The message is in the folder. |
-| `retry` | `folder`, `error {class, code}`, `retryAfter` (seconds, only with `pz.not_yet_injected` and `pz.work_restart`: 60), `written: false` (certainly nothing written since `beginDeposit`) | `mail` submits the order again. It forgets the beginning only with `written: false`. |
-| `failed` | `folder`, `error {class, code}`, `uidValidity` (only when the folder's UIDVALIDITY differs from the target) | Final, and nothing was written. With `mail.folder_mismatch` and the seen `uidValidity` (and the folder now found by `\Drafts`), `mail` forgets the folder. |
+| `retry` | `folder`, `error {class, code}`, `retryAfter` (seconds, only with `pz.not_yet_injected` and `pz.work_restart`: 60), `written: false` with `begun` (certainly nothing written since `beginDeposit`; `begun` is the `at` of the drone's own beginning) | `mail` submits the order again. It forgets the beginning only with `written: false` and the matching `begun`. |
+| `failed` | `folder`, `error {class, code}`, `uidValidity` (only when the folder's UIDVALIDITY differs from the target), `begun` (as with `retry`, after `beginDeposit`) | Final, and nothing was written. With `mail.folder_mismatch` and the seen `uidValidity` (and the folder now found by `\Drafts`), `mail` forgets the folder. |
 | `unclear` | `folder`, `error {class, code}`, `uidValidity` (as with `failed`) | The draft may have been written. No further attempt; a person decides. |
 
 Classes: `pending`, `drone`, `auth`, `network`, `kernel`, `server`, `target`, `config`. If the

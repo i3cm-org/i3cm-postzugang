@@ -476,8 +476,9 @@ enum Outcome {
         folder: String,
         class: String,
         code: String,
-        /// sicher nichts geschrieben, obwohl `beginDeposit` lief: Mail vergisst den Beginn
-        unwritten: bool,
+        /// Sicher nichts geschrieben, obwohl diese Drohne begonnen hat: der Zeitpunkt ihres eigenen
+        /// Beginns. Nur daran erkennt Mail, dass es ihn vergessen darf.
+        unwritten: Option<String>,
     },
     /// `uid_validity`: die auf dem Server gesehene UIDVALIDITY, wenn sie vom Ziel abweicht. Mail
     /// erkennt die Abweichung nur an diesen Daten (nicht am Fehlercode) und vergisst dann den Ordner.
@@ -486,6 +487,8 @@ enum Outcome {
         class: String,
         code: String,
         uid_validity: Option<u64>,
+        /// wie `unwritten` bei `Retry`; fehlt vor `beginDeposit`
+        begun: Option<String>,
     },
     /// Offen, ob der Entwurf daliegt oder dalag: Eine Person sieht nach, niemand schreibt erneut.
     Unclear {
@@ -511,6 +514,7 @@ fn run_job(opener: &dyn Opener, k: &Kern, id: &str, lock: &str, deadline: Instan
             class,
             code,
             uid_validity,
+            ..
         } if begun => Outcome::Unclear {
             folder,
             class,
@@ -551,18 +555,20 @@ fn work(
         class: c.into(),
         code: code.into(),
         uid_validity: None,
+        begun: None,
     };
     let mismatch = |seen: u64| Outcome::Failed {
         folder: folder.clone(),
         class: "target".into(),
         code: "mail.folder_mismatch".into(),
         uid_validity: Some(seen),
+        begun: None,
     };
     let retry = |c: &str, code: &str| Outcome::Retry {
         folder: folder.clone(),
         class: c.into(),
         code: code.into(),
-        unwritten: false,
+        unwritten: None,
     };
     let eml = match base64::engine::general_purpose::STANDARD.decode(s(job, "eml")) {
         Ok(b) => b,
@@ -628,6 +634,7 @@ fn work(
                     class: "target".into(),
                     code: "mail.folder_mismatch".into(),
                     uid_validity: Some(v),
+                    begun: None,
                 },
                 None => fail("target", "mail.folder_mismatch"),
             };
@@ -670,31 +677,42 @@ fn work(
         sess.logout();
         return Outcome::Skip("Sperre zu alt, nicht abgelegt".into());
     }
-    // ab hier wurde nichts geschrieben, bis der APPEND hinausgeht
-    let unwritten = |c: &str, code: &str| Outcome::Retry {
-        folder: folder.clone(),
-        class: c.into(),
-        code: code.into(),
-        unwritten: true,
-    };
-    match k.op("beginDeposit", json!({ "id": id }), Some(lock)) {
+    // der eigene Beginn, wie Mail ihn vermerkt hat
+    let own = match k.op("beginDeposit", json!({ "id": id }), Some(lock)) {
         // ein anderer Versuch hat inzwischen begonnen: nicht schreiben, der nächste Umlauf sucht
         Ok(a) if a.get("repeated").and_then(Value::as_bool) == Some(true) => {
             sess.logout();
             return retry("kernel", "pz.begun_elsewhere");
         }
-        Ok(a) if a.is_object() => {}
         // abgelehnt oder unbekannt (Mail vor 0.22.4): es ist kein Beginn vermerkt
         Err(e) if e.starts_with("Kern 4") => {
             sess.logout();
             return retry("kernel", "pz.begin_refused");
         }
-        // Antwort verloren oder unlesbar: der Beginn ist vielleicht vermerkt, geschrieben ist nichts
-        _ => {
-            sess.logout();
-            return unwritten("kernel", "pz.begin_lost");
-        }
-    }
+        a => match a.ok().map(|a| s(&a["begun"], "at")) {
+            Some(at) if !at.is_empty() => at,
+            // Antwort verloren oder unlesbar: der Beginn ist vielleicht vermerkt, dann sucht der
+            // nächste Umlauf nur noch
+            _ => {
+                sess.logout();
+                return retry("kernel", "pz.begin_lost");
+            }
+        },
+    };
+    // ab hier wurde nichts geschrieben, bis der APPEND hinausgeht
+    let unwritten = |c: &str, code: &str| Outcome::Retry {
+        folder: folder.clone(),
+        class: c.into(),
+        code: code.into(),
+        unwritten: Some(own.clone()),
+    };
+    let fail = |c: &str, code: &str| Outcome::Failed {
+        folder: folder.clone(),
+        class: c.into(),
+        code: code.into(),
+        uid_validity: None,
+        begun: Some(own.clone()),
+    };
     if Instant::now() >= deadline {
         sess.logout();
         return unwritten("kernel", "pz.lock_too_old");
@@ -816,8 +834,9 @@ fn report(k: &Kern, id: &str, lock: &str, o: &Outcome) -> Result<Value, String> 
             unwritten,
         } => {
             let mut p = json!({"id": id, "status": "retry", "folder": folder, "error": {"class": class, "code": code}});
-            if *unwritten {
+            if let Some(at) = unwritten {
                 p["written"] = json!(false);
+                p["begun"] = json!(at);
             }
             // Einspielen läuft gesammelt: Mail soll eine Minute warten statt nach eigenem Rückstau
             if code == "pz.not_yet_injected" || code == "pz.work_restart" {
@@ -830,10 +849,14 @@ fn report(k: &Kern, id: &str, lock: &str, o: &Outcome) -> Result<Value, String> 
             class,
             code,
             uid_validity,
+            begun,
         } => {
             let mut p = json!({"id": id, "status": "failed", "folder": folder, "error": {"class": class, "code": code}});
             if let Some(v) = uid_validity {
                 p["uidValidity"] = json!(v);
+            }
+            if let Some(at) = begun {
+                p["begun"] = json!(at);
             }
             p
         }
@@ -1224,8 +1247,10 @@ mod tests {
         r
     }
 
+    const AT: &str = "2026-12-30T14:00:00Z";
+
     fn ok() -> (u16, Value) {
-        (200, json!({}))
+        (200, json!({"deposit": "d1", "begun": {"at": AT}}))
     }
 
     #[test]
@@ -1253,8 +1278,12 @@ mod tests {
     fn without_a_recorded_begin_nothing_is_written() {
         for (begin, written) in [
             ((404, json!({"error_id": "op.unknown"})), Value::Null),
-            ((502, json!({})), json!(false)),
-            ((200, json!({"repeated": true})), Value::Null),
+            ((502, json!({})), Value::Null),
+            ((200, json!({})), Value::Null),
+            (
+                (200, json!({"repeated": true, "begun": {"at": AT}})),
+                Value::Null,
+            ),
         ] {
             let (_, r, appends, _) = order(false, begin, 0, Append::Uid);
             assert_eq!((r["status"].as_str(), appends), (Some("retry"), 0));
@@ -1336,6 +1365,9 @@ mod tests {
             assert_eq!(r["status"], json!(status), "{r}");
             assert_eq!(r["error"]["code"].as_str(), code, "{r}");
             assert_eq!(r["written"], written, "{r}");
+            // the own beginning goes along when nothing was written, and only then
+            let echo = (status == "failed" || written == json!(false)).then_some(AT);
+            assert_eq!(r["begun"].as_str(), echo, "{r}");
             assert_eq!(appends, 1);
         }
     }
