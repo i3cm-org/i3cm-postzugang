@@ -1,12 +1,15 @@
 //! Ausführer `imap-append` und Ordnersuche, angebunden an das Modul mail
-//! (0.9: depositJob, deposited, draftsFolderFound) über die REST-API des Kerns.
+//! (ab 0.22.4: depositJob, beginDeposit, deposited, draftsFolderFound) über die REST-API des Kerns.
 //!
 //! Regeln:
 //! - Abgelegt werden genau die bestätigten Bytes: Die Drohne prüft den Fingerabdruck
 //!   (`sha256:` über Länge, `:`, Nachricht, Ziel-JSON) selbst, bevor sie schreibt.
 //! - Ordner und UIDVALIDITY müssen dem eingefrorenen Ziel gleichen, sonst `failed`.
-//! - Genau einmal: Vor dem APPEND sucht die Drohne die `X-I3cm-Deposit-Id` im Zielordner;
-//!   ohne APPENDUID sucht sie danach noch einmal.
+//! - Höchstens einmal: Vor dem APPEND sucht die Drohne die `X-I3cm-Deposit-Id` im Zielordner und
+//!   meldet dann `beginDeposit`; ohne diese Meldung schreibt sie nicht. Trägt ein Auftrag schon
+//!   `begun`, hat ein früherer Versuch vielleicht geschrieben und die Person den Entwurf vielleicht
+//!   schon versandt: Dann sucht sie nur noch und meldet `deposited` oder `unclear`.
+//! - `failed` und `written: false` meldet sie nur, wenn sicher nichts geschrieben wurde.
 //! - Zugangsdaten kommen nie aus dem Kern: `credentialRef` nennt eine Umgebungsvariable
 //!   `PZ_CRED_<REF>` der Drohne; bei `davmail` gilt nur die verbundene Mailbox.
 //! - Mailbox-Server ohne TLS nur, wenn ihr Host in `PZ_PLAIN_IMAP` steht (Testnetz); TLS ist in
@@ -473,10 +476,19 @@ enum Outcome {
         folder: String,
         class: String,
         code: String,
+        /// sicher nichts geschrieben, obwohl `beginDeposit` lief: Mail vergisst den Beginn
+        unwritten: bool,
     },
     /// `uid_validity`: die auf dem Server gesehene UIDVALIDITY, wenn sie vom Ziel abweicht. Mail
     /// erkennt die Abweichung nur an diesen Daten (nicht am Fehlercode) und vergisst dann den Ordner.
     Failed {
+        folder: String,
+        class: String,
+        code: String,
+        uid_validity: Option<u64>,
+    },
+    /// Offen, ob der Entwurf daliegt oder dalag: Eine Person sieht nach, niemand schreibt erneut.
+    Unclear {
         folder: String,
         class: String,
         code: String,
@@ -491,6 +503,40 @@ fn run_job(opener: &dyn Opener, k: &Kern, id: &str, lock: &str, deadline: Instan
         Ok(j) => j,
         Err(e) => return Outcome::Skip(format!("Auftrag unlesbar: {e}")),
     };
+    let begun = has_begun(&job);
+    match work(opener, k, id, lock, deadline, &job, begun) {
+        // ein früherer Versuch hat vielleicht geschrieben: „gescheitert“ wäre gelogen
+        Outcome::Failed {
+            folder,
+            class,
+            code,
+            uid_validity,
+        } if begun => Outcome::Unclear {
+            folder,
+            class,
+            code,
+            uid_validity,
+        },
+        o => o,
+    }
+}
+
+fn has_begun(job: &Value) -> bool {
+    !matches!(
+        job.get("begun"),
+        None | Some(Value::Null) | Some(Value::Bool(false))
+    )
+}
+
+fn work(
+    opener: &dyn Opener,
+    k: &Kern,
+    id: &str,
+    lock: &str,
+    deadline: Instant,
+    job: &Value,
+    begun: bool,
+) -> Outcome {
     let Some(target_v) = job.get("target") else {
         return Outcome::Skip("Auftrag ohne Ziel".into());
     };
@@ -516,16 +562,17 @@ fn run_job(opener: &dyn Opener, k: &Kern, id: &str, lock: &str, deadline: Instan
         folder: folder.clone(),
         class: c.into(),
         code: code.into(),
+        unwritten: false,
     };
-    let eml = match base64::engine::general_purpose::STANDARD.decode(s(&job, "eml")) {
+    let eml = match base64::engine::general_purpose::STANDARD.decode(s(job, "eml")) {
         Ok(b) => b,
         Err(_) => return fail("kernel", "pz.bad_eml"),
     };
     // Genau die bestätigten Bytes: Fingerabdruck über Nachricht und Ziel immer prüfen
-    if fingerprint(&eml, &target_str) != s(&job, "fingerprint") {
+    if fingerprint(&eml, &target_str) != s(job, "fingerprint") {
         return fail("kernel", "pz.fingerprint_mismatch");
     }
-    let deposit_id = s(&job, "depositId");
+    let deposit_id = s(job, "depositId");
     if !(16..=64).contains(&deposit_id.len())
         || !deposit_id.chars().all(|c| c.is_ascii_alphanumeric())
     {
@@ -557,12 +604,12 @@ fn run_job(opener: &dyn Opener, k: &Kern, id: &str, lock: &str, deadline: Instan
     }
     // Zugang aus dem Ziel (server, account, access, credentialRef bzw. connection), nicht aus dem
     // heutigen Postfach; bei Verbindungen prüft der Opener die Verbindung gegen den Auftrag
-    let opened = match opener.open(&target, Some(&job)) {
+    let opened = match opener.open(&target, Some(job)) {
         Ok(o) => o,
         Err(Refusal::Retry(c, code)) => return retry(&c, &code),
         Err(Refusal::Fail(c, code)) => return fail(&c, &code),
     };
-    let _hold = opened.hold;
+    let hold = opened.hold;
     let mut sess = opened.sess;
     // Der Zielordner muss bestehen; die feste Bindung ist seine UIDVALIDITY
     match sess.list() {
@@ -594,63 +641,139 @@ fn run_job(opener: &dyn Opener, k: &Kern, id: &str, lock: &str, deadline: Instan
     if v != want_v {
         return mismatch(v);
     }
-    // schon da? (Wiederholung nach Absturz)
-    match sess.uid_search_header("X-I3cm-Deposit-Id", &deposit_id) {
-        Ok(hits) if !hits.is_empty() => {
+    // schon da? (Wiederholung nach Absturz oder verlorener Meldung)
+    match find(&mut sess, &deposit_id) {
+        Ok(Some(uid)) => {
             sess.logout();
             return Outcome::Deposited {
                 folder,
-                uid: hits.iter().min().copied(),
+                uid: Some(uid),
                 uid_validity: v,
             };
         }
-        Ok(_) => {}
+        Ok(None) => {}
         Err(_) => return retry("server", "pz.search"),
+    }
+    let unclear = |c: &str, code: &str, seen: Option<u64>| Outcome::Unclear {
+        folder: folder.clone(),
+        class: c.into(),
+        code: code.into(),
+        uid_validity: seen,
+    };
+    if begun {
+        // nicht (mehr) da: nie angekommen, oder die Person hat ihn versandt oder verschoben
+        sess.logout();
+        return unclear("server", "pz.begun_not_found", None);
     }
     // Sperre noch sicher in Kraft? Sonst nicht schreiben (eine andere Drohne könnte übernehmen)
     if Instant::now() >= deadline {
         sess.logout();
         return Outcome::Skip("Sperre zu alt, nicht abgelegt".into());
     }
-    let r = sess.append(&folder, &flags, &eml);
-    let out = match r {
-        Ok(Some((vv, uid))) if vv == v => Outcome::Deposited {
-            folder: folder.clone(),
-            uid: Some(uid),
-            uid_validity: v,
-        },
-        Ok(Some((vv, _))) => mismatch(vv),
+    // ab hier wurde nichts geschrieben, bis der APPEND hinausgeht
+    let unwritten = |c: &str, code: &str| Outcome::Retry {
+        folder: folder.clone(),
+        class: c.into(),
+        code: code.into(),
+        unwritten: true,
+    };
+    match k.op("beginDeposit", json!({ "id": id }), Some(lock)) {
+        // ein anderer Versuch hat inzwischen begonnen: nicht schreiben, der nächste Umlauf sucht
+        Ok(a) if a.get("repeated").and_then(Value::as_bool) == Some(true) => {
+            sess.logout();
+            return retry("kernel", "pz.begun_elsewhere");
+        }
+        Ok(_) => {}
+        // abgelehnt oder unbekannt (Mail vor 0.22.4): es ist kein Beginn vermerkt
+        Err(e) if e.starts_with("Kern 4") => {
+            sess.logout();
+            return retry("kernel", "pz.begin_refused");
+        }
+        // Antwort verloren: der Beginn ist vielleicht vermerkt, geschrieben ist nichts
+        Err(_) => {
+            sess.logout();
+            return unwritten("kernel", "pz.begin_lost");
+        }
+    }
+    if Instant::now() >= deadline {
+        sess.logout();
+        return unwritten("kernel", "pz.lock_too_old");
+    }
+    let deposited = |uid: u64| Outcome::Deposited {
+        folder: folder.clone(),
+        uid: Some(uid),
+        uid_validity: v,
+    };
+    match sess.append(&folder, &flags, &eml) {
+        Ok(Some((vv, uid))) if vv == v => {
+            sess.logout();
+            deposited(uid)
+        }
+        // angenommen, aber in einen Ordner, der inzwischen ein anderer ist
+        Ok(Some((vv, _))) => {
+            sess.logout();
+            unclear("target", "mail.folder_mismatch", Some(vv))
+        }
         Ok(None) => {
-            // ohne APPENDUID: nachsehen; findet die Suche die eben abgelegte Nachricht nicht, trägt
-            // sie auf diesem Server nicht, und eine Wiederholung könnte doppelt ablegen
+            // ohne APPENDUID: nachsehen
             let _ = sess.examine_uidvalidity(&folder);
-            match sess.uid_search_header("X-I3cm-Deposit-Id", &deposit_id) {
-                Ok(h) if !h.is_empty() => Outcome::Deposited {
-                    folder: folder.clone(),
-                    uid: h.iter().min().copied(),
-                    uid_validity: v,
-                },
-                Ok(_) => fail("server", "pz.unverifiable"),
-                Err(_) => fail("server", "pz.unverifiable"),
+            let hit = find(&mut sess, &deposit_id);
+            sess.logout();
+            match hit {
+                Ok(Some(uid)) => deposited(uid),
+                _ => unclear("server", "pz.unverifiable", None),
             }
         }
-        Err(e) if e.contains("[TOOBIG]") || e.contains("[LIMIT]") => fail("server", "pz.too_big"),
-        Err(e) if e.contains("[OVERQUOTA]") => retry("server", "pz.over_quota"),
-        Err(e)
-            if e.contains("[UNAVAILABLE]")
-                || e.contains("[INUSE]")
-                || e.contains("[SERVERBUG]") =>
-        {
-            retry("server", "pz.unavailable")
+        Err(imap::AppendError::NotSent) => unwritten("network", "pz.append_io"),
+        Err(imap::AppendError::Refused(why)) => {
+            // ein Zwischenserver kann ablehnen und die Nachricht doch angelegt haben
+            let _ = sess.examine_uidvalidity(&folder);
+            let hit = find(&mut sess, &deposit_id);
+            sess.logout();
+            match hit {
+                Ok(Some(uid)) => deposited(uid),
+                // nicht nachgesehen: der Beginn bleibt stehen
+                Err(_) => retry("server", "pz.search"),
+                Ok(None) if why.contains("[TOOBIG]") || why.contains("[LIMIT]") => {
+                    fail("server", "pz.too_big")
+                }
+                Ok(None) if why.contains("[OVERQUOTA]") => unwritten("server", "pz.over_quota"),
+                Ok(None)
+                    if why.contains("[UNAVAILABLE]")
+                        || why.contains("[INUSE]")
+                        || why.contains("[SERVERBUG]") =>
+                {
+                    unwritten("server", "pz.unavailable")
+                }
+                Ok(None) => fail("server", "pz.append_refused"),
+            }
         }
-        Err(e) if e.starts_with("APPEND: NO") || e.starts_with("APPEND: BAD") => {
-            fail("server", "pz.append_refused")
+        Err(imap::AppendError::Open) => {
+            // Leitung mitten im APPEND verloren: mit neuer Sitzung nachsehen. Die alte und ihre
+            // Sperre gehen vorher zu, sonst wartet der Zugang auf sich selbst.
+            drop(sess);
+            drop(hold);
+            let Ok(again) = opener.open(&target, Some(job)) else {
+                return retry("network", "pz.append_io");
+            };
+            let mut sess = again.sess;
+            let seen = sess.examine_uidvalidity(&folder);
+            let hit = find(&mut sess, &deposit_id);
+            sess.logout();
+            match (seen, hit) {
+                (Ok(x), Ok(Some(uid))) if x == v => deposited(uid),
+                (Ok(x), Ok(_)) if x != v => unclear("target", "mail.folder_mismatch", Some(x)),
+                (Ok(_), Ok(_)) => unclear("network", "pz.append_io", None),
+                _ => retry("network", "pz.append_io"),
+            }
         }
-        // Verbindung mitten im APPEND verloren: offen, ob abgelegt; die Suche beim nächsten Versuch klärt es
-        Err(_) => retry("network", "pz.append_io"),
-    };
-    sess.logout();
-    out
+    }
+}
+
+/// Der Entwurf mit dieser Ablage-Kennung im geöffneten Ordner; bei mehreren der erste.
+fn find(sess: &mut imap::Session, deposit_id: &str) -> Result<Option<u64>, String> {
+    sess.uid_search_header("X-I3cm-Deposit-Id", deposit_id)
+        .map(|hits| hits.into_iter().min())
 }
 
 fn report(k: &Kern, id: &str, lock: &str, o: &Outcome) -> Result<Value, String> {
@@ -670,8 +793,12 @@ fn report(k: &Kern, id: &str, lock: &str, o: &Outcome) -> Result<Value, String> 
             folder,
             class,
             code,
+            unwritten,
         } => {
             let mut p = json!({"id": id, "status": "retry", "folder": folder, "error": {"class": class, "code": code}});
+            if *unwritten {
+                p["written"] = json!(false);
+            }
             // Einspielen läuft gesammelt: Mail soll eine Minute warten statt nach eigenem Rückstau
             if code == "pz.not_yet_injected" || code == "pz.work_restart" {
                 p["retryAfter"] = json!(60);
@@ -690,10 +817,36 @@ fn report(k: &Kern, id: &str, lock: &str, o: &Outcome) -> Result<Value, String> 
             }
             p
         }
+        Outcome::Unclear {
+            folder,
+            class,
+            code,
+            uid_validity,
+        } => {
+            let mut p = json!({"id": id, "status": "unclear", "folder": folder, "error": {"class": class, "code": code}});
+            if let Some(v) = uid_validity {
+                p["uidValidity"] = json!(v);
+            }
+            p
+        }
         Outcome::Skip(_) => return Ok(Value::Null),
     };
-    k.op("deposited", p, Some(lock))
+    // Kommt keine Antwort, gleich noch einmal: Mail nimmt eine Meldung nur einmal an.
+    let mut r = k.op("deposited", p.clone(), Some(lock));
+    for _ in 0..2 {
+        match &r {
+            Err(e) if !e.starts_with("Kern 4") => {
+                std::thread::sleep(REPORT_AGAIN);
+                r = k.op("deposited", p.clone(), Some(lock));
+            }
+            _ => break,
+        }
+    }
+    r
 }
+
+/// Abstand zwischen zwei Meldungen derselben Ablage, wenn keine Antwort kam.
+const REPORT_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
 
 /// Abarbeiten der eingereihten Ablagen: je Umlauf eine, per Sperre über den Filter.
 fn deposits(opener: &dyn Opener, k: &Kern, log: &mut Vec<String>) {
@@ -736,6 +889,7 @@ fn deposits(opener: &dyn Opener, k: &Kern, log: &mut Vec<String>) {
             ),
             Outcome::Retry { class, code, .. } => format!("später erneut ({class}/{code})"),
             Outcome::Failed { class, code, .. } => format!("gescheitert ({class}/{code})"),
+            Outcome::Unclear { class, code, .. } => format!("unklar ({class}/{code})"),
             Outcome::Skip(why) => format!("nicht gemeldet ({why})"),
         };
         match report(k, &id, &lk, &o) {
@@ -818,5 +972,307 @@ mod tests {
                     .collect::<String>()
             )
         );
+    }
+
+    const DID: &str = "abcdefgh12345678";
+
+    /// How the fake mailbox answers an APPEND.
+    #[derive(Clone, Copy, PartialEq)]
+    enum Append {
+        Uid,
+        OtherFolder,
+        NoUid,
+        Refused(&'static str),
+        /// refused, but the message lies there
+        RefusedButThere,
+        /// the line breaks before the message is taken
+        BreakBefore,
+        /// the line breaks after the message; it lies there or not
+        BreakAfter(bool),
+        /// as before, and the mailbox takes no new session
+        BreakAndGone,
+    }
+
+    struct Mailbox {
+        addr: String,
+        there: std::sync::Arc<std::sync::Mutex<usize>>,
+        appends: std::sync::Arc<std::sync::Mutex<usize>>,
+    }
+
+    fn mailbox(there: usize, how: Append) -> Mailbox {
+        use std::io::{BufRead, BufReader, Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let m = Mailbox {
+            addr: l.local_addr().unwrap().to_string(),
+            there: std::sync::Arc::new(std::sync::Mutex::new(there)),
+            appends: Default::default(),
+        };
+        let (have, appends) = (m.there.clone(), m.appends.clone());
+        std::thread::spawn(move || {
+            for c in l.incoming() {
+                let c = c.unwrap();
+                if how == Append::BreakAndGone && *appends.lock().unwrap() > 0 {
+                    continue;
+                }
+                let mut w = c.try_clone().unwrap();
+                let mut r = BufReader::new(c);
+                let _ = w.write_all(b"* OK ready\r\n");
+                loop {
+                    let mut line = String::new();
+                    if r.read_line(&mut line).unwrap_or(0) == 0 {
+                        break;
+                    }
+                    let (tag, cmd) = line.trim_end().split_once(' ').unwrap();
+                    let mut out = String::new();
+                    if cmd.starts_with("LIST") {
+                        out += "* LIST (\\Drafts) \"/\" \"Drafts\"\r\n";
+                    } else if cmd.starts_with("EXAMINE") {
+                        out += "* OK [UIDVALIDITY 7] ok\r\n";
+                    } else if cmd.starts_with("UID SEARCH") {
+                        out += if *have.lock().unwrap() > 0 {
+                            "* SEARCH 5\r\n"
+                        } else {
+                            "* SEARCH\r\n"
+                        };
+                    } else if cmd.starts_with("APPEND") {
+                        *appends.lock().unwrap() += 1;
+                        if how == Append::BreakBefore {
+                            break;
+                        }
+                        let n: usize = cmd
+                            .rsplit_once('{')
+                            .unwrap()
+                            .1
+                            .trim_end_matches('}')
+                            .parse()
+                            .unwrap();
+                        w.write_all(b"+ go\r\n").unwrap();
+                        let mut msg = vec![0; n + 2];
+                        r.read_exact(&mut msg).unwrap();
+                        if !matches!(how, Append::Refused(_) | Append::BreakAfter(false)) {
+                            *have.lock().unwrap() += 1;
+                        }
+                        let answer = match how {
+                            Append::Uid => "OK [APPENDUID 7 5] done",
+                            Append::OtherFolder => "OK [APPENDUID 8 1] done",
+                            Append::NoUid => "OK done",
+                            Append::Refused(a) => a,
+                            Append::RefusedButThere => "NO timeout",
+                            _ => break,
+                        };
+                        w.write_all(format!("{tag} {answer}\r\n").as_bytes())
+                            .unwrap();
+                        continue;
+                    }
+                    out += &format!("{tag} OK done\r\n");
+                    if w.write_all(out.as_bytes()).is_err() || cmd.starts_with("LOGOUT") {
+                        break;
+                    }
+                }
+            }
+        });
+        m
+    }
+
+    /// Opens the fake mailbox and holds a lock meanwhile, as the drone does with its work process.
+    struct FakeOpener(String, std::sync::Mutex<()>);
+
+    impl Opener for FakeOpener {
+        fn open(&self, _: &Value, _: Option<&Value>) -> Result<Opened<'_>, Refusal> {
+            let hold = self.1.try_lock().expect("the first session is still held");
+            let a = Access {
+                addr: self.0.clone(),
+                user: "u".into(),
+                password: "p".into(),
+            };
+            open(&a)
+                .map(|sess| Opened {
+                    sess,
+                    hold: Some(Box::new(hold)),
+                })
+                .map_err(|(c, code)| Refusal::Retry(c, code))
+        }
+    }
+
+    /// A kernel with one order. `begin`: status and answer of `beginDeposit`; `lost`: how many
+    /// reports get no proper answer. Returns the operations called and the reports.
+    #[allow(clippy::type_complexity)]
+    fn kernel(
+        begun: bool,
+        begin: (u16, Value),
+        lost: usize,
+    ) -> (Kern, std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let calls: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>> = Default::default();
+        let seen = calls.clone();
+        std::thread::spawn(move || {
+            let mut lost = lost;
+            for mut r in server.incoming_requests() {
+                let path = r.url().to_string();
+                let mut body = String::new();
+                let _ = r.as_reader().read_to_string(&mut body);
+                let body: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
+                let held = r
+                    .headers()
+                    .iter()
+                    .any(|h| h.field.equiv("I3cm-Lock") && h.value.as_str() == "lk_1");
+                let name = path.rsplit('/').next().unwrap().to_string();
+                let (code, answer) = match name.as_str() {
+                    "locks" => (200, json!({"lock": "lk_1", "objects": ["d1"]})),
+                    "depositJob" => {
+                        let eml = format!("Subject: x\r\nX-I3cm-Deposit-Id: {DID}\r\n\r\nhi\r\n");
+                        let target =
+                            json!({"folder": "Drafts", "uidValidity": 7, "flags": ["\\Draft"]});
+                        let fp = fingerprint(eml.as_bytes(), &canonical(&target));
+                        let eml = base64::engine::general_purpose::STANDARD.encode(eml);
+                        let mut j = json!({"eml": eml, "target": target, "fingerprint": fp, "depositId": DID});
+                        if begun {
+                            j["begun"] = json!({"at": "2026-12-30T14:00:00Z"});
+                        }
+                        (200, j)
+                    }
+                    "beginDeposit" => begin.clone(),
+                    "deposited" if lost > 0 => {
+                        lost -= 1;
+                        (502, json!({}))
+                    }
+                    _ => (200, json!({})),
+                };
+                if path.contains("/ops/") {
+                    assert!(held, "{name} without the lock");
+                    seen.lock().unwrap().push((name, body));
+                }
+                let _ = r.respond(
+                    tiny_http::Response::from_string(answer.to_string()).with_status_code(code),
+                );
+            }
+        });
+        (Kern::new(base, "t".into()), calls)
+    }
+
+    /// One order against one mailbox: (operations in order, last report, APPENDs, drafts there).
+    fn order(
+        begun: bool,
+        begin: (u16, Value),
+        there: usize,
+        how: Append,
+    ) -> (Vec<String>, Value, usize, usize) {
+        let m = mailbox(there, how);
+        let (k, calls) = kernel(begun, begin, 0);
+        let o = FakeOpener(m.addr.clone(), Default::default());
+        deposits(&o, &k, &mut Vec::new());
+        let calls = calls.lock().unwrap();
+        let last = calls.last().unwrap();
+        assert_eq!(last.0, "deposited");
+        let r = (
+            calls.iter().map(|c| c.0.clone()).collect(),
+            last.1.clone(),
+            *m.appends.lock().unwrap(),
+            *m.there.lock().unwrap(),
+        );
+        r
+    }
+
+    fn ok() -> (u16, Value) {
+        (200, json!({}))
+    }
+
+    #[test]
+    fn begins_before_it_writes() {
+        let (ops, r, appends, there) = order(false, ok(), 0, Append::Uid);
+        assert_eq!(ops, ["depositJob", "beginDeposit", "deposited"]);
+        assert_eq!((appends, there), (1, 1));
+        assert_eq!(
+            r,
+            json!({"id": "d1", "status": "deposited", "folder": "Drafts", "uidValidity": 7, "uid": 5})
+        );
+    }
+
+    #[test]
+    fn a_begun_order_is_never_written_again() {
+        // still there: found; sent or moved by the person meanwhile: a person decides
+        for (there, status) in [(1, "deposited"), (0, "unclear")] {
+            let (ops, r, appends, _) = order(true, ok(), there, Append::Uid);
+            assert_eq!(ops, ["depositJob", "deposited"]);
+            assert_eq!((r["status"].as_str(), appends), (Some(status), 0));
+        }
+    }
+
+    #[test]
+    fn without_a_recorded_begin_nothing_is_written() {
+        for (begin, written) in [
+            ((404, json!({"error_id": "op.unknown"})), Value::Null),
+            ((502, json!({})), json!(false)),
+            ((200, json!({"repeated": true})), Value::Null),
+        ] {
+            let (_, r, appends, _) = order(false, begin, 0, Append::Uid);
+            assert_eq!((r["status"].as_str(), appends), (Some("retry"), 0));
+            assert_eq!(r["written"], written);
+        }
+    }
+
+    #[test]
+    fn says_what_became_of_the_append() {
+        let no = json!(false);
+        for (how, status, code, written) in [
+            (Append::NoUid, "deposited", None, Value::Null),
+            (
+                Append::OtherFolder,
+                "unclear",
+                Some("mail.folder_mismatch"),
+                Value::Null,
+            ),
+            (
+                Append::Refused("NO [OVERQUOTA] full"),
+                "retry",
+                Some("pz.over_quota"),
+                no.clone(),
+            ),
+            (
+                Append::Refused("NO [TOOBIG] no"),
+                "failed",
+                Some("pz.too_big"),
+                Value::Null,
+            ),
+            (
+                Append::Refused("NO no"),
+                "failed",
+                Some("pz.append_refused"),
+                Value::Null,
+            ),
+            (Append::RefusedButThere, "deposited", None, Value::Null),
+            (Append::BreakBefore, "retry", Some("pz.append_io"), no),
+            (Append::BreakAfter(true), "deposited", None, Value::Null),
+            (
+                Append::BreakAfter(false),
+                "unclear",
+                Some("pz.append_io"),
+                Value::Null,
+            ),
+            (
+                Append::BreakAndGone,
+                "retry",
+                Some("pz.append_io"),
+                Value::Null,
+            ),
+        ] {
+            let (_, r, appends, _) = order(false, ok(), 0, how);
+            assert_eq!(r["status"], json!(status), "{r}");
+            assert_eq!(r["error"]["code"].as_str(), code, "{r}");
+            assert_eq!(r["written"], written, "{r}");
+            assert_eq!(appends, 1);
+        }
+    }
+
+    #[test]
+    fn a_lost_report_is_repeated_at_once() {
+        let m = mailbox(0, Append::Uid);
+        let (k, calls) = kernel(false, ok(), 2);
+        let o = FakeOpener(m.addr.clone(), Default::default());
+        deposits(&o, &k, &mut Vec::new());
+        let n = |x: &str| calls.lock().unwrap().iter().filter(|c| c.0 == x).count();
+        assert_eq!((n("deposited"), n("beginDeposit")), (3, 1));
+        assert_eq!(*m.appends.lock().unwrap(), 1);
     }
 }

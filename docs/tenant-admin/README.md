@@ -62,6 +62,12 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading the drone to version 0.6.0
+
+Update `mail` to 0.22.4 or later first, then the drone. With an older `mail` this drone deposits no drafts: each deposit is tried again and fails after several attempts. Fetching and sign-ins do not depend on it. The module `postzugang` and the way module stay as they are.
+
+Up to 0.5.1 a draft could be deposited twice: when the drone's report got lost and the person had already sent or moved the draft, the drone wrote it again. Now it is not written a second time. When it stays open whether a draft was deposited, the deposit ends as unclear, and the person looks into the mailbox. One case remains: a draft deposited by the old drone whose report was still missing at the moment of the update. Let the drone work off the queued deposits before you update.
+
 ### Upgrading to version 0.12.3
 
 From `tasks` 0.9 an expired connection also lies in the task tray of the person who has to sign in again. When that person signs in, the notice mail of versions up to 0.12.2 may name the tray instead of the connection's room. Version 0.12.3 names the connection's room. With `tasks` 0.9 the assigned person, and the deputy named for an absence, see this task in the tray, with the mailbox address in its subject; the tray does not show them the connection or its mails. This version changes no rights and no stored data; the drone stays at 0.5.1.

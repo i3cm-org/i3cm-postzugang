@@ -62,6 +62,12 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Umstieg der Drohne auf Fassung 0.6.0
+
+Aktualisieren Sie zuerst `mail` auf 0.22.4 oder neuer, dann die Drohne. Mit einem älteren `mail` legt diese Drohne keine Entwürfe ab: Jede Ablage wird wiederholt und scheitert nach mehreren Versuchen. Abruf und Anmeldungen hängen nicht davon ab. Das Modul `postzugang` und das Wegmodul bleiben, wie sie sind.
+
+Bis 0.5.1 konnte ein Entwurf doppelt abgelegt werden: Ging die Meldung der Drohne verloren und hatte die Person den Entwurf schon versandt oder verschoben, schrieb die Drohne ihn noch einmal. Das geschieht nicht mehr. Bleibt offen, ob ein Entwurf abgelegt wurde, endet die Ablage als unklar, und die Person sieht im Postfach nach. Ein Fall bleibt: ein Entwurf, den die alte Drohne abgelegt hat und dessen Meldung beim Umstieg noch fehlt. Lassen Sie die Drohne die eingereihten Ablagen abarbeiten, bevor Sie sie aktualisieren.
+
 ### Update auf die Fassung 0.12.3
 
 Ab `tasks` 0.9 liegt eine abgelaufene Verbindung zusätzlich im Aufgabenfach der Person, die sich neu anmelden soll. Meldet sie sich an, kann die Hinweis-Mail bis Fassung 0.12.2 das Fach statt des Raums der Verbindung nennen. Fassung 0.12.3 nennt den Raum der Verbindung. Mit `tasks` 0.9 sehen die zuständige Person und die bei Abwesenheit benannte Vertretung diese Aufgabe im Fach, mit der Postfachadresse im Betreff; die Verbindung und ihre Mails zeigt das Fach ihnen nicht. Diese Fassung ändert keine Rechte und keine gespeicherten Daten; die Drohne bleibt bei 0.5.1.

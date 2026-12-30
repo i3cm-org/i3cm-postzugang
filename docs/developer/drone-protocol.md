@@ -324,7 +324,8 @@ and reports `POST /v1/modules/mail/ops/draftsFolderFound {"mailbox", "name", "ui
 1. `POST /v1/locks {"filter": "@mail-imap-proposal:readyToDeposit", "limit": 1, "mode": "write", "ttl": 600}`.
    The answer gives `lock` and `objects`.
 2. `mail:depositJob {"id"}` with `I3cm-Lock: <lock>`. The order carries `target`, `eml` (base64),
-   `fingerprint`, `depositId`, `confirmedBy`, `confirmedAt` and `mailbox`.
+   `fingerprint`, `depositId`, `confirmedBy`, `confirmedAt` and `mailbox`, and `begun` when an earlier
+   attempt began to write and did not report.
 3. The drone checks the order itself:
    - `fingerprint` = `sha256:` + hex of SHA-256 over the decimal length of the message, `:`, the
      message bytes, and the target as canonical JSON (keys sorted, no whitespace; a target given
@@ -340,11 +341,16 @@ and reports `POST /v1/modules/mail/ops/draftsFolderFound {"mailbox", "name", "ui
 
    Then it injects the entry into `work` if needed and logs in.
 5. The folder must exist and have the frozen UIDVALIDITY. If a message with the same
-   `X-I3cm-Deposit-Id` is already there, the order counts as deposited. Otherwise, while at least
-   half of the lock's time is left, the drone appends the message with the target's flags. Without
-   `APPENDUID` it searches for the header again; if it does not find it, the result is
-   `server/pz.unverifiable`.
-6. `mail:deposited` with `I3cm-Lock`, then `DELETE /v1/locks/{lock}`.
+   `X-I3cm-Deposit-Id` is already there, the order counts as deposited. If it is not there and the
+   order carries `begun`, the drone reports `unclear` and writes nothing: the person may have sent or
+   moved the draft.
+6. While at least half of the lock's time is left, `mail:beginDeposit {"id"}` with `I3cm-Lock`. Without
+   a successful answer, or with `repeated: true`, the drone writes nothing.
+7. The drone appends the message with the target's flags. Without `APPENDUID`, or when the server
+   refuses, it searches for the header again. When the connection breaks after the message went out,
+   it signs in anew and searches.
+8. `mail:deposited` with `I3cm-Lock`, up to three times while no answer comes, then
+   `DELETE /v1/locks/{lock}`.
 
 Report format:
 
@@ -352,13 +358,16 @@ Report format:
 {"id": "<order>", "status": "deposited", "folder": "Drafts", "uidValidity": 7, "uid": 1234}
 {"id": "<order>", "status": "retry", "folder": "Drafts", "error": {"class": "pending", "code": "pz.not_yet_injected"}, "retryAfter": 60}
 {"id": "<order>", "status": "failed", "folder": "Drafts", "error": {"class": "target", "code": "mail.folder_mismatch"}, "uidValidity": 9}
+{"id": "<order>", "status": "retry", "folder": "Drafts", "error": {"class": "server", "code": "pz.over_quota"}, "written": false}
+{"id": "<order>", "status": "unclear", "folder": "Drafts", "error": {"class": "server", "code": "pz.begun_not_found"}}
 ```
 
 | `status` | Fields | Meaning |
 |---|---|---|
 | `deposited` | `folder`, `uidValidity`, `uid` (if known) | The message is in the folder. |
-| `retry` | `folder`, `error {class, code}`, `retryAfter` (seconds, only with `pz.not_yet_injected` and `pz.work_restart`: 60) | `mail` submits the order again. |
-| `failed` | `folder`, `error {class, code}`, `uidValidity` (only when the folder's UIDVALIDITY differs from the target) | Final. With `mail.folder_mismatch` and the seen `uidValidity` (and the folder now found by `\Drafts`), `mail` forgets the folder. |
+| `retry` | `folder`, `error {class, code}`, `retryAfter` (seconds, only with `pz.not_yet_injected` and `pz.work_restart`: 60), `written: false` (certainly nothing written since `beginDeposit`) | `mail` submits the order again. It forgets the beginning only with `written: false`. |
+| `failed` | `folder`, `error {class, code}`, `uidValidity` (only when the folder's UIDVALIDITY differs from the target) | Final, and nothing was written. With `mail.folder_mismatch` and the seen `uidValidity` (and the folder now found by `\Drafts`), `mail` forgets the folder. |
+| `unclear` | `folder`, `error {class, code}`, `uidValidity` (as with `failed`) | The draft may have been written. No further attempt; a person decides. |
 
 Classes: `pending`, `drone`, `auth`, `network`, `kernel`, `server`, `target`, `config`. If the
 order is unreadable or the lock too old before the append, the drone reports nothing; the order

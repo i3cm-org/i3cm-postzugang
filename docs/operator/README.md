@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.5.1) with its two tools, matching the module `postzugang` 0.12.3.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.6.0) with its two tools, matching the module `postzugang` 0.12.3.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 
@@ -402,7 +402,9 @@ Any caller can also receive `pz.unknown_operation` (no such operation) and `pz.s
 
 ### Deposit (report to the `mail` module)
 
-"Later" means: the drone reports `retry`, `mail` submits the order again. "Final" means `failed`.
+"Later" means: the drone reports `retry`, `mail` submits the order again. "Final" means `failed`: nothing was written. "Unclear" means: the draft may lie in the mailbox, or the person has already sent or moved it. The drone does not write it again; the person looks into the mailbox and deposits again if needed.
+
+From version 0.6.0 depositing needs `mail` 0.22.4 or later: before it writes, the drone has `mail` note that it begins (`beginDeposit`). When a later attempt finds this note, the drone only searches; every "final" of the table then becomes "unclear".
 
 | Class/code | Kind | Meaning |
 |---|---|---|
@@ -417,8 +419,12 @@ Any caller can also receive `pz.unknown_operation` (no such operation) and `pz.s
 | `kernel/pz.bad_eml`, `pz.fingerprint_mismatch`, `pz.bad_deposit_id`, `pz.deposit_id_not_in_message`, `pz.bad_target`, `pz.bad_flags` | final | The order is not consistent in itself. The drone writes only exactly the confirmed bytes. |
 | `target/pz.no_uidvalidity`, `target/mail.folder_mismatch` | final | The target folder is missing or is no longer the same. |
 | `server/pz.list`, `pz.examine`, `pz.search`, `pz.over_quota`, `pz.unavailable` | later | The mailbox did not answer as expected or is full. |
-| `server/pz.too_big`, `pz.append_refused`, `pz.unverifiable` | final | The mailbox refused the message, or the deposit could not be proven. |
-| `network/pz.append_io` | later | The connection broke while writing. The next attempt first searches whether the message is already there. |
+| `server/pz.too_big`, `pz.append_refused` | final | The mailbox refused the message. |
+| `server/pz.unverifiable`, `target/mail.folder_mismatch` after writing | unclear | The mailbox took the message, but the drone does not find it in the folder, or the folder is no longer the same. |
+| `server/pz.begun_not_found` | unclear | An earlier attempt began and was not reported, and the draft is not in the folder. |
+| `kernel/pz.begin_refused` | later | `mail` did not note the beginning, so nothing was written. If it stays, `mail` is older than 0.22.4: update `mail`. |
+| `kernel/pz.begin_lost`, `pz.lock_too_old`, `pz.begun_elsewhere` | later | No answer from `mail`, too little time left, or another attempt has begun. This attempt wrote nothing. |
+| `network/pz.append_io` | later or unclear | The connection broke while writing. The drone signs in again and searches: if the draft is there, it counts as deposited, otherwise the result is unclear. If the mailbox cannot be reached, the next attempt searches. |
 | `config/pz.no_credentials`, `pz.bad_credential_ref`, `pz.credential_mismatch`, `pz.tls_not_built`, `network/pz.connect` | later | The mailbox in `mail` does not use an access through Postzugang. The drone treats it as a test access and never deposits. Not intended in operation. |
 
 Only in the older mode `PZ_MODE=lan`, which does not belong in operation, do `config/pz.access_not_supported`, `config/pz.davmail_deposit_disabled` and `auth/pz.not_connected` appear.

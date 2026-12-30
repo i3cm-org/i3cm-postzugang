@@ -6,6 +6,17 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::time::Duration;
 
+/// Warum ein APPEND nicht mit OK endete.
+#[derive(Debug, PartialEq)]
+pub enum AppendError {
+    /// Die Leitung brach ab, bevor die Nachricht hinausging: Es liegt nichts da.
+    NotSent,
+    /// Der Server hat abgelehnt; der Text ist seine Antwort (`NO …`, `BAD …`).
+    Refused(String),
+    /// Die Nachricht war unterwegs, die Antwort fehlt: offen, ob sie daliegt.
+    Open,
+}
+
 pub struct Session {
     r: BufReader<TcpStream>,
     w: TcpStream,
@@ -219,18 +230,18 @@ impl Session {
     }
 
     /// APPEND mit synchronem Literal. Antwortet (UIDVALIDITY, UID) aus APPENDUID, falls der
-    /// Server es liefert (RFC 4315).
+    /// Server es liefert (RFC 4315). Der Fehler sagt, ob die Nachricht schon unterwegs war.
     pub fn append(
         &mut self,
         folder: &str,
         flags: &[String],
         msg: &[u8],
-    ) -> Result<Option<(u64, u64)>, String> {
+    ) -> Result<Option<(u64, u64)>, AppendError> {
         self.tag += 1;
         let tag = format!("p{}", self.tag);
         let fl = flags.join(" ");
         if folder.contains(['\r', '\n', '\0']) || fl.contains(['\r', '\n', '\0']) {
-            return Err("Steuerzeichen im Befehl".into());
+            return Err(AppendError::NotSent);
         }
         self.w
             .write_all(
@@ -241,34 +252,24 @@ impl Session {
                 )
                 .as_bytes(),
             )
-            .map_err(|e| format!("IMAP schreiben: {e}"))?;
+            .map_err(|_| AppendError::NotSent)?;
         // auf die Fortsetzung „+“ warten
         loop {
-            let l = self.line()?;
+            let l = self.line().map_err(|_| AppendError::NotSent)?;
             if l.starts_with('+') {
                 break;
             }
             if let Some(rest) = l.strip_prefix(&format!("{tag} ")) {
-                return Err(format!(
-                    "APPEND: {}",
-                    rest.chars().take(200).collect::<String>()
-                ));
+                return Err(AppendError::Refused(rest.chars().take(200).collect()));
             }
         }
-        self.w
-            .write_all(msg)
-            .map_err(|e| format!("IMAP schreiben: {e}"))?;
-        self.w
-            .write_all(b"\r\n")
-            .map_err(|e| format!("IMAP schreiben: {e}"))?;
+        self.w.write_all(msg).map_err(|_| AppendError::Open)?;
+        self.w.write_all(b"\r\n").map_err(|_| AppendError::Open)?;
         loop {
-            let l = self.line()?;
+            let l = self.line().map_err(|_| AppendError::Open)?;
             if let Some(rest) = l.strip_prefix(&format!("{tag} ")) {
                 if !rest.starts_with("OK") {
-                    return Err(format!(
-                        "APPEND: {}",
-                        rest.chars().take(200).collect::<String>()
-                    ));
+                    return Err(AppendError::Refused(rest.chars().take(200).collect()));
                 }
                 if let Some(i) = rest.find("[APPENDUID ") {
                     let mut it = rest[i + 11..].split([' ', ']']);
