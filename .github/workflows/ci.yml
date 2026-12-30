@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   ci:
-    uses: i3cm-org/.github/.github/workflows/push.yml@d0a6a64d579262eb05292e411d05812ba06ec01c
+    uses: i3cm-org/.github/.github/workflows/push.yml@fc33d99b1bb1b0bdc4be16c7c1a18efa057a2d04
     with:
       kind: module
       public: true
@@ -40,7 +40,7 @@ jobs:
   release:
     needs: ci
     if: github.ref_type == 'tag' && github.event_name == 'push'
-    uses: i3cm-org/.github/.github/workflows/release.yml@d0a6a64d579262eb05292e411d05812ba06ec01c
+    uses: i3cm-org/.github/.github/workflows/release.yml@fc33d99b1bb1b0bdc4be16c7c1a18efa057a2d04
     permissions:
       contents: write
       packages: write
