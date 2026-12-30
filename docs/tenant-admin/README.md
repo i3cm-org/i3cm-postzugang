@@ -62,6 +62,10 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading the drone to version 0.7.0
+
+The drone now tells `mail` that a mail came by IMAP, and in which further folder it found a mail that is there already. Mails fetched before keep the origin `import`. When the drone looks at such a mail again, for example after its progress got lost, `mail` notes the origin `imap` at it, once per folder. Update `mail` to 0.22.5 first; with an older one the drone works as well, but the same place can be noted twice. Nothing else is to be done.
+
 ### Upgrading the drone to version 0.6.0
 
 Update `mail` to 0.22.4 or later first, then the drone. With an older `mail` this drone deposits no drafts: each deposit is tried again and fails after several attempts. Fetching and sign-ins do not depend on it. The module `postzugang` and the way module stay as they are.

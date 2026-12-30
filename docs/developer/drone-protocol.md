@@ -253,7 +253,7 @@ Per message:
 2. `POST /v1/modules/mail/ops/import`, `Idempotency-Key: <key>`:
 
 ```json
-{"mailbox": "<mail:Mailbox id>", "ticket": "<ticket>", "folder": "INBOX/Projects", "flags": ["\\Seen"], "receivedAt": "2026-12-04T10:22:05+01:00"}
+{"mailbox": "<mail:Mailbox id>", "ticket": "<ticket>", "folder": "INBOX/Projects", "flags": ["\\Seen"], "receivedAt": "2026-12-04T10:22:05+01:00", "origin": "imap"}
 ```
 
 | Field | Content |
@@ -263,6 +263,7 @@ Per message:
 | `folder` | Decoded folder name with `/`. |
 | `flags` | The message's flags, without `\Recent`, only names of letters, digits and `\ $ _ - .`, at most 64 characters. |
 | `receivedAt` | INTERNALDATE as RFC 3339, if readable. |
+| `origin` | Always `imap`. |
 
 The key is the first 16 bytes, as hex, of
 `SHA-256("pz-import" \0 "v1" \0 connection \0 mailbox \0 folder \0 UIDVALIDITY \0 UID)`. A retry
@@ -281,8 +282,14 @@ the IMAP server is complete. If anything fails before, the drone gives up the se
 | success with `duplicateOf` set or `duplicate: true`; `mail.duplicate`; `integrity.not_unique` on `contentHash` | duplicate (done) |
 | success otherwise, also with `cut: "pending"` | imported |
 | on the call `import`: `rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`; on upload or `import`: `401`/`403` without a code or with `auth.*` | stop fetching this connection for 60 minutes |
-| `429`, `5xx`, network; `upload.too_many`, `upload.staging_full`, `upload.completing`, `ticket.too_many`, `idempotency.in_progress`; `dms.channel_paused` (never reported as an error) | end the slice, retry in the next cycle |
+| `500` on the call `import` three times for the same message, in three cycles | refused (`kernel.failed`): retry after 1 hour, 4 hours, then daily |
+| `429`, any other `5xx`, network; `upload.too_many`, `upload.staging_full`, `upload.completing`, `ticket.too_many`, `idempotency.in_progress`; `dms.channel_paused` (never reported as an error) | end the slice, retry in the next cycle |
 | any other code, including a refused upload | refused: retry after 1 hour, 4 hours, then daily |
+
+After `mail.duplicate` with `existing` the drone calls `POST /v1/modules/mail/ops/addSource {"mail":
+"<existing>", "origin": "imap", "account": "<address of the connection>", "path": "<folder>"}`. From
+`mail` 0.22.5 on this writes nothing when the mail came from the same place; an older `mail` notes the
+place once more. A failure is logged and not repeated.
 
 Limits: per slice 50 messages, 64 MiB and 30 seconds, across all connections. The limits are
 checked before each message, so one large message may exceed them. Five new messages in a row refused with the same code stop fetching for 60

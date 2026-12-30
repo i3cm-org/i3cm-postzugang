@@ -55,6 +55,10 @@ pub struct FolderState {
     /// Nachricht als abgewiesen, damit sie den Ordner nicht für immer aufhält.
     #[serde(default)]
     pub line_fails: BTreeMap<u64, u32>,
+    /// Answers 500 to the import of a message, per UID: from `SERVER_TRIES` on the message counts as
+    /// refused, so that one the kernel cannot take does not hold up the mailbox.
+    #[serde(default)]
+    pub server_fails: BTreeMap<u64, u32>,
     /// Large messages an earlier version left out are noted in `retry`.
     #[serde(default)]
     pub large_seen: bool,
@@ -65,6 +69,7 @@ pub struct FolderState {
 
 /// So oft darf das Holen einer Nachricht die Leitung abbrechen, bevor sie als abgewiesen gilt.
 pub const LINE_TRIES: u32 = 3;
+pub const SERVER_TRIES: u32 = 3;
 
 #[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
 pub struct State {
@@ -156,6 +161,8 @@ pub trait Importer {
     /// Gives up an upload in parts; a failure does no harm.
     fn abandon(&self, session: &str);
     fn import(&self, body: &Value, key: &str) -> Result<Value, KernError>;
+    /// Notes at a mail stored before where it was found as well.
+    fn add_source(&self, mail: &str, account: &str, folder: &str) -> Result<(), String>;
     /// Gives up a ticket nobody took; a failure does no harm, the ticket ends by itself.
     fn release(&self, ticket: &str);
 }
@@ -357,13 +364,22 @@ impl Importer for crate::deposit::Kern {
                 .send_json(body.clone()),
         )
     }
+    fn add_source(&self, mail: &str, account: &str, folder: &str) -> Result<(), String> {
+        let p = json!({"mail": mail, "origin": ORIGIN, "account": account, "path": folder});
+        self.op_in("mail", "addSource", p, None).map(|_| ())
+    }
 }
+
+/// How the mails came, as `mail` records it.
+const ORIGIN: &str = "imap";
 
 /// Ergebnis eines Durchgangs.
 #[derive(Default, Debug)]
 pub struct Pass {
     pub imported: u64,
     pub duplicates: u64,
+    /// Of these, the ones whose folder could not be noted.
+    pub not_noted: u64,
     pub skipped: u64,
     pub retried: u64,
     pub bytes: u64,
@@ -556,11 +572,14 @@ fn clean_flags(flags: &[String]) -> Vec<String> {
 
 enum Outcome {
     Imported,
-    Duplicate,
+    /// There already; with the reason when the folder could not be noted at it.
+    Duplicate(Option<String>),
     /// No longer there.
     Gone,
     Failed(String),
     Infra(String),
+    /// The kernel failed on this import (500).
+    Server(String),
     Stop(String),
 }
 
@@ -651,22 +670,23 @@ impl Drop for Parts<'_> {
     }
 }
 
-fn import_one(imp: &dyn Importer, key: &str, mailbox: &str, folder: &str, m: &Fetched) -> Outcome {
+/// Where a message goes: the mailbox in `mail`, its account and the folder.
+#[derive(Clone, Copy)]
+struct Place<'a> {
+    mailbox: &'a str,
+    account: &'a str,
+    folder: &'a str,
+}
+
+fn import_one(imp: &dyn Importer, key: &str, to: Place, m: &Fetched) -> Outcome {
     match imp.upload(&m.raw, key) {
-        Ok(ticket) => import_ticket(imp, key, mailbox, folder, m, ticket),
+        Ok(ticket) => import_ticket(imp, key, to, m, ticket),
         Err(e) => upload_outcome(e),
     }
 }
 
-fn import_ticket(
-    imp: &dyn Importer,
-    key: &str,
-    mailbox: &str,
-    folder: &str,
-    m: &Fetched,
-    ticket: String,
-) -> Outcome {
-    let mut body = json!({"mailbox": mailbox, "ticket": ticket, "folder": folder, "flags": clean_flags(&m.flags)});
+fn import_ticket(imp: &dyn Importer, key: &str, to: Place, m: &Fetched, ticket: String) -> Outcome {
+    let mut body = json!({"mailbox": to.mailbox, "ticket": ticket, "folder": to.folder, "flags": clean_flags(&m.flags), "origin": ORIGIN});
     if let Some(r) = m.internal_date.as_deref().and_then(internaldate_rfc3339) {
         body["receivedAt"] = json!(r);
     }
@@ -688,11 +708,12 @@ fn import_ticket(
             if v.get("duplicateOf").is_some_and(|d| !d.is_null())
                 || v.get("duplicate").and_then(Value::as_bool) == Some(true)
             {
-                Outcome::Duplicate
+                Outcome::Duplicate(None)
             } else {
                 Outcome::Imported
             }
         }
+        Err(KernError::Infra(e)) if e.starts_with("Kern 500") => Outcome::Server(e),
         Err(KernError::Infra(e)) => Outcome::Infra(e),
         Err(KernError::Auth(e)) => Outcome::Stop(e),
         Err(KernError::Refused(id, params)) => {
@@ -701,7 +722,13 @@ fn import_ticket(
                 || (id == "integrity.not_unique"
                     && params.get("attribute").and_then(Value::as_str) == Some("contentHash"))
             {
-                Outcome::Duplicate
+                // the mail may have come from another folder; the same place again changes nothing.
+                // It is there in any case, so a failure here does not hold up the fetching
+                let noted = match params.get("existing").and_then(Value::as_str) {
+                    Some(there) => imp.add_source(there, to.account, to.folder),
+                    None => Ok(()),
+                };
+                Outcome::Duplicate(noted.err())
             } else if id == PAUSED {
                 Outcome::Infra(id)
             } else if matches!(
@@ -731,6 +758,7 @@ pub fn pass(
     imp: &dyn Importer,
     connection: &str,
     mailbox: &str,
+    account: &str,
     since: Option<&str>,
     st: &mut State,
     lim: &Limits,
@@ -930,6 +958,11 @@ pub fn pass(
                 if large {
                     sess.set_read_timeout(PATIENCE);
                 }
+                let to = Place {
+                    mailbox,
+                    account,
+                    folder: &name,
+                };
                 let mut parts = Parts::new(imp, stop);
                 let got = sess.uid_fetch_peek(uid, &mut |chunk| parts.take(chunk));
                 if large {
@@ -947,11 +980,13 @@ pub fn pass(
                     match got {
                         Ok(Some(m)) if m.streamed => match parts.finish() {
                             Ok(ticket) => {
-                                let o =
-                                    import_ticket(imp, &key, mailbox, &name, &m, ticket.clone());
+                                let o = import_ticket(imp, &key, to, &m, ticket.clone());
                                 // nobody uses it again: the next try reads and sends the message
                                 // anew. An import that still runs takes it first or fails.
-                                if matches!(o, Outcome::Infra(_) | Outcome::Stop(_)) {
+                                if matches!(
+                                    o,
+                                    Outcome::Infra(_) | Outcome::Server(_) | Outcome::Stop(_)
+                                ) {
                                     imp.release(&ticket);
                                 }
                                 o
@@ -960,7 +995,7 @@ pub fn pass(
                         },
                         Ok(Some(m)) => {
                             p.bytes += m.raw.len() as u64;
-                            import_one(imp, &key, mailbox, &name, &m)
+                            import_one(imp, &key, to, &m)
                         }
                         Ok(None) => Outcome::Gone,
                         Err(crate::imap::FetchError::Msg(e)) => Outcome::Failed(format!(
@@ -984,11 +1019,30 @@ pub fn pass(
                 };
                 drop(parts);
                 let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
+                let mut counted = false;
+                let outcome = match outcome {
+                    Outcome::Server(e) => {
+                        let n = fs.server_fails.entry(uid).or_default();
+                        *n += 1;
+                        if *n >= SERVER_TRIES {
+                            Outcome::Failed("kernel.failed".into())
+                        } else {
+                            counted = true;
+                            Outcome::Infra(e)
+                        }
+                    }
+                    o => o,
+                };
                 if !matches!(outcome, Outcome::Infra(_)) {
                     fs.line_fails.remove(&uid);
+                    fs.server_fails.remove(&uid);
                 }
+                if counted {
+                    let _ = save(st);
+                }
+                let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
                 match outcome {
-                    Outcome::Infra(e) => {
+                    Outcome::Infra(e) | Outcome::Server(e) => {
                         p.infra = Some(e);
                         st.cursor = Some(name);
                         return p;
@@ -998,14 +1052,22 @@ pub fn pass(
                         st.cursor = Some(name);
                         return p;
                     }
-                    Outcome::Imported | Outcome::Duplicate | Outcome::Gone => {
+                    Outcome::Imported | Outcome::Duplicate(_) | Outcome::Gone => {
                         fs.retry.remove(&uid);
                         match &outcome {
                             Outcome::Imported => {
                                 p.imported += 1;
                                 st.imported += 1;
                             }
-                            Outcome::Duplicate => p.duplicates += 1,
+                            Outcome::Duplicate(not_noted) => {
+                                p.duplicates += 1;
+                                if let Some(e) = not_noted {
+                                    p.not_noted += 1;
+                                    if p.not_noted == 1 {
+                                        log(format!("Fundort nicht vermerkt: {e}"));
+                                    }
+                                }
+                            }
                             Outcome::Gone => {
                                 p.skipped += 1;
                                 st.skipped += 1;
@@ -1303,7 +1365,16 @@ mod tests {
     struct FakeKern {
         bodies: std::cell::RefCell<Vec<Value>>,
         released: std::cell::RefCell<Vec<String>>,
+        sources: std::cell::RefCell<Vec<String>>,
+        /// `import` answers 500 to the message m1, `addSource` to every one
+        broken: bool,
     }
+
+    const MB: Place = Place {
+        mailbox: "mb",
+        account: "anna@firma.de",
+        folder: "INBOX",
+    };
 
     /// No parts: these kernels are asked with small messages only.
     macro_rules! no_parts {
@@ -1335,10 +1406,22 @@ mod tests {
         fn import(&self, body: &Value, _key: &str) -> Result<Value, KernError> {
             self.bodies.borrow_mut().push(body.clone());
             match body["ticket"].as_str() {
+                Some("up-m1") if self.broken => Err(KernError::Infra("Kern 500: internal".into())),
                 Some("up-m2") => Err(KernError::Refused("mail.bad_mime".into(), Value::Null)),
-                Some("up-m3") => Err(KernError::Refused("mail.duplicate".into(), Value::Null)),
+                Some("up-m3") => Err(KernError::Refused(
+                    "mail.duplicate".into(),
+                    json!({"existing": "m-old"}),
+                )),
                 _ => Ok(json!({"mail": "x"})),
             }
+        }
+        fn add_source(&self, mail: &str, account: &str, folder: &str) -> Result<(), String> {
+            let line = format!("{mail} {account} {folder}");
+            self.sources.borrow_mut().push(line);
+            if self.broken {
+                return Err("Kern 500: internal".into());
+            }
+            Ok(())
         }
         fn release(&self, ticket: &str) {
             self.released.borrow_mut().push(ticket.into());
@@ -1365,6 +1448,7 @@ mod tests {
             &k,
             "c1",
             "mb1",
+            "anna@firma.de",
             Some("2026-11-01T00:00:00Z"),
             &mut st,
             &lim,
@@ -1389,6 +1473,9 @@ mod tests {
         let b = k.bodies.borrow()[0].clone();
         assert_eq!(b["mailbox"], json!("mb1"));
         assert_eq!(b["folder"], json!("INBOX"));
+        assert_eq!(b["origin"], json!("imap"));
+        // the one there already gets the folder it was found in
+        assert_eq!(*k.sources.borrow(), ["m-old anna@firma.de INBOX"]);
         assert_eq!(b["receivedAt"], json!("2026-12-04T10:00:00+00:00"));
         assert_eq!(b["flags"], json!(["\\Seen"]));
         // nur lesende Befehle; Inhalte nur mit PEEK
@@ -1416,6 +1503,7 @@ mod tests {
             &k,
             "c1",
             "mb1",
+            "anna@firma.de",
             None,
             &mut st,
             &lim,
@@ -1436,6 +1524,7 @@ mod tests {
             &k,
             "c1",
             "mb1",
+            "anna@firma.de",
             None,
             &mut st,
             &lim,
@@ -1451,6 +1540,65 @@ mod tests {
             st.folders["INBOX"].retry[&2].next_at,
             1000 + 3600 + 4 * 3600
         );
+    }
+
+    #[test]
+    fn a_message_the_kernel_fails_on_does_not_block_the_mailbox() {
+        let (addr, _) = fake_imap();
+        let k = FakeKern {
+            broken: true,
+            ..Default::default()
+        };
+        let mut st = State {
+            version: 1,
+            ..Default::default()
+        };
+        let lim = Limits {
+            messages: 50,
+            bytes: 1 << 20,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(20),
+        };
+        for i in 1..=SERVER_TRIES {
+            let mut lines = Vec::new();
+            let mut saved = 0;
+            let mut sess = Session::connect(&addr, std::time::Duration::from_secs(5)).unwrap();
+            let p = pass(
+                &mut sess,
+                &k,
+                "c1",
+                "mb1",
+                "anna@firma.de",
+                None,
+                &mut st,
+                &lim,
+                1000,
+                &|| false,
+                &mut |s| {
+                    saved = s.folders["INBOX"]
+                        .server_fails
+                        .get(&1)
+                        .copied()
+                        .unwrap_or(0);
+                    Ok(())
+                },
+                &mut |l| lines.push(l),
+            );
+            sess.logout();
+            let inbox = &st.folders["INBOX"];
+            if i < SERVER_TRIES {
+                assert_eq!(p.infra.as_deref(), Some("Kern 500: internal"));
+                // the count outlives a restart
+                assert_eq!((inbox.server_fails[&1], saved), (i, i));
+                assert!(inbox.retry.is_empty());
+            } else {
+                assert!(p.complete && p.infra.is_none(), "{p:?}");
+                assert_eq!(inbox.retry[&1].error, "kernel.failed");
+                assert!(inbox.server_fails.is_empty());
+                // the others went on; a folder that could not be noted is said once and holds nothing up
+                assert_eq!((p.duplicates, p.not_noted, inbox.next), (1, 1, 4));
+                assert!(lines.iter().any(|l| l.contains("Fundort nicht vermerkt")));
+            }
+        }
     }
 
     #[test]
@@ -1472,6 +1620,7 @@ mod tests {
             &k,
             "c1",
             "mb1",
+            "anna@firma.de",
             None,
             &mut st,
             &lim,
@@ -1541,6 +1690,9 @@ mod tests {
             }
             self.small.import(body, key)
         }
+        fn add_source(&self, mail: &str, account: &str, folder: &str) -> Result<(), String> {
+            self.small.add_source(mail, account, folder)
+        }
         fn release(&self, ticket: &str) {
             self.small.release(ticket)
         }
@@ -1563,6 +1715,7 @@ mod tests {
             k,
             "c1",
             "mb1",
+            "anna@firma.de",
             None,
             st,
             &lim,
@@ -1701,6 +1854,7 @@ mod tests {
             &k,
             "c1",
             "mb1",
+            "anna@firma.de",
             None,
             &mut st,
             &lim,
@@ -1735,6 +1889,7 @@ mod tests {
                 &k,
                 "c1",
                 "mb1",
+                "anna@firma.de",
                 None,
                 &mut st,
                 &lim,
@@ -1768,6 +1923,9 @@ mod tests {
                 id => Err(KernError::Refused(id.into(), Value::Null)),
             }
         }
+        fn add_source(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            panic!("nothing to note")
+        }
         fn release(&self, _: &str) {}
     }
 
@@ -1779,12 +1937,13 @@ mod tests {
             internal_date: None,
             flags: vec![],
         };
-        let kind = |id| match import_one(&Answer(id), "k", "mb", "INBOX", &m) {
+        let kind = |id| match import_one(&Answer(id), "k", MB, &m) {
             Outcome::Imported => "imported",
-            Outcome::Duplicate => "duplicate",
+            Outcome::Duplicate(_) => "duplicate",
             Outcome::Gone => "gone",
             Outcome::Failed(_) => "failed",
             Outcome::Infra(_) => "infra",
+            Outcome::Server(_) => "server",
             Outcome::Stop(_) => "stop",
         };
         assert_eq!(kind(PAUSED), "infra");
@@ -1831,6 +1990,9 @@ mod tests {
                 _ => Ok(json!({"mail": "x"})),
             }
         }
+        fn add_source(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            panic!("nothing to note")
+        }
         fn release(&self, _: &str) {}
     }
 
@@ -1844,11 +2006,8 @@ mod tests {
         };
         // not there: it is stored now
         let k = UsedKey(Default::default(), None);
-        assert!(matches!(
-            import_one(&k, "k", "mb", "INBOX", &m),
-            Outcome::Imported
-        ));
-        let _ = import_one(&k, "k", "mb", "INBOX", &m);
+        assert!(matches!(import_one(&k, "k", MB, &m), Outcome::Imported));
+        let _ = import_one(&k, "k", MB, &m);
         let keys = k.0.borrow();
         assert_eq!(keys.len(), 4);
         // the same ticket gives the same key, and the key does not show the ticket
@@ -1856,8 +2015,8 @@ mod tests {
         // there already: mail says so
         let k = UsedKey(Default::default(), Some("mail.duplicate"));
         assert!(matches!(
-            import_one(&k, "k", "mb", "INBOX", &m),
-            Outcome::Duplicate
+            import_one(&k, "k", MB, &m),
+            Outcome::Duplicate(None)
         ));
     }
 

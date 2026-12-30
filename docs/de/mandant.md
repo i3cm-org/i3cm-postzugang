@@ -62,6 +62,10 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Umstieg der Drohne auf Fassung 0.7.0
+
+Die Drohne sagt `mail` jetzt, dass eine Mail über IMAP kam und in welchem weiteren Ordner sie eine schon vorhandene Mail gefunden hat. Früher geholte Mails behalten die Herkunft `import`. Sieht die Drohne eine solche Mail erneut an, etwa nach dem Verlust ihres Stands, vermerkt `mail` an ihr die Herkunft `imap`, einmal je Ordner. Aktualisieren Sie zuerst `mail` auf 0.22.5; mit einem älteren arbeitet die Drohne auch, derselbe Fundort kann dann aber doppelt vermerkt sein. Sonst ist nichts zu tun.
+
 ### Umstieg der Drohne auf Fassung 0.6.0
 
 Aktualisieren Sie zuerst `mail` auf 0.22.4 oder neuer, dann die Drohne. Mit einem älteren `mail` legt diese Drohne keine Entwürfe ab: Jede Ablage wird wiederholt und scheitert nach mehreren Versuchen. Abruf und Anmeldungen hängen nicht davon ab. Das Modul `postzugang` und das Wegmodul bleiben, wie sie sind.

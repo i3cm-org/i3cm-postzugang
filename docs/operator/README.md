@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.6.0) with its two tools, matching the module `postzugang` 0.12.3.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.7.0) with its two tools, matching the module `postzugang` 0.12.3.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 
@@ -216,7 +216,9 @@ For every confirmed entry without a mailbox the drone calls the operation `creat
 - If the creation fails, the error is in the log ("Postfach für …", mailbox for …). The drone retries after one hour. A restart of the drone retries immediately.
 - With a repeated sign-in the mailbox of the entry is kept.
 
-`mail` can refuse the operation with these codes: `mail.connection_unavailable`, `mail.connection_not_ready`, `mail.connection_mismatch`, `mail.mailbox_access`, `mail.connection_fixed`. Their meaning is in the documentation of the `mail` module. The drone treats all of them the same: log, new attempt after one hour.
+`mail` can refuse the operation with these codes: `mail.connection_unavailable`, `mail.connection_not_ready`, `mail.connection_mismatch`, `mail.mailbox_access`, `mail.connection_fixed`, from `mail` 0.22.5 on also `mail.connection_unplaced`. Their meaning is in the documentation of the `mail` module. The drone treats all of them the same: log, new attempt after one hour.
+
+`mail.connection_unplaced` means that the connection does not have exactly one room of its own: somebody placed it in a second room. Take it out of the room where it does not belong; the next attempt then creates the mailbox. The folder of tasks in which a connection lies while a task is open does not count.
 
 ### Read-only
 
@@ -229,9 +231,9 @@ When fetching, the drone talks to `work` only with these commands: `LIST`, `EXAM
 
 - **Folders.** All except non-selectable folders, trash, junk, drafts and outbox including subfolders. The drone recognises them by the special-use flags and by fixed names, German and English.
 - **From when.** `UID SEARCH` with `SINCE` from `importSince` of the connection. Only the date counts.
-- **Handover.** Per message one upload to the kernel, with an upload token of its own that the drone fetches and renews, then the operation `import` of `mail` with mailbox, folder, time of receipt and flags.
+- **Handover.** Per message one upload to the kernel, with an upload token of its own that the drone fetches and renews, then the operation `import` of `mail` with mailbox, folder, time of receipt, flags and the origin `imap`. Up to version 0.6.0 the drone gave no origin; the mails fetched until then keep `import`.
 - **Key.** The import carries an idempotency key made of connection, mailbox, folder, UIDVALIDITY and UID. A repetition creates no second object.
-- **Duplicates.** If `mail` rejects a message as a duplicate, it counts as done.
+- **Duplicates.** If `mail` rejects a message as a duplicate, it counts as done. The drone then has `mail` note at the mail there the folder it was found in (`addSource`), for example after the person has moved it. If that fails, the log says so once per slice ("Fundort nicht vermerkt", place not noted); the fetching goes on, and the drone does not repeat the note.
 - **Large messages.** A message over 16 MiB goes to the kernel in parts of 8 MiB while it is read, so the drone never holds it as a whole. The limit is the one of the kernel. `mail` stores such a message uncut; the cutting drone of `mail` has to run so that subject, texts and attachments appear.
 - **Large messages left out before.** Up to version 0.3.0 the drone left out messages over 16 MiB. After the update it looks them up once per folder and fetches them. For this it asks for the sizes of all messages since the chosen start, in the usual time slices; a large mailbox takes several. The log names their number. Messages between 10 and 16 MiB can be read once more and count as already present. Other folders of the connection wait while a folder catches up.
 - **Refused messages.** What `mail` or the kernel refuses is reported (`import/pz.import_refused`) and tried again after 1 hour, 4 hours, then daily. The log contains folder, UID and reason, no subject.
@@ -250,7 +252,7 @@ When fetching, the drone talks to `work` only with these commands: `LIST`, `EXAM
 ### Errors and retries
 
 - **New messages first.** Per folder new UIDs come first, then due retries. A permanently refused message does not hold up new ones.
-- **Refused message.** It stays in the progress and is retried at growing intervals: after 1 hour, after 4 hours, then daily. It is never given up automatically. The same holds if the mail server refuses a single message (`NO`/`BAD`, no content). If the line breaks three times while fetching the same message, it likewise counts as refused (`imap.line`). As long as one is open, the drone reports `importState = fehler` with `import/pz.import_refused`. The code is in the log once ("abgewiesen, später erneut", refused, again later). A retry uploads the message anew, with new keys.
+- **Refused message.** It stays in the progress and is retried at growing intervals: after 1 hour, after 4 hours, then daily. It is never given up automatically. The same holds if the mail server refuses a single message (`NO`/`BAD`, no content). If the line breaks three times while fetching the same message, it likewise counts as refused (`imap.line`). The same holds if the kernel answers the import of the same message with 500 three times (`kernel.failed`). As long as one is open, the drone reports `importState = fehler` with `import/pz.import_refused`. The code is in the log once ("abgewiesen, später erneut", refused, again later). A retry uploads the message anew, with new keys.
 - **Five identical errors in a row** with new messages end the pass: the cause is then not the message. The drone reports `importState = fehler`. The next attempt comes after 60 minutes.
 - **Missing rights, a missing mailbox or one that takes no mails** (`rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`, answer 401 or 403 of the kernel) likewise pause the fetching of the connection for 60 minutes.
 - **Network or kernel briefly gone** (timeout, answers 429 and 5xx, no room for uploads such as `upload.staging_full` or `ticket.too_many`, a paused mailbox (`dms.channel_paused`), IMAP errors): the slice ends, nothing is recorded. It continues after 5 minutes. The reported state does not change.

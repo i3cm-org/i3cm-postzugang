@@ -1,6 +1,6 @@
 # Postzugang für Betreiber
 
-Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.6.0) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.12.3.
+Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.7.0) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.12.3.
 
 ## Begriffe
 
@@ -262,7 +262,9 @@ Für jeden bestätigten Eintrag ohne Postfach ruft die Drohne bei `mail` die Ope
 - Scheitert das Anlegen, steht der Fehler im Log („Postfach für …“). Die Drohne versucht es nach einer Stunde erneut. Ein Neustart der Drohne versucht es sofort.
 - Bei einer erneuten Anmeldung bleibt das Postfach des Eintrags erhalten.
 
-`mail` kann die Operation mit diesen Kennungen ablehnen: `mail.connection_unavailable`, `mail.connection_not_ready`, `mail.connection_mismatch`, `mail.mailbox_access`, `mail.connection_fixed`. Ihre Bedeutung steht in der Dokumentation des Moduls `mail`. Die Drohne behandelt alle gleich: Log, neuer Versuch nach einer Stunde.
+`mail` kann die Operation mit diesen Kennungen ablehnen: `mail.connection_unavailable`, `mail.connection_not_ready`, `mail.connection_mismatch`, `mail.mailbox_access`, `mail.connection_fixed`, ab `mail` 0.22.5 auch `mail.connection_unplaced`. Ihre Bedeutung steht in der Dokumentation des Moduls `mail`. Die Drohne behandelt alle gleich: Log, neuer Versuch nach einer Stunde.
+
+`mail.connection_unplaced` heißt: Die Verbindung hat nicht genau einen eigenen Raum, jemand hat sie in einen zweiten Raum gelegt. Nehmen Sie sie aus dem Raum, in den sie nicht gehört; der nächste Versuch legt das Postfach dann an. Das Aufgabenfach, in dem eine Verbindung bei offener Aufgabe liegt, zählt nicht.
 
 ### Nur lesend
 
@@ -275,9 +277,9 @@ Die Drohne spricht `work` beim Holen nur mit diesen Befehlen an: `LIST`, `EXAMIN
 
 - **Ordner.** Alle außer nicht wählbaren Ordnern, Papierkorb, Junk, Entwürfen und Postausgang samt Unterordnern. Die Drohne erkennt sie an den Special-Use-Flags und an festen Namen, deutsch und englisch.
 - **Ab wann.** `UID SEARCH` mit `SINCE` aus `importSince` der Verbindung. Es zählt nur das Datum.
-- **Übergabe.** Je Nachricht ein Upload an den Kern, mit einem eigenen Upload-Token, das die Drohne holt und erneuert, dann die Operation `import` von `mail` mit Postfach, Ordner, Eingangszeit und Markierungen.
+- **Übergabe.** Je Nachricht ein Upload an den Kern, mit einem eigenen Upload-Token, das die Drohne holt und erneuert, dann die Operation `import` von `mail` mit Postfach, Ordner, Eingangszeit, Markierungen und der Herkunft `imap`. Bis Fassung 0.6.0 gab die Drohne keine Herkunft an; die bis dahin geholten Mails behalten `import`.
 - **Schlüssel.** Der Import trägt einen Idempotenzschlüssel aus Verbindung, Postfach, Ordner, UIDVALIDITY und UID. Eine Wiederholung erzeugt kein zweites Objekt.
-- **Dubletten.** Weist `mail` eine Nachricht als Dublette ab, gilt sie als erledigt.
+- **Dubletten.** Weist `mail` eine Nachricht als Dublette ab, gilt sie als erledigt. Die Drohne lässt `mail` dann an der vorhandenen Mail den Ordner vermerken, in dem sie lag (`addSource`), etwa wenn die Person sie verschoben hat. Scheitert das, steht es einmal je Scheibe im Log („Fundort nicht vermerkt“); das Holen geht weiter, und die Drohne wiederholt den Vermerk nicht.
 - **Große Nachrichten.** Eine Nachricht über 16 MiB geht beim Lesen in Teilen von 8 MiB an den Kern; die Drohne hält sie nie ganz im Speicher. Es gilt die Grenze des Kerns. `mail` speichert eine solche Nachricht ungeschnitten; damit Betreff, Texte und Anlagen erscheinen, muss die Schneide-Drohne von `mail` laufen.
 - **Früher ausgelassene große Nachrichten.** Bis Fassung 0.3.0 ließ die Drohne Nachrichten über 16 MiB aus. Nach dem Update sucht sie diese je Ordner einmal heraus und holt sie. Dafür fragt sie die Größen aller Nachrichten seit dem gewählten Beginn ab, in den üblichen Zeitscheiben; bei einem großen Postfach sind es mehrere. Das Log nennt ihre Zahl. Nachrichten zwischen 10 und 16 MiB können dabei noch einmal gelesen werden und zählen als schon vorhanden. Andere Ordner der Verbindung warten, solange ein Ordner nachholt.
 - **Abgewiesene Nachrichten.** Was `mail` oder der Kern abweist, wird gemeldet (`import/pz.import_refused`) und nach 1 Stunde, 4 Stunden, dann täglich erneut versucht. Im Log stehen Ordner, UID und Grund, kein Betreff.
@@ -296,7 +298,7 @@ Die Drohne spricht `work` beim Holen nur mit diesen Befehlen an: `LIST`, `EXAMIN
 ### Fehler und Wiederholungen
 
 - **Neue Nachrichten zuerst.** Je Ordner kommen zuerst neue UIDs, dann fällige Wiederholungen. Eine dauerhaft abgewiesene Nachricht hält neue nicht auf.
-- **Abgewiesene Nachricht.** Sie bleibt im Stand und wird mit wachsendem Abstand erneut versucht: nach 1 Stunde, nach 4 Stunden, danach täglich. Sie wird nie von selbst aufgegeben. Lehnt der Mailserver eine einzelne Nachricht ab (`NO`/`BAD`, kein Inhalt), gilt dasselbe. Bricht die Leitung dreimal beim Holen derselben Nachricht ab, gilt sie ebenso als abgewiesen (`imap.line`). Solange eine offen ist, meldet die Drohne `importState = fehler` mit `import/pz.import_refused`. Die Kennung steht einmal im Log („abgewiesen, später erneut“). Eine Wiederholung lädt die Nachricht neu hoch, mit neuen Schlüsseln.
+- **Abgewiesene Nachricht.** Sie bleibt im Stand und wird mit wachsendem Abstand erneut versucht: nach 1 Stunde, nach 4 Stunden, danach täglich. Sie wird nie von selbst aufgegeben. Lehnt der Mailserver eine einzelne Nachricht ab (`NO`/`BAD`, kein Inhalt), gilt dasselbe. Bricht die Leitung dreimal beim Holen derselben Nachricht ab, gilt sie ebenso als abgewiesen (`imap.line`). Dasselbe gilt, wenn der Kern den Import derselben Nachricht dreimal mit 500 beantwortet (`kernel.failed`). Solange eine offen ist, meldet die Drohne `importState = fehler` mit `import/pz.import_refused`. Die Kennung steht einmal im Log („abgewiesen, später erneut“). Eine Wiederholung lädt die Nachricht neu hoch, mit neuen Schlüsseln.
 - **Fünf gleiche Fehler in Folge** bei neuen Nachrichten beenden den Durchgang: Die Ursache ist dann nicht die Nachricht. Die Drohne meldet `importState = fehler`. Der nächste Versuch kommt nach 60 Minuten.
 - **Fehlende Rechte, ein fehlendes Postfach oder eines, das keine Mails annimmt** (`rights.denied`, `object.not_found`, `mail.not_importer`, `mail.not_a_mailbox`, `mail.cannot_freeze`, `dms.channel_retired`, Antwort 401 oder 403 des Kerns) halten das Holen der Verbindung ebenso für 60 Minuten an.
 - **Netz oder Kern kurz weg** (Zeitüberschreitung, Antworten 429 und 5xx, kein Platz für Uploads wie `upload.staging_full` oder `ticket.too_many`, ein pausiertes Postfach (`dms.channel_paused`), Fehler von IMAP): Die Scheibe endet, nichts wird gebucht. Nach 5 Minuten geht es weiter. Der gemeldete Zustand ändert sich nicht.
