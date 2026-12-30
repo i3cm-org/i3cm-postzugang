@@ -419,12 +419,14 @@ From version 0.6.0 depositing needs `mail` 0.22.4 or later: before it writes, th
 | `kernel/pz.bad_eml`, `pz.fingerprint_mismatch`, `pz.bad_deposit_id`, `pz.deposit_id_not_in_message`, `pz.bad_target`, `pz.bad_flags` | final | The order is not consistent in itself. The drone writes only exactly the confirmed bytes. |
 | `target/pz.no_uidvalidity`, `target/mail.folder_mismatch` | final | The target folder is missing or is no longer the same. |
 | `server/pz.list`, `pz.examine`, `pz.search`, `pz.over_quota`, `pz.unavailable` | later | The mailbox did not answer as expected or is full. |
-| `server/pz.too_big`, `pz.append_refused` | final | The mailbox refused the message. |
-| `server/pz.unverifiable`, `target/mail.folder_mismatch` after writing | unclear | The mailbox took the message, but the drone does not find it in the folder, or the folder is no longer the same. |
+| `server/pz.too_big` | final | The message is too large for the mailbox. |
+| `server/pz.append_refused` | final or later | The mailbox refused the message. Later, when it refused only after it had taken the message: the next attempt searches. |
+| `server/pz.unverifiable` | later | The mailbox took the message, but the drone does not find it yet. The next attempt searches. |
+| `target/mail.folder_mismatch` after writing | unclear | The mailbox took the message, but the folder is no longer the same. |
 | `server/pz.begun_not_found` | unclear | An earlier attempt began and was not reported, and the draft is not in the folder. |
 | `kernel/pz.begin_refused` | later | `mail` did not note the beginning, so nothing was written. If it stays, `mail` is older than 0.22.4: update `mail`. |
 | `kernel/pz.begin_lost`, `pz.lock_too_old`, `pz.begun_elsewhere` | later | No answer from `mail`, too little time left, or another attempt has begun. This attempt wrote nothing. |
-| `network/pz.append_io` | later or unclear | The connection broke while writing. The drone signs in again and searches: if the draft is there, it counts as deposited, otherwise the result is unclear. If the mailbox cannot be reached, the next attempt searches. |
+| `network/pz.append_io` | later | The connection broke while writing. The drone signs in again and searches: if the draft is there, it counts as deposited, otherwise the next attempt searches once more. |
 | `config/pz.no_credentials`, `pz.bad_credential_ref`, `pz.credential_mismatch`, `pz.tls_not_built`, `network/pz.connect` | later | The mailbox in `mail` does not use an access through Postzugang. The drone treats it as a test access and never deposits. Not intended in operation. |
 
 Only in the older mode `PZ_MODE=lan`, which does not belong in operation, do `config/pz.access_not_supported`, `config/pz.davmail_deposit_disabled` and `auth/pz.not_connected` appear.

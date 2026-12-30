@@ -172,7 +172,7 @@ The drone deposits a draft only if all of these points hold:
 - The confirmation is at most 7 days old.
 - There has been no new sign-in since the confirmation. After a new sign-in you confirm open deposits again.
 
-While a new sign-in runs, deposits are not possible. This also holds if the sign-in was only started. Deposits whose turn comes during this time fail for good. The same holds in the first minutes after the first connecting, while `mail` has not yet created the mailbox.
+While a new sign-in runs, deposits are not possible. This also holds if the sign-in was only started. Deposits whose turn comes during this time fail for good; if an earlier attempt had already begun, the deposit ends as unclear, and you look into the mailbox. The same holds in the first minutes after the first connecting, while `mail` has not yet created the mailbox.
 
 After a restart of the drone or its tool the first deposit can wait a few minutes. i3cm retries by itself. If another person is signing in at that moment, a deposit can also wait briefly.
 

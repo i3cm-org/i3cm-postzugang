@@ -156,7 +156,7 @@ Die Drohne legt einen Entwurf nur ab, wenn alle diese Punkte gelten:
 - Die Bestätigung ist höchstens 7 Tage alt.
 - Seit der Bestätigung gab es keine neue Anmeldung. Nach einer neuen Anmeldung bestätigen Sie offene Ablagen erneut.
 
-Solange eine neue Anmeldung läuft, sind Ablagen nicht möglich. Das gilt auch, wenn die Anmeldung nur begonnen wurde. Ablagen, die in dieser Zeit an der Reihe sind, scheitern endgültig. Dasselbe gilt in den ersten Minuten nach dem ersten Verbinden, solange `mail` das Postfach noch nicht angelegt hat.
+Solange eine neue Anmeldung läuft, sind Ablagen nicht möglich. Das gilt auch, wenn die Anmeldung nur begonnen wurde. Ablagen, die in dieser Zeit an der Reihe sind, scheitern endgültig; hatte ein früherer Versuch schon begonnen, endet die Ablage als unklar, und Sie sehen im Postfach nach. Dasselbe gilt in den ersten Minuten nach dem ersten Verbinden, solange `mail` das Postfach noch nicht angelegt hat.
 
 Nach einem Neustart der Drohne oder ihres Werkzeugs kann die erste Ablage einige Minuten warten. i3cm versucht es von selbst erneut. Meldet sich eine andere Person gerade an, kann eine Ablage ebenfalls kurz warten.
 

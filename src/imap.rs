@@ -11,8 +11,11 @@ use std::time::Duration;
 pub enum AppendError {
     /// Die Leitung brach ab, bevor die Nachricht hinausging: Es liegt nichts da.
     NotSent,
-    /// Der Server hat abgelehnt; der Text ist seine Antwort (`NO …`, `BAD …`).
+    /// Der Server wollte die Nachricht nicht annehmen, sie ging nicht hinaus; der Text ist seine
+    /// Antwort (`NO …`, `BAD …`).
     Refused(String),
+    /// Der Server hat nach der Nachricht abgelehnt. Er kann sie trotzdem angelegt haben.
+    RefusedAfter(String),
     /// Die Nachricht war unterwegs, die Antwort fehlt: offen, ob sie daliegt.
     Open,
 }
@@ -269,7 +272,7 @@ impl Session {
             let l = self.line().map_err(|_| AppendError::Open)?;
             if let Some(rest) = l.strip_prefix(&format!("{tag} ")) {
                 if !rest.starts_with("OK") {
-                    return Err(AppendError::Refused(rest.chars().take(200).collect()));
+                    return Err(AppendError::RefusedAfter(rest.chars().take(200).collect()));
                 }
                 if let Some(i) = rest.find("[APPENDUID ") {
                     let mut it = rest[i + 11..].split([' ', ']']);

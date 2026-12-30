@@ -683,14 +683,14 @@ fn work(
             sess.logout();
             return retry("kernel", "pz.begun_elsewhere");
         }
-        Ok(_) => {}
+        Ok(a) if a.is_object() => {}
         // abgelehnt oder unbekannt (Mail vor 0.22.4): es ist kein Beginn vermerkt
         Err(e) if e.starts_with("Kern 4") => {
             sess.logout();
             return retry("kernel", "pz.begin_refused");
         }
-        // Antwort verloren: der Beginn ist vielleicht vermerkt, geschrieben ist nichts
-        Err(_) => {
+        // Antwort verloren oder unlesbar: der Beginn ist vielleicht vermerkt, geschrieben ist nichts
+        _ => {
             sess.logout();
             return unwritten("kernel", "pz.begin_lost");
         }
@@ -704,6 +704,24 @@ fn work(
         uid: Some(uid),
         uid_validity: v,
     };
+    // Ablehnung, nach der sicher nichts daliegt; `None`: die Antwort sagt es nicht
+    let refused = |why: &str| {
+        if why.contains("[TOOBIG]") || why.contains("[LIMIT]") {
+            Some(fail("server", "pz.too_big"))
+        } else if why.contains("[OVERQUOTA]") {
+            Some(unwritten("server", "pz.over_quota"))
+        } else {
+            None
+        }
+    };
+    // Nachgesehen: da, anderer Ordner oder (noch) nicht da. Der Server kann die Nachricht noch
+    // anlegen, deshalb endet „nicht da“ nicht hier: `begun` bleibt stehen, der nächste Versuch sucht.
+    let looked = |r: Result<(u64, Option<u64>), String>, c: &str, code: &str| match r {
+        Ok((x, _)) if x != v => unclear("target", "mail.folder_mismatch", Some(x)),
+        Ok((_, Some(uid))) => deposited(uid),
+        _ => retry(c, code),
+    };
+    sess.set_read_timeout(APPEND_PATIENCE);
     match sess.append(&folder, &flags, &eml) {
         Ok(Some((vv, uid))) if vv == v => {
             sess.logout();
@@ -715,37 +733,31 @@ fn work(
             unclear("target", "mail.folder_mismatch", Some(vv))
         }
         Ok(None) => {
-            // ohne APPENDUID: nachsehen
-            let _ = sess.examine_uidvalidity(&folder);
-            let hit = find(&mut sess, &deposit_id);
+            let r = look(&mut sess, &folder, &deposit_id);
             sess.logout();
-            match hit {
-                Ok(Some(uid)) => deposited(uid),
-                _ => unclear("server", "pz.unverifiable", None),
-            }
+            looked(r, "server", "pz.unverifiable")
         }
         Err(imap::AppendError::NotSent) => unwritten("network", "pz.append_io"),
+        // die Nachricht ging nicht hinaus
         Err(imap::AppendError::Refused(why)) => {
-            // ein Zwischenserver kann ablehnen und die Nachricht doch angelegt haben
-            let _ = sess.examine_uidvalidity(&folder);
-            let hit = find(&mut sess, &deposit_id);
             sess.logout();
-            match hit {
-                Ok(Some(uid)) => deposited(uid),
-                // nicht nachgesehen: der Beginn bleibt stehen
-                Err(_) => retry("server", "pz.search"),
-                Ok(None) if why.contains("[TOOBIG]") || why.contains("[LIMIT]") => {
-                    fail("server", "pz.too_big")
-                }
-                Ok(None) if why.contains("[OVERQUOTA]") => unwritten("server", "pz.over_quota"),
-                Ok(None)
-                    if why.contains("[UNAVAILABLE]")
-                        || why.contains("[INUSE]")
-                        || why.contains("[SERVERBUG]") =>
+            refused(&why).unwrap_or_else(|| {
+                if ["[UNAVAILABLE]", "[INUSE]", "[SERVERBUG]"]
+                    .iter()
+                    .any(|x| why.contains(x))
                 {
                     unwritten("server", "pz.unavailable")
+                } else {
+                    fail("server", "pz.append_refused")
                 }
-                Ok(None) => fail("server", "pz.append_refused"),
+            })
+        }
+        Err(imap::AppendError::RefusedAfter(why)) => {
+            let r = look(&mut sess, &folder, &deposit_id);
+            sess.logout();
+            match (r, refused(&why)) {
+                (Ok((x, None)), Some(o)) if x == v => o,
+                (r, _) => looked(r, "server", "pz.append_refused"),
             }
         }
         Err(imap::AppendError::Open) => {
@@ -757,17 +769,24 @@ fn work(
                 return retry("network", "pz.append_io");
             };
             let mut sess = again.sess;
-            let seen = sess.examine_uidvalidity(&folder);
-            let hit = find(&mut sess, &deposit_id);
+            let r = look(&mut sess, &folder, &deposit_id);
             sess.logout();
-            match (seen, hit) {
-                (Ok(x), Ok(Some(uid))) if x == v => deposited(uid),
-                (Ok(x), Ok(_)) if x != v => unclear("target", "mail.folder_mismatch", Some(x)),
-                (Ok(_), Ok(_)) => unclear("network", "pz.append_io", None),
-                _ => retry("network", "pz.append_io"),
-            }
+            looked(r, "network", "pz.append_io")
         }
     }
+}
+
+/// So lange wartet die Drohne auf die Antwort zum APPEND. DavMail antwortet erst, wenn Microsoft
+/// die Nachricht angelegt hat; zusammen mit der halben Sperrzeit davor bleibt das unter ihrer Frist.
+const APPEND_PATIENCE: Duration = Duration::from_secs(180);
+
+/// Öffnet den Ordner neu und sucht den Entwurf: seine UIDVALIDITY und die UID, falls er daliegt.
+fn look(
+    sess: &mut imap::Session,
+    folder: &str,
+    deposit_id: &str,
+) -> Result<(u64, Option<u64>), String> {
+    Ok((sess.examine_uidvalidity(folder)?, find(sess, deposit_id)?))
 }
 
 /// Der Entwurf mit dieser Ablage-Kennung im geöffneten Ordner; bei mehreren der erste.
@@ -831,9 +850,15 @@ fn report(k: &Kern, id: &str, lock: &str, o: &Outcome) -> Result<Value, String> 
         }
         Outcome::Skip(_) => return Ok(Value::Null),
     };
-    // Kommt keine Antwort, gleich noch einmal: Mail nimmt eine Meldung nur einmal an.
+    // Kommt keine Antwort, ein Ergebnis gleich noch einmal melden: Danach ist der Auftrag zu Ende,
+    // eine zweite Meldung lehnt Mail ab. `retry` nicht: Mail könnte es als weiteren Versuch zählen.
+    let again = if matches!(o, Outcome::Retry { .. }) {
+        0
+    } else {
+        2
+    };
     let mut r = k.op("deposited", p.clone(), Some(lock));
-    for _ in 0..2 {
+    for _ in 0..again {
         match &r {
             Err(e) if !e.starts_with("Kern 4") => {
                 std::thread::sleep(REPORT_AGAIN);
@@ -983,6 +1008,12 @@ mod tests {
         OtherFolder,
         NoUid,
         Refused(&'static str),
+        /// refused before the message is taken
+        RefusedBefore(&'static str),
+        /// refused, and the line is closed at once (DavMail)
+        RefusedAndClosed,
+        /// accepted without a UID, and the message is not to be found
+        Lost,
         /// refused, but the message lies there
         RefusedButThere,
         /// the line breaks before the message is taken
@@ -1039,6 +1070,10 @@ mod tests {
                         if how == Append::BreakBefore {
                             break;
                         }
+                        if let Append::RefusedBefore(a) = how {
+                            w.write_all(format!("{tag} {a}\r\n").as_bytes()).unwrap();
+                            continue;
+                        }
                         let n: usize = cmd
                             .rsplit_once('{')
                             .unwrap()
@@ -1049,15 +1084,22 @@ mod tests {
                         w.write_all(b"+ go\r\n").unwrap();
                         let mut msg = vec![0; n + 2];
                         r.read_exact(&mut msg).unwrap();
-                        if !matches!(how, Append::Refused(_) | Append::BreakAfter(false)) {
+                        if !matches!(
+                            how,
+                            Append::Refused(_) | Append::Lost | Append::BreakAfter(false)
+                        ) {
                             *have.lock().unwrap() += 1;
                         }
                         let answer = match how {
                             Append::Uid => "OK [APPENDUID 7 5] done",
                             Append::OtherFolder => "OK [APPENDUID 8 1] done",
-                            Append::NoUid => "OK done",
+                            Append::NoUid | Append::Lost => "OK done",
                             Append::Refused(a) => a,
                             Append::RefusedButThere => "NO timeout",
+                            Append::RefusedAndClosed => {
+                                let _ = w.write_all(format!("{tag} BAD broken\r\n").as_bytes());
+                                break;
+                            }
                             _ => break,
                         };
                         w.write_all(format!("{tag} {answer}\r\n").as_bytes())
@@ -1107,7 +1149,7 @@ mod tests {
         let calls: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>> = Default::default();
         let seen = calls.clone();
         std::thread::spawn(move || {
-            let mut lost = lost;
+            let (mut lost, mut begun) = (lost, begun);
             for mut r in server.incoming_requests() {
                 let path = r.url().to_string();
                 let mut body = String::new();
@@ -1132,7 +1174,10 @@ mod tests {
                         }
                         (200, j)
                     }
-                    "beginDeposit" => begin.clone(),
+                    "beginDeposit" => {
+                        begun = begun || begin.0 == 200;
+                        begin.clone()
+                    }
                     "deposited" if lost > 0 => {
                         lost -= 1;
                         (502, json!({}))
@@ -1237,16 +1282,41 @@ mod tests {
             ),
             (
                 Append::Refused("NO no"),
+                "retry",
+                Some("pz.append_refused"),
+                Value::Null,
+            ),
+            (
+                Append::Refused("NO [UNAVAILABLE] x"),
+                "retry",
+                Some("pz.append_refused"),
+                Value::Null,
+            ),
+            (
+                Append::RefusedBefore("NO no"),
                 "failed",
                 Some("pz.append_refused"),
                 Value::Null,
             ),
+            (
+                Append::RefusedBefore("NO [UNAVAILABLE] x"),
+                "retry",
+                Some("pz.unavailable"),
+                no.clone(),
+            ),
+            (
+                Append::RefusedAndClosed,
+                "retry",
+                Some("pz.append_refused"),
+                Value::Null,
+            ),
             (Append::RefusedButThere, "deposited", None, Value::Null),
+            (Append::Lost, "retry", Some("pz.unverifiable"), Value::Null),
             (Append::BreakBefore, "retry", Some("pz.append_io"), no),
             (Append::BreakAfter(true), "deposited", None, Value::Null),
             (
                 Append::BreakAfter(false),
-                "unclear",
+                "retry",
                 Some("pz.append_io"),
                 Value::Null,
             ),
@@ -1274,5 +1344,84 @@ mod tests {
         let n = |x: &str| calls.lock().unwrap().iter().filter(|c| c.0 == x).count();
         assert_eq!((n("deposited"), n("beginDeposit")), (3, 1));
         assert_eq!(*m.appends.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn a_failure_of_a_begun_order_is_unclear_and_a_retry_keeps_the_beginning() {
+        let dead = |begun: bool, refusal: fn() -> Refusal| {
+            struct No(fn() -> Refusal);
+            impl Opener for No {
+                fn open(&self, _: &Value, _: Option<&Value>) -> Result<Opened<'_>, Refusal> {
+                    Err(self.0())
+                }
+            }
+            let (k, calls) = kernel(begun, ok(), 0);
+            deposits(&No(refusal), &k, &mut Vec::new());
+            let c = calls.lock().unwrap().last().unwrap().1.clone();
+            c
+        };
+        let fail = || Refusal::Fail("target".into(), "pz.x".into());
+        let later = || Refusal::Retry("network".into(), "pz.x".into());
+        assert_eq!(dead(false, fail)["status"], json!("failed"));
+        assert_eq!(dead(true, fail)["status"], json!("unclear"));
+        let r = dead(true, later);
+        assert_eq!(
+            (&r["status"], &r["written"]),
+            (&json!("retry"), &Value::Null)
+        );
+    }
+
+    #[test]
+    fn an_old_lock_writes_nothing() {
+        let m = mailbox(0, Append::Uid);
+        let (k, calls) = kernel(false, ok(), 0);
+        let o = FakeOpener(m.addr.clone(), Default::default());
+        assert!(matches!(
+            run_job(&o, &k, "d1", "lk_1", Instant::now()),
+            Outcome::Skip(_)
+        ));
+        assert!(calls.lock().unwrap().iter().all(|c| c.0 != "beginDeposit"));
+        assert_eq!(*m.appends.lock().unwrap(), 0);
+    }
+
+    #[test]
+    fn a_lost_retry_is_not_told_twice() {
+        let m = mailbox(0, Append::BreakAndGone);
+        let (k, calls) = kernel(false, ok(), 1);
+        let o = FakeOpener(m.addr.clone(), Default::default());
+        deposits(&o, &k, &mut Vec::new());
+        let calls = calls.lock().unwrap();
+        assert_eq!(calls.iter().filter(|c| c.0 == "deposited").count(), 1);
+    }
+
+    #[test]
+    fn marks_of_a_beginning() {
+        for (job, begun) in [
+            (json!({}), false),
+            (json!({"begun": null}), false),
+            (json!({"begun": false}), false),
+            (json!({"begun": true}), true),
+            (json!({"begun": {"at": "2026-12-30T14:00:00Z"}}), true),
+        ] {
+            assert_eq!(has_begun(&job), begun, "{job}");
+        }
+    }
+
+    /// The case this is made for: the report gets lost, the person sends the draft, and the drone
+    /// takes the order again. This kernel keeps the beginning itself.
+    #[test]
+    fn a_draft_sent_meanwhile_is_not_written_again() {
+        let m = mailbox(0, Append::Uid);
+        // all three reports of the first round get lost
+        let (k, calls) = kernel(false, ok(), 3);
+        let o = FakeOpener(m.addr.clone(), Default::default());
+        deposits(&o, &k, &mut Vec::new());
+        assert_eq!(*m.there.lock().unwrap(), 1);
+        *m.there.lock().unwrap() = 0;
+        deposits(&o, &k, &mut Vec::new());
+        assert_eq!(*m.appends.lock().unwrap(), 1);
+        let last = calls.lock().unwrap().last().unwrap().1.clone();
+        assert_eq!(last["status"], json!("unclear"));
+        assert_eq!(last["error"]["code"], json!("pz.begun_not_found"));
     }
 }

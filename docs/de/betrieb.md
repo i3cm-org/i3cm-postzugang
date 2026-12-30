@@ -465,12 +465,14 @@ Ab Fassung 0.6.0 braucht die Ablage `mail` 0.22.4 oder neuer: Vor dem Schreiben 
 | `kernel/pz.bad_eml`, `pz.fingerprint_mismatch`, `pz.bad_deposit_id`, `pz.deposit_id_not_in_message`, `pz.bad_target`, `pz.bad_flags` | endgültig | Der Auftrag ist in sich nicht stimmig. Die Drohne schreibt nur genau die bestätigten Bytes. |
 | `target/pz.no_uidvalidity`, `target/mail.folder_mismatch` | endgültig | Der Zielordner fehlt oder ist nicht mehr derselbe. |
 | `server/pz.list`, `pz.examine`, `pz.search`, `pz.over_quota`, `pz.unavailable` | später | Das Postfach antwortete nicht wie erwartet oder ist voll. |
-| `server/pz.too_big`, `pz.append_refused` | endgültig | Das Postfach lehnte die Nachricht ab. |
-| `server/pz.unverifiable`, `target/mail.folder_mismatch` nach dem Schreiben | unklar | Das Postfach nahm die Nachricht an, aber die Drohne findet sie nicht im Ordner, oder der Ordner ist nicht mehr derselbe. |
+| `server/pz.too_big` | endgültig | Die Nachricht ist zu groß für das Postfach. |
+| `server/pz.append_refused` | endgültig oder später | Das Postfach lehnte die Nachricht ab. Später, wenn es sie erst nach der Übergabe ablehnte: Der nächste Versuch sucht. |
+| `server/pz.unverifiable` | später | Das Postfach nahm die Nachricht an, aber die Drohne findet sie noch nicht. Der nächste Versuch sucht. |
+| `target/mail.folder_mismatch` nach dem Schreiben | unklar | Das Postfach nahm die Nachricht an, aber der Ordner ist nicht mehr derselbe. |
 | `server/pz.begun_not_found` | unklar | Ein früherer Versuch begann und wurde nicht gemeldet, und der Entwurf liegt nicht im Ordner. |
 | `kernel/pz.begin_refused` | später | `mail` vermerkte den Beginn nicht, deshalb wurde nichts geschrieben. Bleibt es dabei, ist `mail` älter als 0.22.4: Aktualisieren Sie `mail`. |
 | `kernel/pz.begin_lost`, `pz.lock_too_old`, `pz.begun_elsewhere` | später | Keine Antwort von `mail`, zu wenig Zeit übrig, oder ein anderer Versuch hat begonnen. Dieser Versuch schrieb nichts. |
-| `network/pz.append_io` | später oder unklar | Die Verbindung brach beim Schreiben ab. Die Drohne meldet sich neu an und sucht: Liegt der Entwurf da, gilt er als abgelegt, sonst ist das Ergebnis unklar. Ist das Postfach nicht erreichbar, sucht der nächste Versuch. |
+| `network/pz.append_io` | später | Die Verbindung brach beim Schreiben ab. Die Drohne meldet sich neu an und sucht: Liegt der Entwurf da, gilt er als abgelegt, sonst sucht der nächste Versuch noch einmal. |
 | `config/pz.no_credentials`, `pz.bad_credential_ref`, `pz.credential_mismatch`, `pz.tls_not_built`, `network/pz.connect` | später | Das Postfach in `mail` verwendet keinen Zugang über Postzugang. Die Drohne behandelt es als Testzugang und legt nie ab. Im Betrieb nicht vorgesehen. |
 
 Nur in der älteren Betriebsart `PZ_MODE=lan`, die nicht in den Betrieb gehört, erscheinen `config/pz.access_not_supported`, `config/pz.davmail_deposit_disabled` und `auth/pz.not_connected`.

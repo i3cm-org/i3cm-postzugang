@@ -45,7 +45,7 @@ flowchart LR
 
 **Fetching.** In every cycle the drone spends a slice of at most 30 seconds on fetching. It injects the tokens into `work`, reads the folders over IMAP (without trash, junk, drafts and outbox) and hands every new message to `mail` with an idempotency key made of connection, mailbox, folder, UIDVALIDITY and UID. It never sets, moves or deletes anything in the mailbox. Its progress per connection lies next to the store.
 
-**Depositing.** `mail` hands the drone deposit orders that were confirmed there, by a person or an agent that may write the draft. The drone checks the connection, the confirmation and the target mailbox, writes exactly the confirmed bytes as a draft and reports `deposited`, `retry` or `failed` with a class and a code.
+**Depositing.** `mail` hands the drone deposit orders that were confirmed there, by a person or an agent that may write the draft. The drone checks the connection, the confirmation and the target mailbox, writes exactly the confirmed bytes as a draft and reports `deposited`, `retry`, `failed` or `unclear`, the last three with a class and a code. `unclear` means that the draft may have been written; the drone never writes it a second time.
 
 **Disconnecting and removing.** The drone deletes the tokens from its store and from `work`. Removing deletes the connection as well. Neither revokes the consent at Microsoft; people do that themselves.
 

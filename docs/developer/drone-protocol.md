@@ -347,9 +347,11 @@ and reports `POST /v1/modules/mail/ops/draftsFolderFound {"mailbox", "name", "ui
 6. While at least half of the lock's time is left, `mail:beginDeposit {"id"}` with `I3cm-Lock`. Without
    a successful answer, or with `repeated: true`, the drone writes nothing.
 7. The drone appends the message with the target's flags. Without `APPENDUID`, or when the server
-   refuses, it searches for the header again. When the connection breaks after the message went out,
-   it signs in anew and searches.
-8. `mail:deposited` with `I3cm-Lock`, up to three times while no answer comes, then
+   refuses after it took the message, it searches for the header again. When the connection breaks
+   after the message went out, it signs in anew and searches. If the message is not there, the drone
+   reports `retry` without `written`: the server may still be creating it, and the next attempt only
+   searches.
+8. `mail:deposited` with `I3cm-Lock`, a final status up to three times while no answer comes, then
    `DELETE /v1/locks/{lock}`.
 
 Report format:
@@ -370,8 +372,8 @@ Report format:
 | `unclear` | `folder`, `error {class, code}`, `uidValidity` (as with `failed`) | The draft may have been written. No further attempt; a person decides. |
 
 Classes: `pending`, `drone`, `auth`, `network`, `kernel`, `server`, `target`, `config`. If the
-order is unreadable or the lock too old before the append, the drone reports nothing; the order
-stays queued. The codes per class are listed in the
+order is unreadable or the lock too old before `beginDeposit`, the drone reports nothing; the order
+stays queued. If the lock is too old after it, the drone reports `retry` with `written: false`. The codes per class are listed in the
 [operator guide](../operator/README.md#deposit-report-to-the-mail-module).
 
 A target with another `access` is a test access over plain IMAP: the server must be listed in
