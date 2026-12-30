@@ -55,8 +55,9 @@ pub struct FolderState {
     /// Nachricht als abgewiesen, damit sie den Ordner nicht für immer aufhält.
     #[serde(default)]
     pub line_fails: BTreeMap<u64, u32>,
-    /// Answers 500 to the import of a message, per UID: from `SERVER_TRIES` on the message counts as
-    /// refused, so that one the kernel cannot take does not hold up the mailbox.
+    /// Answers 500 to the import of a message, per UID. From `SERVER_TRIES` on the drone goes on to
+    /// the next message: if the kernel takes a decision there, this one counts as refused and does
+    /// not hold up the mailbox; if it fails there as well, the kernel is down and nothing is booked.
     #[serde(default)]
     pub server_fails: BTreeMap<u64, u32>,
     /// Large messages an earlier version left out are noted in `retry`.
@@ -789,6 +790,8 @@ pub fn pass(
         }
     }
     let mut streak: (String, u32) = (String::new(), 0);
+    // the message the kernel failed on too often: folder, UID, answer
+    let mut suspect: Option<(String, u64, String)> = None;
     let full = |p: &Pass| {
         p.imported + p.duplicates + p.skipped + p.retried >= lim.messages
             || p.bytes >= lim.bytes
@@ -1019,37 +1022,51 @@ pub fn pass(
                 };
                 drop(parts);
                 let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
-                let mut counted = false;
                 let outcome = match outcome {
                     Outcome::Server(e) => {
                         let n = fs.server_fails.entry(uid).or_default();
                         *n += 1;
-                        if *n >= SERVER_TRIES {
-                            Outcome::Failed("kernel.failed".into())
-                        } else {
-                            counted = true;
-                            Outcome::Infra(e)
+                        let often = *n >= SERVER_TRIES;
+                        // an error of saving shows again with the next message booked
+                        let _ = save(st);
+                        if often && suspect.is_none() {
+                            suspect = Some((name.clone(), uid, e));
+                            continue;
                         }
+                        Outcome::Infra(e)
                     }
                     o => o,
                 };
+                if !matches!(outcome, Outcome::Infra(_) | Outcome::Stop(_)) {
+                    // before this message is booked and the folder goes on past the suspect
+                    if let Some((folder, u, _)) = suspect.take() {
+                        let fs = st.folders.get_mut(&folder).expect("Ordner im Stand");
+                        fs.server_fails.remove(&u);
+                        let r = fs.retry.entry(u).or_default();
+                        r.tries += 1;
+                        r.next_at = now + retry_gap(r.tries);
+                        r.error = "kernel.failed".into();
+                        fs.next = fs.next.max(u + 1);
+                        p.retried += 1;
+                        log(format!(
+                            "abgewiesen, später erneut: Ordner {folder}, UID {u}: kernel.failed"
+                        ));
+                    }
+                }
+                let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
                 if !matches!(outcome, Outcome::Infra(_)) {
                     fs.line_fails.remove(&uid);
                     fs.server_fails.remove(&uid);
                 }
-                if counted {
-                    let _ = save(st);
-                }
-                let fs = st.folders.get_mut(&name).expect("Ordner im Stand");
                 match outcome {
                     Outcome::Infra(e) | Outcome::Server(e) => {
                         p.infra = Some(e);
-                        st.cursor = Some(name);
+                        st.cursor = Some(suspect.map_or(name, |s| s.0));
                         return p;
                     }
                     Outcome::Stop(e) => {
                         p.stop = Some(e);
-                        st.cursor = Some(name);
+                        st.cursor = Some(suspect.map_or(name, |s| s.0));
                         return p;
                     }
                     Outcome::Imported | Outcome::Duplicate(_) | Outcome::Gone => {
@@ -1125,6 +1142,12 @@ pub fn pass(
             }
         }
         p.folders += 1;
+    }
+    if let Some((folder, _, e)) = suspect {
+        // no other message to tell the message from the kernel: try again, book nothing
+        p.infra = Some(e);
+        st.cursor = Some(folder);
+        return p;
     }
     st.cursor = None;
     p.complete = true;
@@ -1366,8 +1389,8 @@ mod tests {
         bodies: std::cell::RefCell<Vec<Value>>,
         released: std::cell::RefCell<Vec<String>>,
         sources: std::cell::RefCell<Vec<String>>,
-        /// `import` answers 500 to the message m1, `addSource` to every one
-        broken: bool,
+        /// `import` answers 500 to the messages named, `addSource` to every one
+        broken: &'static [&'static str],
     }
 
     const MB: Place = Place {
@@ -1406,7 +1429,9 @@ mod tests {
         fn import(&self, body: &Value, _key: &str) -> Result<Value, KernError> {
             self.bodies.borrow_mut().push(body.clone());
             match body["ticket"].as_str() {
-                Some("up-m1") if self.broken => Err(KernError::Infra("Kern 500: internal".into())),
+                Some(m) if self.broken.contains(&m) => {
+                    Err(KernError::Infra("Kern 500: internal".into()))
+                }
                 Some("up-m2") => Err(KernError::Refused("mail.bad_mime".into(), Value::Null)),
                 Some("up-m3") => Err(KernError::Refused(
                     "mail.duplicate".into(),
@@ -1418,7 +1443,7 @@ mod tests {
         fn add_source(&self, mail: &str, account: &str, folder: &str) -> Result<(), String> {
             let line = format!("{mail} {account} {folder}");
             self.sources.borrow_mut().push(line);
-            if self.broken {
+            if !self.broken.is_empty() {
                 return Err("Kern 500: internal".into());
             }
             Ok(())
@@ -1546,7 +1571,7 @@ mod tests {
     fn a_message_the_kernel_fails_on_does_not_block_the_mailbox() {
         let (addr, _) = fake_imap();
         let k = FakeKern {
-            broken: true,
+            broken: &["up-m1"],
             ..Default::default()
         };
         let mut st = State {
@@ -1599,6 +1624,83 @@ mod tests {
                 assert!(lines.iter().any(|l| l.contains("Fundort nicht vermerkt")));
             }
         }
+    }
+
+    /// One pass of `k` over a mailbox with the messages m1 to m3.
+    fn server_pass(k: &FakeKern, st: &mut State, now: u64) -> Pass {
+        let (addr, _) = fake_imap();
+        let lim = Limits {
+            messages: 50,
+            bytes: 1 << 20,
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(20),
+        };
+        let mut sess = Session::connect(&addr, std::time::Duration::from_secs(5)).unwrap();
+        let p = pass(
+            &mut sess,
+            k,
+            "c1",
+            "mb1",
+            "anna@firma.de",
+            None,
+            st,
+            &lim,
+            now,
+            &|| false,
+            &mut |_| Ok(()),
+            &mut |_| {},
+        );
+        sess.logout();
+        p
+    }
+
+    #[test]
+    fn a_kernel_that_is_down_books_no_message() {
+        let down = FakeKern {
+            broken: &["up-m1", "up-m2", "up-m3"],
+            ..Default::default()
+        };
+        let mut st = State {
+            version: 1,
+            ..Default::default()
+        };
+        for _ in 0..20 {
+            let p = server_pass(&down, &mut st, 1000);
+            assert!(p.infra.is_some() && !p.complete && p.retried == 0, "{p:?}");
+            let inbox = &st.folders["INBOX"];
+            assert!(inbox.retry.is_empty() && inbox.next <= 1, "{inbox:?}");
+            assert_eq!(st.cursor.as_deref(), Some("INBOX"));
+        }
+        // back again: everything is fetched, nothing is left of the counting
+        let p = server_pass(&FakeKern::default(), &mut st, 1000);
+        assert!(p.complete && p.imported == 1, "{p:?}");
+        assert!(st.folders["INBOX"].server_fails.is_empty());
+    }
+
+    #[test]
+    fn a_due_retry_the_kernel_fails_on_waits_until_another_message_tells() {
+        let k = FakeKern {
+            broken: &["up-m2"],
+            ..Default::default()
+        };
+        let mut st = State {
+            version: 1,
+            ..Default::default()
+        };
+        // m2 is refused at first, then due while there is nothing else to fetch
+        server_pass(&FakeKern::default(), &mut st, 1000);
+        for _ in 0..5 {
+            let p = server_pass(&k, &mut st, 5000);
+            assert!(p.infra.is_some() && !p.complete, "{p:?}");
+            assert_eq!(st.folders["INBOX"].retry[&2].tries, 1);
+        }
+        // another message comes through: m2 is put back further
+        let inbox = st.folders.get_mut("INBOX").unwrap();
+        inbox.retry.insert(3, Retry::default());
+        let p = server_pass(&k, &mut st, 5000);
+        assert!(p.complete && p.duplicates == 1, "{p:?}");
+        let inbox = &st.folders["INBOX"];
+        assert_eq!(inbox.retry[&2].error, "kernel.failed");
+        assert_eq!((inbox.retry[&2].tries, inbox.retry.len()), (2, 1));
     }
 
     #[test]
