@@ -262,7 +262,7 @@ From kernel 0.13.0-beta.6 on a room can be closed: nobody writes in it, not even
 - **Nothing new.** No mailbox is connected there, nobody signs in again, and the drone fetches no mails. No mail is lost: after the room is opened the drone goes on where it stopped, at the latest after 60 minutes.
 - **An open sign-in** stays as it is and ends after the room is opened.
 - **`disconnect` and `remove` are refused** with `room.protected` or `pz.not_allowed`, and the drone keeps the token. Disconnect mailboxes nobody needs before you close the room. To end the access without opening the room, revoke it at Microsoft.
-- **Exception: a connection with an open task.** It also lies in the task tray of the person who has to sign in again. That tray is not closed, so the module can still write the connection, and the person who connected the mailbox can disconnect and remove it.
+- **Exception with kernel 0.13.0-beta.6 only: a connection with an open task.** It also lies in the task tray of the person who has to sign in again. That tray is not closed, so the module can still write the connection, and the person who connected the mailbox can disconnect and remove it. Do not rely on this: from kernel 0.13.0-beta.7 on such a connection is closed like any other.
 - **After opening** the failure list may show once that no mail was fetched for six hours, if the room was closed longer than that. Choose "retry"; when fetching has resumed, the entry stays away.
 - **Do not close the room `postzugang` of the module** or one above it. Then nobody can sign in, open sign-ins do not expire, and a drone that has stopped is not reported.
 
