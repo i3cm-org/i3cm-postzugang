@@ -452,7 +452,7 @@ Jeder Aufrufer kann außerdem `pz.unknown_operation` (Operation gibt es nicht) u
 
 „Später“ heißt: Die Drohne meldet `retry`, `mail` reicht den Auftrag erneut ein. „Endgültig“ heißt `failed`: Es wurde nichts geschrieben. „Unklar“ heißt: Der Entwurf liegt vielleicht im Postfach, oder die Person hat ihn schon versandt oder verschoben. Die Drohne schreibt ihn nicht noch einmal; die Person sieht im Postfach nach und legt bei Bedarf neu ab.
 
-Lehnt der Kern oder `mail` die Meldung selbst ab, steht im Log `Meldung: Kern 400: …`. Der Auftrag ruht dann 1, 5, 15, danach jeweils 60 Minuten, während die anderen weitergehen. Das geschieht, solange der Raum des Postfachs abgeschlossen ist (`room.protected`): Der Entwurf wird höchstens einmal geschrieben, und das Ergebnis wird nach dem Öffnen gemeldet.
+Lehnt der Kern oder `mail` die Meldung selbst ab, steht im Log `Meldung: Kern 400: …`. Der Auftrag ruht dann 1, 5, 15, danach jeweils 60 Minuten, während die anderen weitergehen. Das geschieht, solange der Raum des Postfachs abgeschlossen ist (`room.protected`): Der Entwurf wird höchstens einmal geschrieben, und das Ergebnis wird nach dem Öffnen gemeldet. Ruhen 100 Aufträge oder mehr zugleich, können die anderen dahinter warten, bis es weniger sind.
 
 Ab Fassung 0.6.0 braucht die Ablage `mail` 0.22.4 oder neuer: Vor dem Schreiben lässt die Drohne `mail` vermerken, dass sie beginnt (`beginDeposit`). Findet ein späterer Versuch diesen Vermerk, sucht die Drohne nur noch; aus jedem „endgültig“ der Tabelle wird dann „unklar“.
 

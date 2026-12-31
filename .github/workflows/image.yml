@@ -157,7 +157,11 @@ jobs:
           REF: ${{ env.IMAGE }}@${{ steps.push.outputs.digest }}
         run: |
           cosign sign --yes --key env://COSIGN_KEY --tlog-upload=false "$REF"
-          cosign verify --key deploy/cosign.pub --insecure-ignore-tlog=true "$REF" > /dev/null
+          # the registry may show a new signature only after some seconds
+          for n in 1 2 3 4 5 6; do
+            if cosign verify --key deploy/cosign.pub --insecure-ignore-tlog=true "$REF" > /dev/null; then break; fi
+            test "$n" -lt 6; sleep 10
+          done
           # as in the check: without its settings the drone ends with code 2
           code=0; docker run --rm --read-only --cap-drop ALL "$REF" || code=$?
           test "$code" = 2

@@ -383,7 +383,7 @@ order is unreadable or the lock too old before `beginDeposit`, the drone reports
 stays queued. If the kernel or `mail` refuses the order or its report (a `4xx` other than `429`, such as
 `room.protected` while the room of the mailbox is closed), the drone lets this order rest for 1, 5, 15, then
 60 minutes and takes the next one. The list still names the resting order, so the drone locks as many orders more
-as are resting, at most 100 together, and works the first that is not. It keeps no journal: when the order's turn comes, `begun` tells it to search
+as are resting, at most 100 together (the limit of the kernel; with 100 resting the others can wait), and works the first that is not. It keeps no journal: when the order's turn comes, `begun` tells it to search
 and not to write. If the lock is too old after it, the drone reports `retry` with `written: false`. The codes per class are listed in the
 [operator guide](../operator/README.md#deposit-report-to-the-mail-module).
 

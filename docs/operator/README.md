@@ -406,7 +406,7 @@ Any caller can also receive `pz.unknown_operation` (no such operation) and `pz.s
 
 "Later" means: the drone reports `retry`, `mail` submits the order again. "Final" means `failed`: nothing was written. "Unclear" means: the draft may lie in the mailbox, or the person has already sent or moved it. The drone does not write it again; the person looks into the mailbox and deposits again if needed.
 
-If the kernel or `mail` refuses the report itself, the log says `Meldung: Kern 400: …`. The order then rests for 1, 5, 15, then 60 minutes while the others go on. This is what happens while the room of the mailbox is closed (`room.protected`): the draft is written at most once, and its result is reported after the room is opened.
+If the kernel or `mail` refuses the report itself, the log says `Meldung: Kern 400: …`. The order then rests for 1, 5, 15, then 60 minutes while the others go on. This is what happens while the room of the mailbox is closed (`room.protected`): the draft is written at most once, and its result is reported after the room is opened. If 100 orders or more rest at the same time, the others can wait behind them until fewer rest.
 
 From version 0.6.0 depositing needs `mail` 0.22.4 or later: before it writes, the drone has `mail` note that it begins (`beginDeposit`). When a later attempt finds this note, the drone only searches; every "final" of the table then becomes "unclear".
 
