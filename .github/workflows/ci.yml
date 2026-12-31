@@ -24,15 +24,15 @@ jobs:
       typecat: true
       # the required modules, as published; `mail` requires `dms` and `tpl`, both require `tasks`
       module-deps: |
-        https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.8.0-alpha.8/tasks-0.8.0-alpha.8.tar.gz d5598628ad58e10b51dc27e5a1c8d70c43b0b048aa74ba5a13368836e771dd70
-        https://github.com/i3cm-org/i3cm-dms/releases/download/v0.7.0-alpha.22/dms-0.7.0-alpha.22.tar.gz 58a621f1e24d6d7c5519070f5a5a14024eeda3f5e3945faade5074941d42d0d8
-        https://github.com/i3cm-org/i3cm-text/releases/download/v0.5.0-beta.2/tpl-0.5.0-beta.2.tar.gz c14ecabb0340e6a12d0d5f971a88969acc7cfbe7388d0d1708162461070d0130
-        https://github.com/i3cm-org/i3cm-mail/releases/download/v0.20.0-alpha.1/mail-0.20.0-alpha.1.tar.gz 389b9a3c66134773a5f920d5d8d1694ece8d9cd14340209c74ab18f3e174890a
-      kernel-ref: v0.13.0-beta.3
-      # the version in both places (the release compares only that of Cargo with the tag); then the
-      # drone, in the root of the repository
+        https://github.com/i3cm-org/i3cm-tasks/releases/download/v0.9.0-alpha.1/tasks-0.9.0-alpha.1.tar.gz f7e83d39ebc53b8c82cc045b6f8762a40398298edd9e20cc8379120ef40993c2
+        https://github.com/i3cm-org/i3cm-dms/releases/download/v0.8.0-alpha.3/dms-0.8.0-alpha.3.tar.gz 897ec7acd5256a05091229279b4bb1c5b6aa140932156c958d29736bfe083a93
+        https://github.com/i3cm-org/i3cm-text/releases/download/v0.5.0-beta.4/tpl-0.5.0-beta.4.tar.gz 9423a16286370b96bded3c00dce43fb1aa16716f379ab4a5acc295f3f35165ed
+        https://github.com/i3cm-org/i3cm-mail/releases/download/v0.22.5/mail-0.22.5.tar.gz a5fc4ca178c4336b28c9cf1f48f27ff4a9e49dda84a13e2211b5f5da121dfea7
+      kernel-ref: v0.13.0-beta.5.2
+      # the version in both places (the release compares only that of Cargo with the tag); then that
+      # the kernel's WIT file is unchanged; then the drone, in the root of the repository
       lint-command: >-
-        grep -qF "version: \"$(sed -n 's/^version = "\(.*\)"/\1/p' ops/Cargo.toml)\"" i3cm/module.ts && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
+        grep -qF "version: \"$(sed -n 's/^version = "\(.*\)"/\1/p' ops/Cargo.toml)\"" i3cm/module.ts && (cd ops/wit && sha256sum -c SHA256SUMS) && cargo fmt --check && cargo clippy --locked --all-targets -- -D warnings && cargo test --locked
       clippy-args: -p postzugang-logic --all-targets -- -D warnings
       build-command: RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$GITHUB_WORKSPACE=/src" cargo build --locked --release --target wasm32-wasip2 -p postzugang-ops
       test-command: cargo test --locked -p postzugang-logic

@@ -116,7 +116,8 @@ Answer: `{"connection": "<id>", "signIn": "<id>"}`.
 {"id": "<connection id>"}
 ```
 
-Caller: a person with `may(id, "write@postzugang:Connection")`. Otherwise `pz.not_found`.
+Caller: a person with `may(id, "write@postzugang:Connection")`. Who only reads the connection gets
+`pz.not_allowed` (403), anyone else `pz.not_found`.
 
 | Status of the connection | Result |
 |---|---|
@@ -439,6 +440,9 @@ and the kernel calls it again with this `state`. A section that runs twice does 
 4. If no `Config` with `purpose = settings` exists, it creates one in the room `postzugang`.
    Settings without `DroneCheck` get one, unless they are frozen: the drone has its time from now on.
 
+What lies in a closed room (protected against writing) stays as it is; a space there is counted as skipped.
+The next `setup` looks at it again.
+
 Answer: `{"config": "<id>", "created": <assignments>, "skipped": <spaces>}`.
 
 ## Schedule `expireSignIns`
@@ -456,16 +460,17 @@ An ended sign-in becomes `abgelaufen` with `userCode = null` and `result`
 A frozen sign-in stays as it is, but its connection goes back after the same time, unless another
 sign-in is open there; it is not in the answer. A frozen connection stays as it is.
 
-Answer: `{"expired": [<ids>], "skipped": [<ids>]}`. A sign-in whose order failed is listed under
-`skipped`. Under the kernel's module contract a failed order still aborts the whole run at its
-end; the next run tries again.
+Answer: `{"expired": [<ids>], "skipped": [<ids>]}`. `skipped` lists the sign-ins that lie in
+a closed room or whose connection does; they end after the room is opened. If one cannot be written
+for another reason, for example because somebody holds a lock on it, the whole run fails, as the
+kernel takes back everything when an order fails; the next run tries again.
 
 ## Schedule `deleteEndedSignIns`
 
 Runs every hour (`FREQ=HOURLY;INTERVAL=1`), only as the carrier (`pz.system_only`). It deletes
 sign-ins in `fertig`, `abgelaufen`, `abgelehnt` or `abgebrochen` more than 30 days after
 `requestedAt`, at most 50 per run, in one order. Connections do not change. Frozen sign-ins stay.
-Those a living object points at with a reference that protects them stay. If one cannot be deleted for another reason, for example because
+Those a living object points at with a reference that protects them stay, and so do those in a closed room. If one cannot be deleted for another reason, for example because
 somebody holds a lock on it, the whole run fails and the next one tries again.
 
 Answer: `{"deleted": [<ids>]}`.
@@ -486,7 +491,8 @@ their task ["sign in again"](types.md#task-sign-in-again) in order:
 
 One run looks at the first 500 of each kind and changes at most 20. If one of
 them cannot be written, for example because somebody holds a lock on it, the whole run fails and the
-next one starts from the beginning. Frozen connections stay.
+next one starts from the beginning. Frozen connections stay, and so do those the carrier cannot write because they lie
+only in closed rooms.
 
 Answer: `{"changed": [<ids>]}`.
 
@@ -503,8 +509,8 @@ connection in `verbunden`, or with frozen settings, it does nothing. It reports 
    a standstill of its connections. `importError` goes into the log of the failure.
 
 A connection in another status waits for a person and has a [task](types.md#task-sign-in-again)
-instead. What is in the list already, frozen, or locked by somebody is left out. One run looks at the
-next 500 with an old `okAt` and reports at most 50; where it stops, the next one goes on
+instead. What is in the list already, frozen, in a closed room, or locked by somebody is left out. One run looks at the
+next 500 with an old `okAt`, for about three seconds, and reports at most 50; where it stops, the next one goes on
 (`checkedAfter`). A failure counts at once, also when the run fails afterwards.
 
 Answer: `{"failed": [<ids>]}`.
@@ -596,7 +602,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.not_found` | 404 | all that take an id; `forceRemove` for non-administrators |
 | `pz.person_required` | 403 | operations for people |
 | `pz.not_set_up` | 409 | all that read the settings or the module room |
-| `pz.not_allowed` | 403 | `connect` |
+| `pz.not_allowed` | 403 | `connect`; `signIn` for who reads the connection but may not write it, also because its room is closed |
 | `pz.bad_room` | 422 | `connect` |
 | `pz.too_many_signins` | 409 | `connect`, `signIn` |
 | `pz.no_drone` | 409 | `connect`, `signIn` |

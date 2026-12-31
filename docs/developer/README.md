@@ -1,7 +1,7 @@
 # Postzugang developer reference
 
 This reference describes the interfaces of Postzugang as they are built: the module `postzugang`
-in version 0.12.3, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.7.1. It is for developers of modules
+in version 0.13.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.7.2. It is for developers of modules
 and drones that work with Postzugang, and for reviewers.
 
 How the parts fit together is explained in [architecture.md](../architecture.md). Setup, rights
@@ -42,7 +42,7 @@ holds the tokens and reports every change of state through operations of the mod
 | `tasks` | Its type `tasks:Task` marks a connection whose sign-in expired. See [the task](types.md#task-sign-in-again). |
 | `mail-imap-proposal` (not required) | The way module of the drone that deposits: the profile `depositor` and the lists `readyToDeposit` and `mailboxesWithoutDraftsFolder`. See [its README](../../ways/mail-imap-proposal/README.md). |
 
-`module.ts` declares `requires: ["base", "dms", "mail", "tasks"]` and `minKernel: "0.13.0-beta.3"`. `mail` does not depend on `postzugang`: it reads
+`module.ts` declares `requires: ["base", "dms", "mail", "tasks"]` and `minKernel: "0.13.0-beta.5"`. `mail` does not depend on `postzugang`: it reads
 a connection as a plain object by its id, and the connection stores the id of the mailbox as a
 plain string.
 
@@ -68,7 +68,8 @@ product/
     i18n/en.ftl, de.ftl
     ui/postzugang.html, postzugang.ts
   ops/
-    wit/module.wit      the kernel's WIT world i3cm:module@0.13.0
+    wit/module.wit      the kernel's WIT world i3cm:module@0.13.0, unchanged from i3cm-base v0.13.0-beta.5.2;
+                        SHA256SUMS holds the checksum that release publishes, and the CI compares it
     logic/              crate postzugang-logic: the operations against a small Host trait, with tests
     component/          crate postzugang-ops: the WebAssembly component, Host on the kernel's connection
   ways/
@@ -114,7 +115,7 @@ in `$KERNEL/tools/typecat` and a signing key (`node $KERNEL/tools/typecat/pack.m
 ```sh
 node $KERNEL/tools/typecat/pack.mjs $KERNEL/types . \
      --wasm ops/target/wasm32-wasip2/release/postzugang_ops.wasm \
-     --version 0.12.3 --out dist \
+     --version 0.13.0 --out dist \
      --module $KERNEL/deploy/modules/src/dms \
      --module <mail repo, package or registry entry> \
      --module <tasks repo, package or registry entry> \

@@ -14,7 +14,7 @@ This document is for people who administer an i3cm tenant. It describes prerequi
 
 ## Prerequisites
 
-- **Kernel 0.13.0-beta.3 or later.**
+- **Kernel 0.13.0-beta.5 or later.**
 - **Module `tasks` 0.7 or later.** An expired sign-in becomes a task at the connection.
 - **Modules `mail` 0.16 or later and `dms` 0.6 or later.** The module `postzugang` requires `base`, `dms`, `mail` and `tasks`. With an older `mail` use `postzugang` 0.6. `mail` also runs without `postzugang`.
 - **Way module `mail-imap-proposal`,** if drafts are to be deposited. It brings the profile and the lists for the drone that deposits, and comes from this repository (`ways/mail-imap-proposal`). Without it the operator switches deposits off (`PZ_DEPOSIT=off`).
@@ -62,6 +62,10 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading the drone to version 0.7.2
+
+With a closed room (kernel 0.13.0-beta.6 or later) the drone no longer counts a refused mail against that mail. It rests for 60 minutes and then goes on where it stopped. Drone and module can be updated in either order.
+
 ### Upgrading the drone to version 0.7.0
 
 The drone now tells `mail` that a mail came by IMAP, and in which further folder it found a mail that is there already. Mails fetched before keep the origin `import`. When the drone looks at such a mail again, for example after its progress got lost, `mail` notes the origin `imap` at it, once per folder. Update `mail` to 0.22.5 first; with an older one the drone works as well, but the same place can be noted twice. Nothing else is to be done.
@@ -71,6 +75,12 @@ The drone now tells `mail` that a mail came by IMAP, and in which further folder
 Update `mail` to 0.22.4 or later first, then the drone. With an older `mail` this drone deposits no drafts: each deposit is tried again and fails after several attempts. Fetching and sign-ins do not depend on it. The module `postzugang` and the way module stay as they are.
 
 Up to 0.5.1 a draft could be deposited twice: when the drone's report got lost and the person had already sent or moved the draft, the drone wrote it again. Now it is not written a second time. When it stays open whether a draft was deposited, the deposit ends as unclear, and the person looks into the mailbox. One case remains: a draft deposited by the old drone whose report was still missing at the moment of the update. Let the drone work off the queued deposits before you update.
+
+### Upgrading to version 0.13.0
+
+It needs kernel 0.13.0-beta.5 or later; an older one refuses the module. Update the kernel first, then the module. Only from this kernel on nobody can delete a connection past the module by way of a foreign part.
+
+From kernel 0.13.0-beta.6 on a room can be closed (protected against writing). Up to 0.12.3 one closed room with an open sign-in kept all other sign-ins of the tenant from expiring, and the check for a standstill of fetching could fail for all mailboxes. Version 0.13.0 leaves closed rooms out; see [Closed rooms](#closed-rooms). Stored data does not change.
 
 ### Upgrading to version 0.12.3
 
@@ -245,6 +255,15 @@ There is no account check any more. **When a person leaves, nothing happens by i
 - Withdraw the person's rights to the room and deactivate their account.
 - If the mailbox is to be no longer connected either, remove the connection with `remove` and have the access revoked at Microsoft.
 
+### Closed rooms
+
+From kernel 0.13.0-beta.6 on a room can be closed: nobody writes in it, not even the module. For a connection in a closed room this means:
+
+- **Nothing new.** No mailbox is connected there, nobody signs in again, and the drone fetches no mails. No mail is lost: after the room is opened the drone goes on where it stopped, at the latest after 60 minutes.
+- **An open sign-in** stays as it is and ends after the room is opened.
+- **`disconnect` and `remove` are refused** with `room.protected`, and the drone keeps the token. Disconnect mailboxes nobody needs before you close the room. To end the access without opening the room, revoke it at Microsoft.
+- **Exception: a connection with an open task.** It also lies in the task tray of the person who has to sign in again. That tray is not closed, so the module can still write the connection, and `disconnect` and `remove` work.
+
 ### Messages during setup and administration
 
 | Code | Meaning | What to do |
@@ -254,7 +273,8 @@ There is no account check any more. **When a person leaves, nothing happens by i
 | `pz.no_drone` | No drone named. | Call `setDrone`. |
 | `pz.not_the_drone` | An account other than the named drone account reports. | Check `setDrone` and the token of the drone. |
 | `pz.not_set_up` | The settings or the room of the module are missing. | Deactivate and reactivate the module, or ask the operator. |
-| `pz.not_allowed` | `connect` without the right to create connections in the room. | Assign `connector`. |
+| `pz.not_allowed` | `connect` or `signIn` without the right to create or change connections in the room, or the room is closed. | Assign `connector`, or open the room. |
+| `room.protected` | The room of the connection is closed (protected against writing). | Open the room, then try again. |
 | `pz.mailbox_connected` | The address is already connected in the tenant. | Grant rights to the room of the existing connection, or remove it. |
 | `pz.token_not_dropped` | "Discard" in the failure list for a token that is not deleted. | Repair the drone and retry. After 7 days `forceRemove` is possible. |
 | `pz.still_watched` | "Discard" in the failure list for a standstill of fetching. | Repair the cause and retry. Disconnect a mailbox nobody needs. |
@@ -312,7 +332,7 @@ Whoever has rights to the room reads the mails of every mailbox connected there.
 Whoever administers the tenant can bypass the safeguards of the module. Postzugang assumes that these people are trustworthy.
 
 - **Granting rights.** The administrators can give themselves rights to every room and then read the mails of the mailboxes connected there.
-- **Token for the carrier of the module.** The administrators can issue a token for the carrier account `postzugang:system`. The hook recognises only the identity, not the path. The carrier `postzugang:assigner` can only hand on what `postzugang:owner` allows, below the room of the module. With such a token the objects of the module can be written directly, past all hooks.
+- **Token for the carrier of the module.** Up to kernel 0.13.0-beta.5 the administrators can issue a token for the carrier account `postzugang:system`. The hook recognises only the identity, not the path. The carrier `postzugang:assigner` can only hand on what `postzugang:owner` allows, below the room of the module. With such a token the objects of the module can be written directly, past all hooks.
 - **`move` bypasses the hooks.** Moving an object into another room triggers no hook. Whoever may move a connection thereby changes who sees and operates it. The notice mail keeps naming the room at the time of the sign-in. Do not move objects of the module.
 - **View of device codes.** The administrators read the code of a running sign-in. With another Microsoft account it is of no use: the drone demands the account of the address.
 - **Installed modules.** Hooks of other modules run in orders of the carrier with its rights. Installed modules count as trusted.

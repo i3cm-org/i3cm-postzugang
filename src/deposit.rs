@@ -1174,6 +1174,17 @@ mod tests {
         begin: (u16, Value),
         lost: usize,
     ) -> (Kern, std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>) {
+        kernel_answering(begun, begin, lost, (502, json!({})))
+    }
+
+    /// `kernel` with the answer the first `lost` reports get.
+    #[allow(clippy::type_complexity)]
+    fn kernel_answering(
+        begun: bool,
+        begin: (u16, Value),
+        lost: usize,
+        refusal: (u16, Value),
+    ) -> (Kern, std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let base = format!("http://{}", server.server_addr().to_ip().unwrap());
         let calls: std::sync::Arc<std::sync::Mutex<Vec<(String, Value)>>> = Default::default();
@@ -1210,7 +1221,7 @@ mod tests {
                     }
                     "deposited" if lost > 0 => {
                         lost -= 1;
-                        (502, json!({}))
+                        refusal.clone()
                     }
                     _ => (200, json!({})),
                 };
@@ -1421,6 +1432,33 @@ mod tests {
         ));
         assert!(calls.lock().unwrap().iter().all(|c| c.0 != "beginDeposit"));
         assert_eq!(*m.appends.lock().unwrap(), 0);
+    }
+
+    /// The room was closed between the append and the report: the draft lies in the mailbox, the
+    /// next lock finds it and tells it; it is written once.
+    #[test]
+    fn a_report_refused_by_a_closed_room_is_told_after_it_opens() {
+        let m = mailbox(0, Append::Uid);
+        let refusal = (400, json!({"error_id": "room.protected"}));
+        let (k, calls) = kernel_answering(false, ok(), 1, refusal);
+        let o = FakeOpener(m.addr.clone(), Default::default());
+        deposits(&o, &k, &mut Vec::new());
+        assert_eq!(calls.lock().unwrap().len(), 3, "one report");
+        deposits(&o, &k, &mut Vec::new());
+        let calls = calls.lock().unwrap();
+        let ops: Vec<&str> = calls.iter().map(|c| c.0.as_str()).collect();
+        assert_eq!(
+            ops,
+            [
+                "depositJob",
+                "beginDeposit",
+                "deposited",
+                "depositJob",
+                "deposited"
+            ]
+        );
+        assert_eq!(calls[4].1["status"], json!("deposited"));
+        assert_eq!(*m.appends.lock().unwrap(), 1);
     }
 
     #[test]

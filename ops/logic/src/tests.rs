@@ -12,6 +12,8 @@ struct Obj {
     refs: Vec<(String, String, String)>, // (reference "ns:Type.end", from, to)
     version: i64,
     frozen: bool,
+    /// a second room, added by a placement rule; the view names it first
+    tray: Option<String>,
 }
 /// a hook that runs once before the next order is checked
 type BeforeOrder = Box<dyn FnOnce(&Mock)>;
@@ -34,6 +36,8 @@ struct Mock {
     held: RefCell<Vec<String>>,
     /// milliseconds an order takes: a busy host
     slow: RefCell<i64>,
+    /// rooms protected against writing
+    closed: RefCell<Vec<String>>,
 }
 
 /// Reverse end names of the references the module uses.
@@ -74,6 +78,7 @@ impl Mock {
             failed: RefCell::new(Vec::new()),
             held: RefCell::new(Vec::new()),
             slow: RefCell::new(0),
+            closed: RefCell::new(Vec::new()),
         };
         m.put("r1", "root", ROOM, json!({ "name": "Buchhaltung" }));
         m.put("r2", "root", ROOM, json!({ "name": "Verein" }));
@@ -116,6 +121,14 @@ impl Mock {
     }
     fn allow(&self, who: &str, room: &str) {
         self.connectors.borrow_mut().push((who.into(), room.into()));
+    }
+    fn close(&self, room: &str) {
+        self.closed.borrow_mut().push(room.into());
+    }
+    fn is_closed(&self, id: &str) -> bool {
+        let closed = self.closed.borrow();
+        let objs = self.objs.borrow();
+        objs.get(id).is_some_and(|o| closed.contains(&o.room)) || closed.iter().any(|r| r == id)
     }
     fn as_(&self, who: &str) -> &Self {
         *self.me.borrow_mut() = who.into();
@@ -163,9 +176,14 @@ impl Mock {
                 }
             }
         }
-        Some(
-            json!({ "id": id, "room": o.room, "rooms": [o.room], "parts": parts, "references": refs, "_version": o.version, "frozen": o.frozen }),
-        )
+        let mut v = json!({ "id": id, "room": o.room, "rooms": [o.room], "parts": parts, "references": refs, "_version": o.version, "frozen": o.frozen });
+        if let Some(t) = &o.tray {
+            v["room"] = json!(t);
+            v["rooms"] = json!([t, o.room]);
+            v["placements"] =
+                json!([{ "room": t, "origin": "rule" }, { "room": o.room, "origin": "own" }]);
+        }
+        Some(v)
     }
 }
 
@@ -184,7 +202,14 @@ impl Host for Mock {
             );
         }
         let c = self.connectors.borrow();
+        if !art.starts_with("read") && self.is_closed(id) {
+            return Ok(false);
+        }
         match art {
+            "read@postzugang:Connection" => {
+                let room = self.objs.borrow().get(id).map(|o| o.room.clone());
+                Ok(c.iter().any(|(w, r)| *w == me && Some(r) == room.as_ref()))
+            }
             "create@postzugang:Connection" => Ok(c.iter().any(|(w, r)| *w == me && r == id)),
             "write@postzugang:Connection" => {
                 let room = self
@@ -197,6 +222,10 @@ impl Host for Mock {
             }
             _ => Ok(false),
         }
+    }
+    fn may_as_system(&self, id: &str, art: &str) -> Result<bool, String> {
+        assert!(art.starts_with("write@postzugang:"), "{art}");
+        Ok(!self.is_closed(id))
     }
     fn rooms(&self) -> Result<Value, String> {
         Ok(json!({ "postzugang": "modroom" }))
@@ -316,6 +345,10 @@ impl Host for Mock {
                 continue;
             }
             let on = op.get("id").or(op.get("from")).and_then(Value::as_str);
+            let into = op.get("room").and_then(Value::as_str);
+            if on.or(into).is_some_and(|id| self.is_closed(id)) {
+                return Err(error_status("room.protected", "closed", json!({}), 403));
+            }
             if on.is_some_and(|id| self.objs.borrow().get(id).is_some_and(|o| o.frozen)) {
                 return Err(error_status("object.frozen", "frozen", json!({}), 409));
             }
@@ -471,6 +504,9 @@ impl Host for Mock {
     /// Every type checked here has one attempt or reports `final`: the failure is there at once.
     fn fail_as_system(&self, id: &str, request: &Value) -> Result<Value, String> {
         let t = request["type"].as_str().unwrap();
+        if self.is_closed(id) {
+            return Err(error_status("rights.denied", "closed", json!({}), 403));
+        }
         if self.held.borrow().iter().any(|h| h == id) {
             return Err(error_status("lock.held", "held", json!({}), 409));
         }
@@ -1365,6 +1401,9 @@ fn others_work_on_the_task_but_do_not_attach_it_or_take_it_off() {
         // the records `tasks` keeps on every open or escalated task, from 0.8 on
         assert!(ok(p("tasks:Open")));
         assert!(ok(p("tasks:Escalation")));
+        // nothing that belongs to a task
+        assert!(!ok(p("tasks:Tray")));
+        assert!(!ok(p("tasks:Absence")));
         assert!(!ok(p(SIGNIN)));
         assert!(ok(p("other:Mark")));
         assert!(check_write(m.as_("system"), &p(TASK)).is_ok());
@@ -1703,6 +1742,17 @@ fn sign_in_start_names_a_room_whose_name_is_in_its_structure() {
         r.parts
             .insert(STRUCTURE.into(), name.as_object().unwrap().clone());
     }
+    let r = sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
+    assert_eq!(r["roomName"], json!("Buchhaltung"));
+}
+
+/// The room a placement rule added is not the one the drone names in the notice.
+#[test]
+fn sign_in_start_names_the_own_room_and_not_the_tray() {
+    let m = Mock::new();
+    let (c, si) = started(&m);
+    m.objs.borrow_mut().get_mut(&c).unwrap().tray = Some("r2".into());
+    assert_eq!(m.view(&c).unwrap()["room"], json!("r2"));
     let r = sign_in_start(m.as_("drone"), &json!({ "id": si })).unwrap();
     assert_eq!(r["roomName"], json!("Buchhaltung"));
 }
@@ -2282,4 +2332,136 @@ fn an_ended_sign_in_somebody_points_at_does_not_hold_up_the_others() {
     m.objs.borrow_mut().get_mut("p1").unwrap().refs.clear();
     let r = delete_ended_sign_ins(m.as_("system"), &json!({})).unwrap();
     assert_eq!(r["deleted"], json!([si]));
+}
+
+// ---------------------------------------------------------------------------------------------
+// closed rooms (protected against writing, from kernel 0.13.0-beta.6 on)
+
+/// ben starts a connection in r2; returns (connection, sign-in).
+fn bens(m: &Mock) -> (String, String) {
+    m.person("ben", "ben@firma.de");
+    m.allow("ben", "r2");
+    let mut p = cp("ben@firma.de");
+    p["room"] = json!("r2");
+    let r = connect(m.as_("ben"), &p).unwrap();
+    let id = |k: &str| r[k].as_str().unwrap().to_string();
+    (id("connection"), id("signIn"))
+}
+
+#[test]
+fn a_closed_room_does_not_keep_other_sign_ins_from_expiring() {
+    let m = Mock::new();
+    let (ca, sa) = started(&m);
+    let (cb, sb) = bens(&m);
+    m.close("r1");
+    m.later(35);
+    let r = expire_sign_ins(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(r, json!({ "expired": [sb], "skipped": [sa] }));
+    assert_eq!(m.a(&cb, CONNECTION, "status"), json!("getrennt"));
+    // both halves of the other one stay as they are
+    assert_eq!(m.a(&sa, SIGNIN, "status"), json!("wartet"));
+    assert_eq!(m.a(&ca, CONNECTION, "status"), json!("anmeldung"));
+    m.closed.borrow_mut().clear();
+    let r = expire_sign_ins(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(r, json!({ "expired": [sa], "skipped": [] }));
+    assert_eq!(m.a(&ca, CONNECTION, "status"), json!("getrennt"));
+}
+
+/// The kernel takes the whole run back then: the run says so instead of naming what it ended.
+#[test]
+fn an_order_that_fails_fails_the_run() {
+    let m = Mock::new();
+    let (c, _) = started(&m);
+    m.later(35);
+    *m.before_order.borrow_mut() = Some(Box::new(move |m| {
+        m.objs.borrow_mut().get_mut(&c).unwrap().version += 1;
+    }));
+    let e = expire_sign_ins(m.as_("system"), &json!({})).unwrap_err();
+    assert_eq!(eid(&e), "version.changed");
+}
+
+#[test]
+fn ended_sign_ins_in_a_closed_room_wait_for_their_deletion() {
+    let m = Mock::new();
+    let (_, sa) = started(&m);
+    let (_, sb) = bens(&m);
+    for (who, si) in [("anna", &sa), ("ben", &sb)] {
+        cancel_sign_in(m.as_(who), &json!({ "id": si })).unwrap();
+    }
+    let room = m.view(&sa).unwrap()["room"].as_str().unwrap().to_string();
+    m.close(&room);
+    m.later(KEEP_ENDED_DAYS * 24 * 60 + 1);
+    let run =
+        |m: &Mock| delete_ended_sign_ins(m.as_("system"), &json!({})).unwrap()["deleted"].clone();
+    assert_eq!(run(&m), json!([sb]));
+    m.closed.borrow_mut().clear();
+    assert_eq!(run(&m), json!([sa]));
+}
+
+#[test]
+fn check_tasks_and_setup_leave_out_a_closed_room() {
+    let m = Mock::new();
+    expired_without_task(&m, 3);
+    m.objs.borrow_mut().get_mut("conn001").unwrap().room = "r2".into();
+    m.close("r2");
+    let run = |m: &Mock| check_tasks(m.as_("system"), &json!({})).unwrap()["changed"].clone();
+    assert_eq!(run(&m), json!(["conn000", "conn002"]));
+    let (out, _) = run_setup(&m);
+    assert_eq!(out["config"], json!("cfg"));
+    assert!(m.a("conn001", CONNECTION, "importSince").is_null());
+    m.closed.borrow_mut().clear();
+    assert_eq!(run(&m), json!(["conn001"]));
+}
+
+#[test]
+fn setup_leaves_out_a_space_in_a_closed_room() {
+    let m = Mock::new();
+    let (_, si) = started(&m);
+    let room = m.view(&si).unwrap()["room"].as_str().unwrap().to_string();
+    m.close(&room);
+    let (out, _) = run_setup(&m);
+    assert_eq!(out["skipped"], json!(1));
+}
+
+#[test]
+fn who_reads_a_connection_in_a_closed_room_is_not_told_it_is_missing() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    m.close("r1");
+    let e = sign_in(m.as_("anna"), &json!({ "id": c })).unwrap_err();
+    assert_eq!(eid(&e), "pz.not_allowed");
+    m.person("eve", "eve@firma.de");
+    let e = sign_in(m.as_("eve"), &json!({ "id": c })).unwrap_err();
+    assert_eq!(eid(&e), "pz.not_found");
+    let mut p = cp("zwei@firma.de");
+    p["room"] = json!("r1");
+    let e = connect(m.as_("anna"), &p).unwrap_err();
+    assert_eq!(eid(&e), "pz.not_allowed");
+    assert!(e.contains("closed"));
+}
+
+#[test]
+fn a_connection_in_a_closed_room_is_no_standstill_and_hides_no_other() {
+    let m = Mock::new();
+    run_setup(&m);
+    let (ca, _) = connected(&m);
+    m.put(
+        "zconn",
+        "r2",
+        CONNECTION,
+        json!({ "address": "z@firma.de", "status": "verbunden" }),
+    );
+    let ok = m.a(&ca, FETCH_CHECK, "okAt");
+    m.attach("zconn", FETCH_CHECK, json!({ "okAt": ok }));
+    m.close("r1");
+    beat(&m, json!([]));
+    for _ in 0..7 {
+        m.later(60);
+        beat(&m, json!([]));
+        if still(&m) != json!([]) {
+            break;
+        }
+    }
+    assert!(m.view("zconn").unwrap().to_string().contains(FETCH_FAILURE));
+    assert!(!m.view(&ca).unwrap().to_string().contains(FETCH_FAILURE));
 }

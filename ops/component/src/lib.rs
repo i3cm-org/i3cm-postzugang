@@ -30,6 +30,10 @@ impl postzugang_logic::Host for Kernel<'_> {
         self.0.may(id, art, None)
     }
 
+    fn may_as_system(&self, id: &str, art: &str) -> Result<bool, String> {
+        self.0.impersonate(CARRIER)?.may(id, art, None)
+    }
+
     fn rooms(&self) -> Result<Value, String> {
         parse(self.0.rooms()?)
     }

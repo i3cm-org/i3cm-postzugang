@@ -257,7 +257,8 @@ After the end of a sign-in i3cm deletes the code from the object.
 | `pz.person_required` | Your account is deactivated or not a person account. | Ask the administrators. |
 | `pz.bad_params` | A value is missing or wrong: `room`, `importSince` (missing, unreadable or in the future) or `id`. | Check the call. |
 | `pz.bad_address` | The address does not follow the supported pattern. | Check the address. Otherwise ask the administrators. |
-| `pz.not_allowed` | You may not create connections in this room. | Ask the administrators for the right. |
+| `pz.not_allowed` | You may not create connections in this room or change this one, or the room is closed. | Ask the administrators for the right, or to open the room. |
+| `room.protected` | The room of the connection is closed (protected against writing). | Try again when it is open. |
 | `pz.mailbox_connected` | The mailbox is already connected in the tenant. | Ask who connected it, and ask for rights to their room. |
 | `pz.not_found` | The object does not exist, or you may not operate it. Both cases deliberately have the same answer. | Check ID and rights. |
 | `pz.no_drone` | No drone is named for the tenant. | Ask the administrators. |

@@ -6,7 +6,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 - **Drohne:** ein eigenes Programm neben dem Kern. Es spricht über ein eigenes Konto (das Drohnenkonto) mit dem Kern. Hier führt es die Anmeldungen durch, bewahrt die Token auf, holt Mails und legt Entwürfe ab.
 - **Werkzeug:** ein Container, den die Drohne für eine Aufgabe startet und anhält. Hier sind es zwei mit DavMail.
-- **Träger:** das interne Konto, mit dem ein Modul seine Objekte schreibt. Hier `postzugang:system`.
+- **Imperson:** das interne Konto, mit dem ein Modul seine Objekte schreibt; keine Person kann sich damit anmelden. Hier `postzugang:system`.
 - **Hook:** eine Prüfung des Moduls, die der Kern vor einem Schreibvorgang aufruft und die ihn ablehnen kann.
 - **Raum der Verbindung:** der Raum, den die Person bei `connect` nennt. Seine Rechte entscheiden, wer die Verbindung sieht und bedient.
 - **Eigener Raum der Person:** ein Raum je Person im Modul. Darin liegen nur ihre Anmeldungen mit dem Gerätecode.
@@ -14,7 +14,7 @@ Dieses Dokument richtet sich an Personen, die einen i3cm-Mandanten verwalten. Es
 
 ## Voraussetzungen
 
-- **Kern 0.13.0-beta.3 oder neuer.**
+- **Kern 0.13.0-beta.5 oder neuer.**
 - **Modul `tasks` 0.7 oder neuer.** Eine abgelaufene Anmeldung wird eine Aufgabe an der Verbindung.
 - **Module `mail` 0.16 oder neuer und `dms` 0.6 oder neuer.** Das Modul `postzugang` verlangt `base`, `dms`, `mail` und `tasks`. Mit einem älteren `mail` verwenden Sie `postzugang` 0.6. `mail` läuft auch ohne `postzugang`.
 - **Wegmodul `mail-imap-proposal`,** wenn Entwürfe abgelegt werden sollen. Es bringt das Profil und die Listen für die ablegende Drohne mit und kommt aus diesem Repository (`ways/mail-imap-proposal`). Ohne das Modul schaltet der Betreiber die Ablage ab (`PZ_DEPOSIT=off`).
@@ -62,6 +62,10 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Umstieg der Drohne auf Fassung 0.7.2
+
+Ist ein Raum abgeschlossen (Kern ab 0.13.0-beta.6), rechnet die Drohne eine abgelehnte Mail nicht mehr dieser Mail an. Sie ruht 60 Minuten und macht dann dort weiter, wo sie aufgehört hat. Drohne und Modul können Sie in beliebiger Reihenfolge aktualisieren.
+
 ### Umstieg der Drohne auf Fassung 0.7.0
 
 Die Drohne sagt `mail` jetzt, dass eine Mail über IMAP kam und in welchem weiteren Ordner sie eine schon vorhandene Mail gefunden hat. Früher geholte Mails behalten die Herkunft `import`. Sieht die Drohne eine solche Mail erneut an, etwa nach dem Verlust ihres Stands, vermerkt `mail` an ihr die Herkunft `imap`, einmal je Ordner. Aktualisieren Sie zuerst `mail` auf 0.22.5; mit einem älteren arbeitet die Drohne auch, derselbe Fundort kann dann aber doppelt vermerkt sein. Sonst ist nichts zu tun.
@@ -71,6 +75,12 @@ Die Drohne sagt `mail` jetzt, dass eine Mail über IMAP kam und in welchem weite
 Aktualisieren Sie zuerst `mail` auf 0.22.4 oder neuer, dann die Drohne. Mit einem älteren `mail` legt diese Drohne keine Entwürfe ab: Jede Ablage wird wiederholt und scheitert nach mehreren Versuchen. Abruf und Anmeldungen hängen nicht davon ab. Das Modul `postzugang` und das Wegmodul bleiben, wie sie sind.
 
 Bis 0.5.1 konnte ein Entwurf doppelt abgelegt werden: Ging die Meldung der Drohne verloren und hatte die Person den Entwurf schon versandt oder verschoben, schrieb die Drohne ihn noch einmal. Das geschieht nicht mehr. Bleibt offen, ob ein Entwurf abgelegt wurde, endet die Ablage als unklar, und die Person sieht im Postfach nach. Ein Fall bleibt: ein Entwurf, den die alte Drohne abgelegt hat und dessen Meldung beim Umstieg noch fehlt. Lassen Sie die Drohne die eingereihten Ablagen abarbeiten, bevor Sie sie aktualisieren.
+
+### Update auf die Fassung 0.13.0
+
+Diese Fassung braucht Kern 0.13.0-beta.5 oder neuer; ein älterer lehnt das Modul ab. Aktualisieren Sie zuerst den Kern, dann das Modul. Erst ab diesem Kern kann niemand mehr eine Verbindung über einen fremden Teil am Modul vorbei löschen.
+
+Ab Kern 0.13.0-beta.6 lässt sich ein Raum abschließen (gegen Schreiben schützen). Bis 0.12.3 hielt ein einziger abgeschlossener Raum mit einer offenen Anmeldung alle anderen Anmeldungen des Mandanten vom Ablaufen ab, und die Prüfung auf Stillstand beim Holen konnte für alle Postfächer scheitern. Fassung 0.13.0 lässt abgeschlossene Räume aus; siehe [Abgeschlossene Räume](#abgeschlossene-räume). Gespeicherte Daten ändern sich nicht.
 
 ### Update auf die Fassung 0.12.3
 
@@ -175,12 +185,12 @@ Von der Fassung 0.1.0 des Moduls gilt außerdem:
 | `postzugang:admin` | Verwaltung | Liest alle Verbindungen in allen Räumen, alle Anmeldungen und die Einstellungen. Darf `setDrone`, `remove` und `forceRemove` aufrufen. Sieht in der Fehlerliste Token, die die Drohne nicht löschen konnte, und Postfächer, die nicht mehr geholt werden, und darf es erneut versuchen lassen. Wer den Mandanten verwaltet (`base:admin`), zählt ebenfalls. |
 | `postzugang:processOwner` | Wer sich um Verbindungen kümmert, deren Person kein aktives Konto mehr hat | Liest alle Verbindungen und **alle Aufgaben des Mandanten, auch die anderer Module und die, die Personen für sich selbst angelegt haben**. Sparsam zuweisen. Die Aufgabe „neu anmelden“ einer solchen Verbindung geht an diese Rolle. Wer sie hat, sieht, was offen ist; für die neue Anmeldung braucht es auch `connector` am Raum und das Passwort des Postfachs. |
 | `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet über Operationen. An zu löschenden Token darf es auch schreiben, um sie zu sperren und Fehlversuche zu melden. Liest die Namen von Räumen, aber keine Konten. Das und `create` an Postfächern braucht `mail`, bevor es das Postfach einer Verbindung anlegt. |
-| `postzugang:keeper` | Der Träger des Moduls (`postzugang:system`) | Schreibt alle Objekte des Moduls, Verbindungen in jedem Raum. Kein Mensch und keine Drohne erhält dieses Profil. |
-| `postzugang:granter` | Der Träger `postzugang:assigner` | Ordnet einer Person `owner` an ihrem eigenen Raum zu, sonst nichts. Kein Mensch und keine Drohne erhält dieses Profil. |
+| `postzugang:keeper` | Die Imperson des Moduls (`postzugang:system`) | Schreibt alle Objekte des Moduls, Verbindungen in jedem Raum. Kein Mensch und keine Drohne erhält dieses Profil. |
+| `postzugang:granter` | Die Imperson `postzugang:assigner` | Ordnet einer Person `owner` an ihrem eigenen Raum zu, sonst nichts. Kein Mensch und keine Drohne erhält dieses Profil. |
 
 Grundsätze:
 
-- **Geschrieben wird nur über Operationen.** Ein Hook lehnt jedes direkte Anlegen, Ändern, Löschen, Verknüpfen und Lösen an den Objekten des Moduls ab. Das gilt für jede Identität außer dem Träger, auch für die Verwaltung und für Personen mit `connector`. Die Kennung ist `pz.write_via_operations`. Ausgenommen ist die Aufgabe an einer Verbindung: Wer dort Aufgaben schreiben darf, ändert Status, Notizen, Termine und Zuständige. Hängen Sie keine Unteraufgaben darunter: Eine ohne eigenen Raum blockiert neues Anmelden, Trennen und Entfernen, bis sie gelöscht ist.
+- **Geschrieben wird nur über Operationen.** Ein Hook lehnt jedes direkte Anlegen, Ändern, Löschen, Verknüpfen und Lösen an den Objekten des Moduls ab. Das gilt für jede Identität außer der Imperson des Moduls, auch für die Verwaltung und für Personen mit `connector`. Die Kennung ist `pz.write_via_operations`. Ausgenommen ist die Aufgabe an einer Verbindung: Wer dort Aufgaben schreiben darf, ändert Status, Notizen, Termine und Zuständige. Hängen Sie keine Unteraufgaben darunter: Eine ohne eigenen Raum blockiert neues Anmelden, Trennen und Entfernen, bis sie gelöscht ist.
 - **Das Recht am Raum entscheidet.** `connect` fragt den Kern, ob die aufrufende Person im genannten Raum Verbindungen anlegen darf (`create`). `signIn`, `disconnect` und `remove` fragen, ob sie die Verbindung schreiben darf (`write`). `disconnect` und `remove` stehen außerdem immer der Person offen, die die Verbindung angelegt hat. Das Schreibrecht markiert nur, wer bedienen darf. Direkt schreiben lässt der Hook trotzdem nicht.
 - **Anmeldungen bleiben privat.** Die Anmeldung mit dem Gerätecode liegt im eigenen Raum der Person, die sie gestartet hat. `connect` und `signIn` legen diesen Raum beim ersten Aufruf an und geben der Person dort `owner`. Andere Leser des Raums der Verbindung sehen den Code nicht.
 - **Das Feld `ownerId` der Verbindung** nennt, wer sie angelegt hat. Rechte folgen daraus nicht.
@@ -245,6 +255,15 @@ Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht
 - Entziehen Sie der Person die Rechte am Raum und deaktivieren Sie ihr Konto.
 - Soll auch das Postfach nicht mehr verbunden sein, entfernen Sie die Verbindung mit `remove` und lassen Sie bei Microsoft widerrufen.
 
+### Abgeschlossene Räume
+
+Ab Kern 0.13.0-beta.6 lässt sich ein Raum abschließen: Niemand schreibt mehr darin, auch das Modul nicht. Für eine Verbindung in einem abgeschlossenen Raum heißt das:
+
+- **Nichts Neues.** Dort wird kein Postfach verbunden, niemand meldet sich neu an, und die Drohne holt keine Mails. Es geht keine Mail verloren: Nach dem Öffnen macht die Drohne dort weiter, wo sie aufgehört hat, spätestens nach 60 Minuten.
+- **Eine offene Anmeldung** bleibt, wie sie ist, und endet nach dem Öffnen.
+- **`disconnect` und `remove` werden abgelehnt** mit `room.protected`, und die Drohne behält das Token. Trennen Sie Postfächer, die niemand mehr braucht, bevor Sie den Raum abschließen. Soll der Zugriff enden, ohne den Raum zu öffnen, entziehen Sie ihn bei Microsoft.
+- **Ausnahme: eine Verbindung mit offener Aufgabe.** Sie liegt auch im Aufgabenfach der Person, die sich neu anmelden soll. Dieses Fach ist nicht abgeschlossen, deshalb kann das Modul die Verbindung weiter schreiben, und `disconnect` und `remove` gehen.
+
 ### Meldungen bei Einrichtung und Verwaltung
 
 | Kennung | Bedeutung | Was tun |
@@ -254,7 +273,8 @@ Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht
 | `pz.no_drone` | Keine Drohne benannt. | `setDrone` aufrufen. |
 | `pz.not_the_drone` | Ein anderes Konto als das benannte Drohnenkonto meldet. | `setDrone` und das Token der Drohne prüfen. |
 | `pz.not_set_up` | Die Einstellungen oder der Raum des Moduls fehlen. | Modul deaktivieren und wieder aktivieren, oder den Betreiber fragen. |
-| `pz.not_allowed` | `connect` ohne das Recht, im Raum Verbindungen anzulegen. | `connector` zuordnen. |
+| `pz.not_allowed` | `connect` oder `signIn` ohne das Recht, im Raum Verbindungen anzulegen oder zu ändern, oder der Raum ist abgeschlossen. | `connector` zuordnen oder den Raum öffnen. |
+| `room.protected` | Der Raum der Verbindung ist abgeschlossen (gegen Schreiben geschützt). | Den Raum öffnen, dann noch einmal versuchen. |
 | `pz.mailbox_connected` | Die Adresse ist im Mandanten schon verbunden. | Rechte am Raum der vorhandenen Verbindung vergeben, oder diese entfernen. |
 | `pz.token_not_dropped` | „Verwerfen“ in der Fehlerliste, obwohl das Token noch nicht gelöscht ist. | Drohne reparieren und erneut versuchen. Nach 7 Tagen geht `forceRemove`. |
 | `pz.still_watched` | „Verwerfen“ in der Fehlerliste bei stehendem Holen. | Ursache beheben und erneut versuchen. Ein Postfach, das niemand braucht, trennen. |
@@ -312,10 +332,10 @@ Wer Rechte am Raum hat, liest die Mails jedes dort verbundenen Postfachs. Wer di
 Wer den Mandanten verwaltet, kann die Schutzmaßnahmen des Moduls umgehen. Postzugang setzt voraus, dass diese Personen vertrauenswürdig sind.
 
 - **Rechte vergeben.** Die Verwaltung kann sich selbst Rechte an jedem Raum geben und liest dann die Mails der dort verbundenen Postfächer.
-- **Token für den Träger des Moduls.** Die Verwaltung kann ein Token für das Trägerkonto `postzugang:system` ausstellen. Der Hook erkennt nur die Identität, nicht den Weg. Mit einem solchen Token lassen sich die Objekte des Moduls direkt schreiben, an allen Hooks vorbei.
+- **Token für die Imperson des Moduls.** Bis Kern 0.13.0-beta.5 kann die Verwaltung ein Token für das Konto `postzugang:system` ausstellen. Der Hook erkennt nur die Identität, nicht den Weg. Mit einem solchen Token lassen sich die Objekte des Moduls direkt schreiben, an allen Hooks vorbei.
 - **`move` läuft an den Hooks vorbei.** Das Verschieben eines Objekts in einen anderen Raum löst keinen Hook aus. Wer eine Verbindung verschieben darf, ändert damit, wer sie sieht und bedient. Die Hinweis-Mail nennt weiter den Raum zur Zeit der Anmeldung. Verschieben Sie Objekte des Moduls nicht.
 - **Sicht auf Gerätecodes.** Die Verwaltung liest den Code einer laufenden Anmeldung. Mit einem anderen Microsoft-Konto nützt er nichts: Die Drohne verlangt das Konto der Adresse.
-- **Installierte Module.** Hooks anderer Module laufen in Aufträgen des Trägers mit dessen Rechten. Installierte Module gelten als vertraut.
+- **Installierte Module.** Hooks anderer Module laufen in Aufträgen der Imperson mit deren Rechten. Installierte Module gelten als vertraut.
 
 ### Das Drohnenkonto
 

@@ -751,6 +751,8 @@ fn import_ticket(imp: &dyn Importer, key: &str, to: Place, m: &Fetched, ticket: 
                     | "mail.not_a_mailbox"
                     | "mail.cannot_freeze"
                     | "dms.channel_retired"
+                    // the room is closed for a while: the message waits and does not count as tried
+                    | "room.protected"
             ) {
                 // about the mailbox, not the message: it holds for every one
                 Outcome::Stop(id)
@@ -2035,6 +2037,7 @@ mod tests {
             "mail.not_a_mailbox",
             "mail.cannot_freeze",
             "dms.channel_retired",
+            "room.protected",
         ] {
             assert_eq!(kind(id), "stop", "{id}");
         }
