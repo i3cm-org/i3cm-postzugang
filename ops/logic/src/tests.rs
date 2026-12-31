@@ -224,7 +224,10 @@ impl Host for Mock {
         }
     }
     fn may_as_system(&self, id: &str, art: &str) -> Result<bool, String> {
-        assert!(art.starts_with("write@postzugang:"), "{art}");
+        assert!(
+            art.starts_with("write@postzugang:") || art == "delete@postzugang:SignIn",
+            "{art}"
+        );
         Ok(!self.is_closed(id))
     }
     fn rooms(&self) -> Result<Value, String> {
@@ -2464,4 +2467,39 @@ fn a_connection_in_a_closed_room_is_no_standstill_and_hides_no_other() {
     }
     assert!(m.view("zconn").unwrap().to_string().contains(FETCH_FAILURE));
     assert!(!m.view(&ca).unwrap().to_string().contains(FETCH_FAILURE));
+}
+
+/// Nobody can note the drone's word on the settings then: its silence is none.
+#[test]
+fn a_closed_module_room_is_no_silence_of_the_drone() {
+    let m = Mock::new();
+    run_setup(&m);
+    connected(&m);
+    beat(&m, json!([]));
+    assert_eq!(still(&m), json!([]));
+    let room = m.view("cfg").unwrap()["room"].as_str().unwrap().to_string();
+    m.close(&room);
+    for _ in 0..10 {
+        m.later(60);
+        assert_eq!(still(&m), json!([]));
+    }
+    // opened: the drone gets its time first
+    m.closed.borrow_mut().clear();
+    assert_eq!(still(&m), json!([]));
+}
+
+#[test]
+fn who_reads_a_connection_but_may_not_end_it_is_told_so() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    m.person("ben", "ben@firma.de");
+    m.allow("ben", "r1");
+    m.close("r1");
+    for end in [disconnect, remove] {
+        let e = end(m.as_("ben"), &json!({ "id": c })).unwrap_err();
+        assert_eq!(eid(&e), "pz.not_allowed");
+        // whoever connected it gets as far as the room
+        let e = end(m.as_("anna"), &json!({ "id": c })).unwrap_err();
+        assert_eq!(eid(&e), "room.protected");
+    }
 }

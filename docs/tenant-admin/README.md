@@ -261,8 +261,10 @@ From kernel 0.13.0-beta.6 on a room can be closed: nobody writes in it, not even
 
 - **Nothing new.** No mailbox is connected there, nobody signs in again, and the drone fetches no mails. No mail is lost: after the room is opened the drone goes on where it stopped, at the latest after 60 minutes.
 - **An open sign-in** stays as it is and ends after the room is opened.
-- **`disconnect` and `remove` are refused** with `room.protected`, and the drone keeps the token. Disconnect mailboxes nobody needs before you close the room. To end the access without opening the room, revoke it at Microsoft.
-- **Exception: a connection with an open task.** It also lies in the task tray of the person who has to sign in again. That tray is not closed, so the module can still write the connection, and `disconnect` and `remove` work.
+- **`disconnect` and `remove` are refused** with `room.protected` or `pz.not_allowed`, and the drone keeps the token. Disconnect mailboxes nobody needs before you close the room. To end the access without opening the room, revoke it at Microsoft.
+- **Exception: a connection with an open task.** It also lies in the task tray of the person who has to sign in again. That tray is not closed, so the module can still write the connection, and the person who connected the mailbox can disconnect and remove it.
+- **After opening** the failure list may show once that no mail was fetched for six hours, if the room was closed longer than that. Choose "retry"; when fetching has resumed, the entry stays away.
+- **Do not close the room `postzugang` of the module** or one above it. Then nobody can sign in, open sign-ins do not expire, and a drone that has stopped is not reported.
 
 ### Messages during setup and administration
 
@@ -273,7 +275,7 @@ From kernel 0.13.0-beta.6 on a room can be closed: nobody writes in it, not even
 | `pz.no_drone` | No drone named. | Call `setDrone`. |
 | `pz.not_the_drone` | An account other than the named drone account reports. | Check `setDrone` and the token of the drone. |
 | `pz.not_set_up` | The settings or the room of the module are missing. | Deactivate and reactivate the module, or ask the operator. |
-| `pz.not_allowed` | `connect` or `signIn` without the right to create or change connections in the room, or the room is closed. | Assign `connector`, or open the room. |
+| `pz.not_allowed` | `connect`, `signIn`, `disconnect` or `remove` without the right to create or change connections in the room, or the room is closed. | Assign `connector`, or open the room. |
 | `room.protected` | The room of the connection is closed (protected against writing). | Open the room, then try again. |
 | `pz.mailbox_connected` | The address is already connected in the tenant. | Grant rights to the room of the existing connection, or remove it. |
 | `pz.token_not_dropped` | "Discard" in the failure list for a token that is not deleted. | Repair the drone and retry. After 7 days `forceRemove` is possible. |
@@ -332,7 +334,7 @@ Whoever has rights to the room reads the mails of every mailbox connected there.
 Whoever administers the tenant can bypass the safeguards of the module. Postzugang assumes that these people are trustworthy.
 
 - **Granting rights.** The administrators can give themselves rights to every room and then read the mails of the mailboxes connected there.
-- **Token for the carrier of the module.** Up to kernel 0.13.0-beta.5 the administrators can issue a token for the carrier account `postzugang:system`. The hook recognises only the identity, not the path. The carrier `postzugang:assigner` can only hand on what `postzugang:owner` allows, below the room of the module. With such a token the objects of the module can be written directly, past all hooks.
+- **Token for the carrier of the module.** Before kernel 0.13.0-beta.6 the administrators can issue a token for the carrier account `postzugang:system`. The hook recognises only the identity, not the path. The carrier `postzugang:assigner` can only hand on what `postzugang:owner` allows, below the room of the module. With such a token the objects of the module can be written directly, past all hooks.
 - **`move` bypasses the hooks.** Moving an object into another room triggers no hook. Whoever may move a connection thereby changes who sees and operates it. The notice mail keeps naming the room at the time of the sign-in. Do not move objects of the module.
 - **View of device codes.** The administrators read the code of a running sign-in. With another Microsoft account it is of no use: the drone demands the account of the address.
 - **Installed modules.** Hooks of other modules run in orders of the carrier with its rights. Installed modules count as trusted.

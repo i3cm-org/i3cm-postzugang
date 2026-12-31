@@ -987,15 +987,7 @@ pub fn cancel_sign_in(host: &dyn Host, params: &Value) -> Result<Value, String> 
 fn writable_connection(host: &dyn Host, id: &str) -> Result<Value, String> {
     let v = get_typed(host, id, CONNECTION)?;
     if !host.may(id, "write@postzugang:Connection")? {
-        if host.may(id, "read@postzugang:Connection")? {
-            return Err(error_status(
-                "pz.not_allowed",
-                "you may not change this connection",
-                json!({ "connection": id, "hint": "ask an administrator for the right to connect mailboxes in its room, or whether the room is closed (protected against writing)" }),
-                403,
-            ));
-        }
-        return Err(not_found(id));
+        return Err(refused(host, id)?);
     }
     Ok(v)
 }
@@ -1009,7 +1001,21 @@ fn endable_connection(host: &dyn Host, id: &str) -> Result<Value, String> {
     {
         return Ok(v);
     }
-    Err(not_found(id))
+    Err(refused(host, id)?)
+}
+
+/// Why somebody may not change a connection: who only reads it is told so, for everybody else it is
+/// "not found".
+fn refused(host: &dyn Host, id: &str) -> Result<String, String> {
+    if !host.may(id, "read@postzugang:Connection")? {
+        return Ok(not_found(id));
+    }
+    Ok(error_status(
+        "pz.not_allowed",
+        "you may not change this connection",
+        json!({ "connection": id, "hint": "ask an administrator for the right to connect mailboxes in its room, or whether the room is closed (protected against writing)" }),
+        403,
+    ))
 }
 
 /// `disconnect {id}`: by whoever may write the connection or connected it; it is `getrennt` at once and carries `ForgetToken` until the drone has dropped the token.
@@ -1972,7 +1978,7 @@ pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
         let v = host.get_as_system(id)?;
         if part(&v, DRONE_CHECK).is_none() {
             let ops: Vec<Value> = contact_op(&v, host.now()).into_iter().collect();
-            if !ops.is_empty() {
+            if !ops.is_empty() && writable(host, id, CONFIG)? {
                 host.order_as_system(&guarded(ops, &[&v]))?;
             }
         }
@@ -1994,8 +2000,9 @@ pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String>
     )?;
     let cfg = config(host)?;
     let cfg_id = cfg.get("id").and_then(Value::as_str).unwrap_or_default();
-    // on frozen settings nobody can note that the drone was there: no word is no silence then
-    if ids(&connected).is_empty() || is_frozen(&cfg) {
+    // on frozen settings, or in a closed room, nobody can note that the drone was there: no word is
+    // no silence then. After the room is opened the gap in `checkedAt` gives the drone its time
+    if ids(&connected).is_empty() || is_frozen(&cfg) || !writable(host, cfg_id, DRONE_CHECK)? {
         return Ok(json!({ "failed": [] }));
     }
     let since = |v: &Value, t: &str, name: &str| attr(v, t, name).and_then(|x| parse_ts(&x));
@@ -2050,7 +2057,8 @@ pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String>
         }
         let page = host.query_as_system(FETCH_CHECK, &filter)?;
         for id in ids(&page) {
-            if out_of_time(host, started) {
+            // at least one per run, however slow the host is
+            if after != place && out_of_time(host, started) {
                 break 'pages;
             }
             let v = host.get_as_system(&id)?;
@@ -2200,19 +2208,35 @@ pub fn expire_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String
 /// the other deletions until it is free, but must not keep sign-ins from expiring.
 pub fn delete_ended_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     system_only(host)?;
-    let filter = json!({
-        "where": format!("status in ('fertig', 'abgelaufen', 'abgelehnt', 'abgebrochen') and requestedAt < now() - {KEEP_ENDED_DAYS} days and _frozen = false"),
-        "limit": DELETE_PER_RUN,
-    });
+    let started = host.now();
     let mut views = Vec::new();
-    for id in ids(&host.query_as_system(SIGNIN, &filter)?) {
-        let si = host.get_as_system(&id)?;
-        // one that somebody points at or in a closed room stays; it would make the whole order fail
-        if may_be_deleted(&si, host.now())
-            && writable(host, &id, SIGNIN)?
-            && !is_referenced(&host.blockers_as_system(std::slice::from_ref(&id))?)
-        {
-            views.push((id, si));
+    let mut after: Option<String> = None;
+    // those that stay must not hide the others behind them
+    'pages: for _ in 0..TASK_PAGES {
+        let mut filter = json!({
+            "where": format!("status in ('fertig', 'abgelaufen', 'abgelehnt', 'abgebrochen') and requestedAt < now() - {KEEP_ENDED_DAYS} days and _frozen = false"),
+            "limit": 100,
+        });
+        if let Some(a) = &after {
+            filter["after"] = json!(a);
+        }
+        let page = host.query_as_system(SIGNIN, &filter)?;
+        for id in ids(&page) {
+            if views.len() == DELETE_PER_RUN || out_of_time(host, started) {
+                break 'pages;
+            }
+            let si = host.get_as_system(&id)?;
+            // one that somebody points at or in a closed room stays; it would make the whole order fail
+            if may_be_deleted(&si, host.now())
+                && host.may_as_system(&id, &format!("delete@{SIGNIN}"))?
+                && !is_referenced(&host.blockers_as_system(std::slice::from_ref(&id))?)
+            {
+                views.push((id, si));
+            }
+        }
+        after = page.get("next").and_then(Value::as_str).map(String::from);
+        if after.is_none() {
+            break;
         }
     }
     let deleted: Vec<&String> = views.iter().map(|(id, _)| id).collect();

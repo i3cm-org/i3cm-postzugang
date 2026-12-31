@@ -473,6 +473,8 @@ sign-ins in `fertig`, `abgelaufen`, `abgelehnt` or `abgebrochen` more than 30 da
 Those a living object points at with a reference that protects them stay, and so do those in a closed room. If one cannot be deleted for another reason, for example because
 somebody holds a lock on it, the whole run fails and the next one tries again.
 
+One run looks at up to 500, for about three seconds.
+
 Answer: `{"deleted": [<ids>]}`.
 
 ## Schedule `checkTasks`
@@ -499,7 +501,7 @@ Answer: `{"changed": [<ids>]}`.
 ## Schedule `checkFetching`
 
 Runs every 30 minutes (`FREQ=MINUTELY;INTERVAL=30`), only as the carrier (`pz.system_only`). Without a
-connection in `verbunden`, or with frozen settings, it does nothing. It reports with the kernel's `fail` and `final`:
+connection in `verbunden`, or with settings that are frozen or lie in a closed room, it does nothing. It reports with the kernel's `fail` and `final`:
 
 1. The last run is three hours ago or more: the kernel itself was away. It only notes the time, so the
    drone has until the next run to call `alive`.
@@ -602,7 +604,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.not_found` | 404 | all that take an id; `forceRemove` for non-administrators |
 | `pz.person_required` | 403 | operations for people |
 | `pz.not_set_up` | 409 | all that read the settings or the module room |
-| `pz.not_allowed` | 403 | `connect`; `signIn` for who reads the connection but may not write it, also because its room is closed |
+| `pz.not_allowed` | 403 | `connect`; `signIn`, `disconnect` and `remove` for who reads the connection but may not write it, also because its room is closed |
 | `pz.bad_room` | 422 | `connect` |
 | `pz.too_many_signins` | 409 | `connect`, `signIn` |
 | `pz.no_drone` | 409 | `connect`, `signIn` |

@@ -261,8 +261,10 @@ Ab Kern 0.13.0-beta.6 lässt sich ein Raum abschließen: Niemand schreibt mehr d
 
 - **Nichts Neues.** Dort wird kein Postfach verbunden, niemand meldet sich neu an, und die Drohne holt keine Mails. Es geht keine Mail verloren: Nach dem Öffnen macht die Drohne dort weiter, wo sie aufgehört hat, spätestens nach 60 Minuten.
 - **Eine offene Anmeldung** bleibt, wie sie ist, und endet nach dem Öffnen.
-- **`disconnect` und `remove` werden abgelehnt** mit `room.protected`, und die Drohne behält das Token. Trennen Sie Postfächer, die niemand mehr braucht, bevor Sie den Raum abschließen. Soll der Zugriff enden, ohne den Raum zu öffnen, entziehen Sie ihn bei Microsoft.
-- **Ausnahme: eine Verbindung mit offener Aufgabe.** Sie liegt auch im Aufgabenfach der Person, die sich neu anmelden soll. Dieses Fach ist nicht abgeschlossen, deshalb kann das Modul die Verbindung weiter schreiben, und `disconnect` und `remove` gehen.
+- **`disconnect` und `remove` werden abgelehnt** mit `room.protected` oder `pz.not_allowed`, und die Drohne behält das Token. Trennen Sie Postfächer, die niemand mehr braucht, bevor Sie den Raum abschließen. Soll der Zugriff enden, ohne den Raum zu öffnen, entziehen Sie ihn bei Microsoft.
+- **Ausnahme: eine Verbindung mit offener Aufgabe.** Sie liegt auch im Aufgabenfach der Person, die sich neu anmelden soll. Dieses Fach ist nicht abgeschlossen, deshalb kann das Modul die Verbindung weiter schreiben, und die Person, die das Postfach verbunden hat, kann es trennen und entfernen.
+- **Nach dem Öffnen** kann in der Fehlerliste einmal stehen, dass sechs Stunden lang keine Mail geholt wurde, wenn der Raum länger abgeschlossen war. Wählen Sie „Erneut versuchen“; läuft das Holen wieder, bleibt der Eintrag weg.
+- **Schließen Sie den Raum `postzugang` des Moduls nicht ab,** auch keinen darüber. Sonst kann sich niemand anmelden, offene Anmeldungen laufen nicht ab, und eine ausgefallene Drohne wird nicht gemeldet.
 
 ### Meldungen bei Einrichtung und Verwaltung
 
@@ -273,7 +275,7 @@ Ab Kern 0.13.0-beta.6 lässt sich ein Raum abschließen: Niemand schreibt mehr d
 | `pz.no_drone` | Keine Drohne benannt. | `setDrone` aufrufen. |
 | `pz.not_the_drone` | Ein anderes Konto als das benannte Drohnenkonto meldet. | `setDrone` und das Token der Drohne prüfen. |
 | `pz.not_set_up` | Die Einstellungen oder der Raum des Moduls fehlen. | Modul deaktivieren und wieder aktivieren, oder den Betreiber fragen. |
-| `pz.not_allowed` | `connect` oder `signIn` ohne das Recht, im Raum Verbindungen anzulegen oder zu ändern, oder der Raum ist abgeschlossen. | `connector` zuordnen oder den Raum öffnen. |
+| `pz.not_allowed` | `connect`, `signIn`, `disconnect` oder `remove` ohne das Recht, im Raum Verbindungen anzulegen oder zu ändern, oder der Raum ist abgeschlossen. | `connector` zuordnen oder den Raum öffnen. |
 | `room.protected` | Der Raum der Verbindung ist abgeschlossen (gegen Schreiben geschützt). | Den Raum öffnen, dann noch einmal versuchen. |
 | `pz.mailbox_connected` | Die Adresse ist im Mandanten schon verbunden. | Rechte am Raum der vorhandenen Verbindung vergeben, oder diese entfernen. |
 | `pz.token_not_dropped` | „Verwerfen“ in der Fehlerliste, obwohl das Token noch nicht gelöscht ist. | Drohne reparieren und erneut versuchen. Nach 7 Tagen geht `forceRemove`. |
@@ -332,7 +334,7 @@ Wer Rechte am Raum hat, liest die Mails jedes dort verbundenen Postfachs. Wer di
 Wer den Mandanten verwaltet, kann die Schutzmaßnahmen des Moduls umgehen. Postzugang setzt voraus, dass diese Personen vertrauenswürdig sind.
 
 - **Rechte vergeben.** Die Verwaltung kann sich selbst Rechte an jedem Raum geben und liest dann die Mails der dort verbundenen Postfächer.
-- **Token für die Imperson des Moduls.** Bis Kern 0.13.0-beta.5 kann die Verwaltung ein Token für das Konto `postzugang:system` ausstellen. Der Hook erkennt nur die Identität, nicht den Weg. Mit einem solchen Token lassen sich die Objekte des Moduls direkt schreiben, an allen Hooks vorbei.
+- **Token für die Imperson des Moduls.** Vor Kern 0.13.0-beta.6 kann die Verwaltung ein Token für das Konto `postzugang:system` ausstellen. Der Hook erkennt nur die Identität, nicht den Weg. Mit einem solchen Token lassen sich die Objekte des Moduls direkt schreiben, an allen Hooks vorbei.
 - **`move` läuft an den Hooks vorbei.** Das Verschieben eines Objekts in einen anderen Raum löst keinen Hook aus. Wer eine Verbindung verschieben darf, ändert damit, wer sie sieht und bedient. Die Hinweis-Mail nennt weiter den Raum zur Zeit der Anmeldung. Verschieben Sie Objekte des Moduls nicht.
 - **Sicht auf Gerätecodes.** Die Verwaltung liest den Code einer laufenden Anmeldung. Mit einem anderen Microsoft-Konto nützt er nichts: Die Drohne verlangt das Konto der Adresse.
 - **Installierte Module.** Hooks anderer Module laufen in Aufträgen der Imperson mit deren Rechten. Installierte Module gelten als vertraut.
