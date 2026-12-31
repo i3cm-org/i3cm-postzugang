@@ -62,6 +62,10 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading the drone to version 0.7.3
+
+Up to 0.7.2 a deposit whose report was refused, for example because the room of the mailbox was closed in that moment, could hold up all other deposits of the tenant. Now it rests, and the others go on. Module and way module stay as they are.
+
 ### Upgrading the drone to version 0.7.2
 
 With a closed room (kernel 0.13.0-beta.6 or later) the drone no longer counts a refused mail against that mail. It rests for 60 minutes and then goes on where it stopped. Drone and module can be updated in either order.
@@ -260,6 +264,7 @@ There is no account check any more. **When a person leaves, nothing happens by i
 From kernel 0.13.0-beta.6 on a room can be closed: nobody writes in it, not even the module. For a connection in a closed room this means:
 
 - **Nothing new.** No mailbox is connected there, nobody signs in again, and the drone fetches no mails. No mail is lost: after the room is opened the drone goes on where it stopped, at the latest after 60 minutes.
+- **A deposit** already queued waits until the room is open. If the draft was written just before, it lies in the mailbox once, and `mail` learns of it at the latest 60 minutes after the opening.
 - **An open sign-in** stays as it is and ends after the room is opened.
 - **`disconnect` and `remove` are refused** with `room.protected` or `pz.not_allowed`, and the drone keeps the token. Disconnect mailboxes nobody needs before you close the room. To end the access without opening the room, revoke it at Microsoft.
 - **Exception with kernel 0.13.0-beta.6 only: a connection with an open task.** It also lies in the task tray of the person who has to sign in again. That tray is not closed, so the module can still write the connection, and the person who connected the mailbox can disconnect and remove it. Do not rely on this: from kernel 0.13.0-beta.7 on such a connection is closed like any other.

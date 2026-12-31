@@ -62,6 +62,10 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Umstieg der Drohne auf Fassung 0.7.3
+
+Bis 0.7.2 konnte eine Ablage, deren Meldung abgelehnt wurde, alle anderen Ablagen des Mandanten aufhalten, etwa weil der Raum des Postfachs in diesem Moment abgeschlossen wurde. Jetzt ruht sie, und die anderen gehen weiter. Modul und Wegmodul bleiben, wie sie sind.
+
 ### Umstieg der Drohne auf Fassung 0.7.2
 
 Ist ein Raum abgeschlossen (Kern ab 0.13.0-beta.6), rechnet die Drohne eine abgelehnte Mail nicht mehr dieser Mail an. Sie ruht 60 Minuten und macht dann dort weiter, wo sie aufgehört hat. Drohne und Modul können Sie in beliebiger Reihenfolge aktualisieren.
@@ -260,6 +264,7 @@ Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht
 Ab Kern 0.13.0-beta.6 lässt sich ein Raum abschließen: Niemand schreibt mehr darin, auch das Modul nicht. Für eine Verbindung in einem abgeschlossenen Raum heißt das:
 
 - **Nichts Neues.** Dort wird kein Postfach verbunden, niemand meldet sich neu an, und die Drohne holt keine Mails. Es geht keine Mail verloren: Nach dem Öffnen macht die Drohne dort weiter, wo sie aufgehört hat, spätestens nach 60 Minuten.
+- **Eine Ablage,** die schon eingereiht ist, wartet, bis der Raum offen ist. Wurde der Entwurf kurz vorher geschrieben, liegt er einmal im Postfach, und `mail` erfährt es spätestens 60 Minuten nach dem Öffnen.
 - **Eine offene Anmeldung** bleibt, wie sie ist, und endet nach dem Öffnen.
 - **`disconnect` und `remove` werden abgelehnt** mit `room.protected` oder `pz.not_allowed`, und die Drohne behält das Token. Trennen Sie Postfächer, die niemand mehr braucht, bevor Sie den Raum abschließen. Soll der Zugriff enden, ohne den Raum zu öffnen, entziehen Sie ihn bei Microsoft.
 - **Ausnahme nur mit Kern 0.13.0-beta.6: eine Verbindung mit offener Aufgabe.** Sie liegt auch im Aufgabenfach der Person, die sich neu anmelden soll. Dieses Fach ist nicht abgeschlossen, deshalb kann das Modul die Verbindung weiter schreiben, und die Person, die das Postfach verbunden hat, kann es trennen und entfernen. Verlassen Sie sich nicht darauf: Ab Kern 0.13.0-beta.7 ist eine solche Verbindung abgeschlossen wie jede andere.

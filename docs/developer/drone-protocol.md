@@ -380,7 +380,11 @@ Report format:
 
 Classes: `pending`, `drone`, `auth`, `network`, `kernel`, `server`, `target`, `config`. If the
 order is unreadable or the lock too old before `beginDeposit`, the drone reports nothing; the order
-stays queued. If the lock is too old after it, the drone reports `retry` with `written: false`. The codes per class are listed in the
+stays queued. If the kernel or `mail` refuses the order or its report (a `4xx` other than `429`, such as
+`room.protected` while the room of the mailbox is closed), the drone lets this order rest for 1, 5, 15, then
+60 minutes and takes the next one. The list still names the resting order, so the drone locks as many orders more
+as are resting, at most 100 together, and works the first that is not. It keeps no journal: when the order's turn comes, `begun` tells it to search
+and not to write. If the lock is too old after it, the drone reports `retry` with `written: false`. The codes per class are listed in the
 [operator guide](../operator/README.md#deposit-report-to-the-mail-module).
 
 A target with another `access` is a test access over plain IMAP: the server must be listed in

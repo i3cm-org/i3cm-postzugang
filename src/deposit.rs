@@ -355,7 +355,7 @@ pub fn drafts_folder(
     }
 }
 
-/// Abstand nach einem Fehlschlag je Postfach: 1, 5, 15, dann 60 Minuten.
+/// Abstand nach einem Fehlschlag je Postfach und je Ablage (`paused_key`): 1, 5, 15, dann 60 Minuten.
 pub type Backoff = std::collections::HashMap<String, (u32, Instant)>;
 
 fn backoff_due(b: &Backoff, id: &str) -> bool {
@@ -903,13 +903,32 @@ fn report(k: &Kern, id: &str, lock: &str, o: &Outcome) -> Result<Value, String> 
 /// Abstand zwischen zwei Meldungen derselben Ablage, wenn keine Antwort kam.
 const REPORT_AGAIN: Duration = Duration::from_secs(if cfg!(test) { 0 } else { 5 });
 
+/// Schlüssel einer Ablage im `Backoff`, neben denen der Postfächer.
+fn paused_key(id: &str) -> String {
+    format!("deposit:{id}")
+}
+
+/// Der Kern hat abgelehnt, nicht nur gerade keine Zeit gehabt.
+fn refused(e: &str) -> bool {
+    e.contains("Kern 4") && !e.contains("Kern 429")
+}
+
 /// Abarbeiten der eingereihten Ablagen: je Umlauf eine, per Sperre über den Filter.
-fn deposits(opener: &dyn Opener, k: &Kern, log: &mut Vec<String>) {
+///
+/// Lehnt der Kern den Auftrag oder seine Meldung ab (etwa `room.protected`: der Raum des Postfachs
+/// ist abgeschlossen, der Auftrag liegt im offenen Arbeitsraum), ruht diese Ablage eine Weile. Der
+/// Filter nennt sie trotzdem weiter und immer in derselben Reihenfolge; deshalb sperrt die Drohne
+/// um so viele mehr, wie gerade ruhen (der Kern erlaubt 100), und nimmt die erste, die nicht ruht.
+fn deposits(opener: &dyn Opener, k: &Kern, b: &mut Backoff, log: &mut Vec<String>) {
     const TTL: u64 = 600;
+    let resting = b
+        .keys()
+        .filter(|key| key.starts_with("deposit:") && !backoff_due(b, key))
+        .count();
     let taken = Instant::now();
     let lock = match k.call(
         k.req("POST", "/v1/locks"),
-        Some(json!({"filter": READY_TO_DEPOSIT, "limit": 1, "mode": "write", "ttl": TTL})),
+        Some(json!({"filter": READY_TO_DEPOSIT, "limit": (resting + 1).min(100), "mode": "write", "ttl": TTL})),
     ) {
         Ok(l) => l,
         Err(e) => {
@@ -935,7 +954,8 @@ fn deposits(opener: &dyn Opener, k: &Kern, log: &mut Vec<String>) {
         .unwrap_or_default();
     // vor dem APPEND muss noch die Hälfte der Frist übrig sein
     let deadline = taken + Duration::from_secs(TTL / 2);
-    for id in ids {
+    let next = ids.into_iter().find(|id| backoff_due(b, &paused_key(id)));
+    if let Some(id) = next {
         let o = run_job(opener, k, &id, &lk, deadline);
         let what = match &o {
             Outcome::Deposited { uid, .. } => format!(
@@ -947,7 +967,17 @@ fn deposits(opener: &dyn Opener, k: &Kern, log: &mut Vec<String>) {
             Outcome::Unclear { class, code, .. } => format!("unklar ({class}/{code})"),
             Outcome::Skip(why) => format!("nicht gemeldet ({why})"),
         };
-        match report(k, &id, &lk, &o) {
+        let told = report(k, &id, &lk, &o);
+        let pause = match (&told, &o) {
+            (Err(e), _) | (Ok(_), Outcome::Skip(e)) => refused(e),
+            _ => false,
+        };
+        if pause {
+            backoff_fail(b, &paused_key(&id));
+        } else {
+            b.remove(&paused_key(&id));
+        }
+        match told {
             Ok(_) => log.push(format!("Ablage {id}: {what}")),
             Err(e) => log.push(format!("Ablage {id}: {what}, Meldung: {e}")),
         }
@@ -958,7 +988,7 @@ fn deposits(opener: &dyn Opener, k: &Kern, log: &mut Vec<String>) {
 /// Ein Umlauf: Ordner suchen, dann eine Sperre voll Ablagen. Fehler stehen in `log`.
 pub fn round(opener: &dyn Opener, k: &Kern, backoff: &mut Backoff, log: &mut Vec<String>) {
     resolve_folders(opener, k, backoff, log);
-    deposits(opener, k, log);
+    deposits(opener, k, backoff, log);
 }
 
 pub fn new_backoff() -> Backoff {
@@ -1202,7 +1232,12 @@ mod tests {
                     .any(|h| h.field.equiv("I3cm-Lock") && h.value.as_str() == "lk_1");
                 let name = path.rsplit('/').next().unwrap().to_string();
                 let (code, answer) = match name.as_str() {
-                    "locks" => (200, json!({"lock": "lk_1", "objects": ["d1"]})),
+                    "locks" => {
+                        let n = body["limit"].as_u64().unwrap() as usize;
+                        let queue = ["d1", "d2"];
+                        let taken = &queue[..n.min(queue.len())];
+                        (200, json!({"lock": "lk_1", "objects": taken}))
+                    }
                     "depositJob" => {
                         let eml = format!("Subject: x\r\nX-I3cm-Deposit-Id: {DID}\r\n\r\nhi\r\n");
                         let target =
@@ -1247,7 +1282,7 @@ mod tests {
         let m = mailbox(there, how);
         let (k, calls) = kernel(begun, begin, 0);
         let o = FakeOpener(m.addr.clone(), Default::default());
-        deposits(&o, &k, &mut Vec::new());
+        deposits(&o, &k, &mut Backoff::new(), &mut Vec::new());
         let calls = calls.lock().unwrap();
         let last = calls.last().unwrap();
         assert_eq!(last.0, "deposited");
@@ -1390,7 +1425,7 @@ mod tests {
         let m = mailbox(0, Append::Uid);
         let (k, calls) = kernel(false, ok(), 2);
         let o = FakeOpener(m.addr.clone(), Default::default());
-        deposits(&o, &k, &mut Vec::new());
+        deposits(&o, &k, &mut Backoff::new(), &mut Vec::new());
         let n = |x: &str| calls.lock().unwrap().iter().filter(|c| c.0 == x).count();
         assert_eq!((n("deposited"), n("beginDeposit")), (3, 1));
         assert_eq!(*m.appends.lock().unwrap(), 1);
@@ -1406,7 +1441,7 @@ mod tests {
                 }
             }
             let (k, calls) = kernel(begun, ok(), 0);
-            deposits(&No(refusal), &k, &mut Vec::new());
+            deposits(&No(refusal), &k, &mut Backoff::new(), &mut Vec::new());
             let c = calls.lock().unwrap().last().unwrap().1.clone();
             c
         };
@@ -1442,23 +1477,46 @@ mod tests {
         let refusal = (400, json!({"error_id": "room.protected"}));
         let (k, calls) = kernel_answering(false, ok(), 1, refusal);
         let o = FakeOpener(m.addr.clone(), Default::default());
-        deposits(&o, &k, &mut Vec::new());
+        let mut b = Backoff::new();
+        deposits(&o, &k, &mut b, &mut Vec::new());
         assert_eq!(calls.lock().unwrap().len(), 3, "one report");
-        deposits(&o, &k, &mut Vec::new());
+        // meanwhile it rests, and the next one in the queue has its turn
+        deposits(&o, &k, &mut b, &mut Vec::new());
+        // its time has come
+        b.get_mut("deposit:d1").unwrap().1 = Instant::now();
+        deposits(&o, &k, &mut b, &mut Vec::new());
+        assert!(b.is_empty());
         let calls = calls.lock().unwrap();
-        let ops: Vec<&str> = calls.iter().map(|c| c.0.as_str()).collect();
+        let ops: Vec<(&str, &str)> = calls
+            .iter()
+            .map(|c| (c.0.as_str(), c.1["id"].as_str().unwrap()))
+            .collect();
         assert_eq!(
             ops,
             [
-                "depositJob",
-                "beginDeposit",
-                "deposited",
-                "depositJob",
-                "deposited"
+                ("depositJob", "d1"),
+                ("beginDeposit", "d1"),
+                ("deposited", "d1"),
+                ("depositJob", "d2"),
+                ("deposited", "d2"),
+                ("depositJob", "d1"),
+                ("deposited", "d1"),
             ]
         );
-        assert_eq!(calls[4].1["status"], json!("deposited"));
+        assert_eq!(calls[6].1["status"], json!("deposited"));
         assert_eq!(*m.appends.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn only_a_refusal_lets_a_deposit_rest() {
+        for (status, rests) in [(400, true), (403, true), (429, false), (502, false)] {
+            let m = mailbox(0, Append::Uid);
+            let (k, _) = kernel_answering(false, ok(), 3, (status, json!({})));
+            let o = FakeOpener(m.addr.clone(), Default::default());
+            let mut b = Backoff::new();
+            deposits(&o, &k, &mut b, &mut Vec::new());
+            assert_eq!(b.contains_key("deposit:d1"), rests, "{status}");
+        }
     }
 
     #[test]
@@ -1466,7 +1524,7 @@ mod tests {
         let m = mailbox(0, Append::BreakAndGone);
         let (k, calls) = kernel(false, ok(), 1);
         let o = FakeOpener(m.addr.clone(), Default::default());
-        deposits(&o, &k, &mut Vec::new());
+        deposits(&o, &k, &mut Backoff::new(), &mut Vec::new());
         let calls = calls.lock().unwrap();
         assert_eq!(calls.iter().filter(|c| c.0 == "deposited").count(), 1);
     }
@@ -1492,10 +1550,10 @@ mod tests {
         // all three reports of the first round get lost
         let (k, calls) = kernel(false, ok(), 3);
         let o = FakeOpener(m.addr.clone(), Default::default());
-        deposits(&o, &k, &mut Vec::new());
+        deposits(&o, &k, &mut Backoff::new(), &mut Vec::new());
         assert_eq!(*m.there.lock().unwrap(), 1);
         *m.there.lock().unwrap() = 0;
-        deposits(&o, &k, &mut Vec::new());
+        deposits(&o, &k, &mut Backoff::new(), &mut Vec::new());
         assert_eq!(*m.appends.lock().unwrap(), 1);
         let last = calls.lock().unwrap().last().unwrap().1.clone();
         assert_eq!(last["status"], json!("unclear"));

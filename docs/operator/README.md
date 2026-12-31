@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.7.2) with its two tools, matching the module `postzugang` 0.13.0.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.7.3) with its two tools, matching the module `postzugang` 0.13.0.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 
@@ -405,6 +405,8 @@ Any caller can also receive `pz.unknown_operation` (no such operation) and `pz.s
 ### Deposit (report to the `mail` module)
 
 "Later" means: the drone reports `retry`, `mail` submits the order again. "Final" means `failed`: nothing was written. "Unclear" means: the draft may lie in the mailbox, or the person has already sent or moved it. The drone does not write it again; the person looks into the mailbox and deposits again if needed.
+
+If the kernel or `mail` refuses the report itself, the log says `Meldung: Kern 400: …`. The order then rests for 1, 5, 15, then 60 minutes while the others go on. This is what happens while the room of the mailbox is closed (`room.protected`): the draft is written at most once, and its result is reported after the room is opened.
 
 From version 0.6.0 depositing needs `mail` 0.22.4 or later: before it writes, the drone has `mail` note that it begins (`beginDeposit`). When a later attempt finds this note, the drone only searches; every "final" of the table then becomes "unclear".
 
