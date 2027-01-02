@@ -96,6 +96,12 @@ const FETCH_IDLE: Duration = Duration::from_secs(5 * 60);
 const ALIVE_EVERY: Duration = Duration::from_secs(60 * 60);
 /// So viele Verbindungen nennt sie je Aufruf.
 const ALIVE_MAX: usize = 50;
+/// So viele Objekte nimmt der Kern je Sperre an.
+const LOCK_MAX: usize = 100;
+/// So oft sieht die Drohne nach, ob jemand das Holen einer Verbindung wieder einschaltet.
+const FETCH_PAUSED: Duration = Duration::from_secs(60);
+/// So oft fragt sie während einer Scheibe, ob jemand das Holen gerade pausiert.
+const PAUSE_ASK: Duration = Duration::from_secs(5);
 /// Ist eine Meldung fällig? Nur nach einem Erfolg seit der letzten: Bleibt das Holen an
 /// irgendeiner Stelle stecken, hört die Meldung von selbst auf.
 fn word_due(fine: Option<Instant>, told: Option<Instant>, now: Instant) -> bool {
@@ -183,6 +189,8 @@ pub struct Conn {
     pub owner: String,
     /// trägt den Auftrag, das Token zu verwerfen
     pub forgetting: bool,
+    /// jemand hat das Holen pausiert; das Token bleibt
+    pub fetch_paused: bool,
 }
 
 /// Die Wartezeit nach einem Fehlversuch, wie im Kern: 60 s, je Versuch verdoppelt, höchstens 1 h.
@@ -200,6 +208,7 @@ pub fn conn_of(view: &Value) -> Option<Conn> {
         address: s(p, "address"),
         owner: s(p, "ownerId"),
         forgetting: part(view, "postzugang:ForgetToken").is_some(),
+        fetch_paused: !s(p, "fetchPausedAt").is_empty(),
     })
 }
 
@@ -761,6 +770,8 @@ impl Tenant {
             if ids.is_empty() {
                 return;
             }
+            // mehr lehnt der Kern je Sperre ab; der Rest kommt im nächsten Umlauf
+            ids.truncate(LOCK_MAX);
             body["objects"] = json!(ids);
         } else {
             w.forget_wait.clear();
@@ -813,9 +824,7 @@ impl Tenant {
             }
         }
         // immer freigeben: eine ablaufende Sperre zählte als Fehlversuch
-        let _ = self
-            .k
-            .call(self.k.req("DELETE", &format!("/v1/locks/{lk}")), None);
+        crate::deposit::release(&self.k, lk);
     }
 
     /// Die Arbeit an den gesperrten Verbindungen. Antwortet mit den gescheiterten: Verbindung,
@@ -1099,6 +1108,9 @@ impl Tenant {
         if conn.status != "verbunden" || conn.generation != e.generation {
             return FETCH_IDLE;
         }
+        if conn.fetch_paused {
+            return self.rest_paused(c);
+        }
         // ohne gültiges importSince wird nicht geholt (nie „alles“ aus Versehen)
         let Some(since) = part(&view, "postzugang:Connection")
             .map(|p| s(p, "importSince"))
@@ -1153,7 +1165,16 @@ impl Tenant {
             bytes: 64 << 20,
             deadline,
         };
-        let stop = || crate::STOP.load(Ordering::SeqCst);
+        // wer pausiert, will vielleicht gleich den Raum abschließen: nicht erst nach der Scheibe ruhen
+        let asked = std::cell::Cell::new(Instant::now());
+        let paused = std::cell::Cell::new(false);
+        let stop = || {
+            if !paused.get() && asked.get().elapsed() >= PAUSE_ASK {
+                paused.set(self.fetch_is_paused(c));
+                asked.set(Instant::now());
+            }
+            paused.get() || crate::STOP.load(Ordering::SeqCst)
+        };
         let mut save = |s: &fetch::State| s.save(&path);
         let mut lines = Vec::new();
         let p = fetch::pass(
@@ -1181,6 +1202,10 @@ impl Tenant {
                 "Holen {c}: {} neu, {} schon da, {} übersprungen",
                 p.imported, p.duplicates, p.skipped
             ));
+        }
+        // pausiert und abgeschlossen, während geholt wurde: kein Fehler der Verbindung
+        if paused.get() || (p.stop.is_some() || p.infra.is_some()) && self.fetch_is_paused(c) {
+            return self.rest_paused(c);
         }
         if p.infra.is_none() {
             self.fetch
@@ -1242,6 +1267,21 @@ impl Tenant {
         }
         self.report_import(c, state, error.as_deref(), log);
         next
+    }
+
+    /// Hat jemand das Holen dieser Verbindung pausiert? Keine Antwort heißt nein.
+    fn fetch_is_paused(&self, c: &str) -> bool {
+        matches!(self.k.view(c), Ok(Some(v)) if conn_of(&v).is_some_and(|x| x.fetch_paused))
+    }
+
+    /// Eine pausierte Verbindung ruht: kein Lebenszeichen für sie, und nach dem Einschalten erfährt
+    /// der Kern den Zustand neu, denn das Pausieren hat ihn auf „aus“ gesetzt.
+    fn rest_paused(&self, c: &str) -> Duration {
+        self.note_fetch(c, false);
+        let mut f = self.fetch.lock().unwrap_or_else(|p| p.into_inner());
+        f.reported.remove(c);
+        f.infra_since.remove(c);
+        FETCH_PAUSED
     }
 
     /// Merkt sich, ob das Holen in Ordnung ist. Nach einem Fehler erfährt der Kern sofort, dass es
@@ -2110,6 +2150,7 @@ mod tests {
             address: "anna@firma.de".into(),
             owner: "acc-anna".into(),
             forgetting: false,
+            fetch_paused: false,
         }
     }
 
@@ -2443,6 +2484,61 @@ mod tests {
         t.note_fetch("c1", true);
         assert_eq!(alive_calls(), 2);
         assert!(told());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_paused_connection_rests_without_a_report() {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let calls: Arc<Mutex<Vec<String>>> = Default::default();
+        let seen = calls.clone();
+        std::thread::spawn(move || {
+            for r in server.incoming_requests() {
+                seen.lock()
+                    .unwrap()
+                    .push(format!("{} {}", r.method(), r.url()));
+                let view = json!({"id": "c1", "parts": [{"type": "postzugang:Connection", "attributes": {
+                    "status": "verbunden", "generation": 2, "address": "anna@firma.de",
+                    "fetchPausedAt": "2027-01-02T08:00:00Z"}}]});
+                let _ = r.respond(tiny_http::Response::from_string(view.to_string()));
+            }
+        });
+        let tool = |name| Tool {
+            name,
+            runner: "http://127.0.0.1:1".into(),
+            imap: "127.0.0.1:1".into(),
+            workdir: "/work/pz".into(),
+            davmail: "/davmail/entrypoint.sh".into(),
+        };
+        let dir = std::env::temp_dir().join(format!("pz-rest-{}", crate::random_hex(8)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store =
+            Store::open_with(dir.join("store").to_str().unwrap(), &[7u8; 48], None, true).unwrap();
+        let t = Tenant::new(
+            Kern::new(base, "account".into()),
+            tool("signin"),
+            tool("work"),
+            store,
+            None,
+            "demo".into(),
+            true,
+        );
+        {
+            let mut f = t.fetch.lock().unwrap();
+            f.reported.insert("c1".into(), "fertig/".into());
+            f.fine.insert("c1".into(), Instant::now());
+        }
+        let mut log = Vec::new();
+        let next = t.fetch_one(&entry(), Instant::now() + FETCH_SLICE, &mut log);
+        assert_eq!(next, FETCH_PAUSED);
+        assert!(log.is_empty(), "{log:?}");
+        // one look at the connection, no work process, no report
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        // afterwards the state is told anew, and no sign of life goes out for it meanwhile
+        let f = t.fetch.lock().unwrap();
+        assert!(f.reported.is_empty() && f.fine.is_empty());
+        drop(f);
         let _ = std::fs::remove_dir_all(dir);
     }
 

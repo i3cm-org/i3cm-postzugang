@@ -921,6 +921,8 @@ fn refused(e: &str) -> bool {
 /// um so viele mehr, wie gerade ruhen (der Kern erlaubt 100), und nimmt die erste, die nicht ruht.
 fn deposits(opener: &dyn Opener, k: &Kern, b: &mut Backoff, log: &mut Vec<String>) {
     const TTL: u64 = 600;
+    // Ablagen, die es nicht mehr gibt, kommen nie wieder dran: ihre Einträge nach einem Tag verwerfen
+    b.retain(|key, (_, at)| !key.starts_with("deposit:") || at.elapsed().as_secs() < 86_400);
     let resting = b
         .keys()
         .filter(|key| key.starts_with("deposit:") && !backoff_due(b, key))
@@ -982,7 +984,18 @@ fn deposits(opener: &dyn Opener, k: &Kern, b: &mut Backoff, log: &mut Vec<String
             Err(e) => log.push(format!("Ablage {id}: {what}, Meldung: {e}")),
         }
     }
-    let _ = k.call(k.req("DELETE", &format!("/v1/locks/{lk}")), None);
+    release(k, &lk);
+}
+
+/// Gibt eine Sperre frei, bei einem Netzfehler bis zu dreimal: Eine liegen gebliebene Sperre hielte
+/// alle ihre Objekte bis zu ihrem Ablauf auf, und der Ablauf kann als Fehlversuch zählen.
+pub(crate) fn release(k: &Kern, lock: &str) {
+    for _ in 0..3 {
+        match k.call(k.req("DELETE", &format!("/v1/locks/{lock}")), None) {
+            Err(e) if !refused(&e) => std::thread::sleep(REPORT_AGAIN / 5),
+            _ => return,
+        }
+    }
 }
 
 /// Ein Umlauf: Ordner suchen, dann eine Sperre voll Ablagen. Fehler stehen in `log`.

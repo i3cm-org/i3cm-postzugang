@@ -6,7 +6,7 @@ import type { CarrierDef, FilterDef, HookDef, OperationDef, ProfileDef, Schedule
  * The token never lies in the kernel; the module holds the state, the drone holds the token. `mail` does not know this module: it reads a
  * connection as a plain object by id. Not mandatory.
  */
-export const module = { name: "postzugang", requires: ["base", "dms", "mail", "tasks"], version: "0.13.0", minKernel: "0.13.0-beta.5" };
+export const module = { name: "postzugang", requires: ["base", "dms", "mail", "tasks"], version: "0.14.0", minKernel: "0.13.0-beta.5" };
 export const rooms: string[] = ["postzugang"];
 
 export const profiles: ProfileDef[] = [
@@ -81,6 +81,8 @@ export const filters: Record<string, FilterDef> = {
   signInsOpen: { type: "postzugang:SignIn", where: "status in ('wartet', 'angefordert', 'code') and _frozen = false" },
   /** Connections whose token the drone has to drop; it takes them with a lock by this filter, which leaves out failed work. */
   tokensToForget: { type: "postzugang:ForgetToken", where: "requestedAt.exists()" },
+  /** Connections the drone works on: signed in with fetching on, or with a sign-in running. One whose fetching is paused is not among them. */
+  connectionsAtWork: { type: "postzugang:Connection", where: "status = 'anmeldung' or (status = 'verbunden' and not(fetchPausedAt.exists()))" },
 };
 
 export const operations: OperationDef[] = [
@@ -88,6 +90,8 @@ export const operations: OperationDef[] = [
   { name: "connect", impersonates: ["system", "assigner"], humanOnly: true },
   { name: "signIn", impersonates: ["system", "assigner"], humanOnly: true },
   { name: "cancelSignIn", impersonates: ["system"] },
+  { name: "pauseFetching", impersonates: ["system"] },
+  { name: "resumeFetching", impersonates: ["system"] },
   { name: "disconnect", impersonates: ["system"] },
   { name: "remove", impersonates: ["system"] },
   { name: "forceRemove", impersonates: ["system"] },
@@ -106,6 +110,7 @@ export const operations: OperationDef[] = [
   // hooks, lifecycle, schedule
   { name: "checkWrite", impersonates: ["system"] },
   { name: "setup", impersonates: ["system", "assigner"], hookOnly: true },
+  { name: "finishSetup", impersonates: ["system"] },
   { name: "expireSignIns", impersonates: ["system"] },
   { name: "deleteEndedSignIns", impersonates: ["system"] },
   { name: "checkTasks", impersonates: ["system"] },
@@ -152,6 +157,8 @@ export const schedules: ScheduleDef[] = [
   { op: "expireSignIns", rrule: "FREQ=MINUTELY;INTERVAL=5" },
   /** Ended sign-ins are deleted 30 days after they were asked for. */
   { op: "deleteEndedSignIns", rrule: "FREQ=HOURLY;INTERVAL=1" },
+  /** What an update passed over because its room was closed is done once the room is open. */
+  { op: "finishSetup", rrule: "FREQ=HOURLY;INTERVAL=1" },
   /** Tasks of expired connections stay open and with somebody who has an active account. */
   { op: "checkTasks", rrule: "FREQ=HOURLY;INTERVAL=1" },
   /** A standstill of fetching, or of the drone, goes into the failure list. */

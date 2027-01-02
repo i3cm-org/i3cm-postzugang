@@ -19,12 +19,20 @@
     <dt data-label="importState">Fetching</dt><dd><postzugang-value key="importState"></postzugang-value></dd>
     <dt data-label="importAt">Fetching reported</dt><dd data-attr="importAt"></dd>
     <dt data-label="importError">Fetching error</dt><dd data-attr="importError"></dd>
+    <dt data-label="fetchPausedAt">Fetching paused since</dt><dd data-attr="fetchPausedAt"></dd>
   </dl>
+  <postzugang-when filled="fetchPausedAt" hidden><p data-label="pausedHint">Fetching is paused: no new mails come in. The sign-in stays; after resuming, the drone fetches what arrived meanwhile.</p></postzugang-when>
   <postzugang-refresh status="anmeldung"></postzugang-refresh>
   <postzugang-forgetting hidden><p data-label="forgettingHint">The drone is still deleting the token. Until then no new sign-in is possible; a connection to be removed goes afterwards.</p></postzugang-forgetting>
   <p data-label="signInHint">A running sign-in with its code is in the tree below this connection.</p>
   <p data-label="revokeHintText">After disconnecting, also remove the app "DavMail" at Microsoft (My Account, Apps), so that old copies of the sign-in no longer hold.</p>
   <base-action op="postzugang/signIn" params='{"id": "{id}"}' confirm="Start a new sign-in for this mailbox? / Für dieses Postfach neu anmelden?" data-label="actionSignIn">Sign in again</base-action>
+  <postzugang-when status="verbunden anmeldung abgelaufen fehler" empty="fetchPausedAt" hidden>
+    <base-action op="postzugang/pauseFetching" params='{"id": "{id}"}' confirm="Pause fetching for this mailbox? / Holen für dieses Postfach pausieren?" data-label="actionPause">Pause fetching</base-action>
+  </postzugang-when>
+  <postzugang-when filled="fetchPausedAt" hidden>
+    <base-action op="postzugang/resumeFetching" params='{"id": "{id}"}' data-label="actionResume">Resume fetching</base-action>
+  </postzugang-when>
   <base-action op="postzugang/disconnect" params='{"id": "{id}"}' confirm="Disconnect this mailbox? / Dieses Postfach trennen?" data-label="actionDisconnect">Disconnect</base-action>
   <base-action op="postzugang/remove" params='{"id": "{id}"}' confirm="Remove this connection? / Diese Verbindung entfernen?" data-label="actionRemove">Remove</base-action>
 </template>
