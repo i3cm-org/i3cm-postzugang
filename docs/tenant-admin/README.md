@@ -62,6 +62,12 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading to version 0.14.0 and the drone to 0.8.0
+
+Update the drone first, then the module. New is **Pause fetching** on a connection: the drone fetches no more mails from this mailbox, and the sign-in stays. An older drone does not know the pause and would go on fetching although the connection shows it as paused. Connections that exist go on as before; nobody has to do anything.
+
+What an update passed over because a room was closed, the module now does by itself within an hour after the room is opened.
+
 ### Upgrading the drone to version 0.7.3
 
 Up to 0.7.2 a deposit whose report was refused, for example because the room of the mailbox was closed in that moment, could hold up all other deposits of the tenant. Now it rests, and the others go on. Module and way module stay as they are.
@@ -213,6 +219,8 @@ Principles:
 | `connect {room, address, importSince, label?}` | Whoever may create connections in the room | Creates the connection in the room and starts a sign-in. At most 5 sign-ins per person and hour. |
 | `signIn {id}` | Whoever may write the connection | Starts a new sign-in for an existing connection. |
 | `cancelSignIn {id}` | The person who started the sign-in | Cancels the sign-in. |
+| `pauseFetching {id}` | Anyone who may write the connection or who created it, or the administrators | The drone fetches no more mails from this mailbox. The sign-in and deposits stay. |
+| `resumeFetching {id}` | Anyone who may write the connection | The drone goes on where it stopped, without a new sign-in. |
 | `disconnect {id}` | Anyone who may write the connection or who created it | The connection becomes `getrennt` at once. The drone deletes the token. |
 | `remove {id}` | Anyone who may write the connection or who created it, or the administrators | The drone deletes the token. After that the module deletes the connection. The administrators may do this in every state. |
 | `forceRemove {id}` | Only the administrators | Deletes a connection whose token the drone has not deleted for at least 7 days, for the case that the drone no longer answers; or a frozen connection, at once. |
@@ -224,7 +232,7 @@ The drone reports through operations of its own: `signInStart`, `signInCode`, `s
 
 **When the drone cannot delete a token,** it tries for about 14 hours. Then the connection is in the failure list under "forget", with the step that failed. Have the operator repair the drone, then choose "retry". "Discard" is refused (`pz.token_not_dropped`), because the token would stay in the drone unnoticed. The profile `postzugang:admin` sees the list and may retry. Independently of that, the person who connected the mailbox gets the task to revoke the access at Microsoft after 24 hours.
 
-**When fetching stands still** for six hours, it is in the failure list under "fetch". One entry on the settings of the module means that the drone as a whole is silent: have the operator look at it. An entry on a connection means that only this mailbox is not fetched; the log names the error. After the repair choose "retry"; the entry does not go by itself. If fetching still stands, it is back within half an hour. "Discard" is refused (`pz.still_watched`). For a mailbox nobody needs any more, disconnect it, then "retry" clears the entry. A paused drone is not reported as long as it runs; one that is switched off is.
+**When fetching stands still** for six hours, it is in the failure list under "fetch". One entry on the settings of the module means that the drone as a whole is silent: have the operator look at it. An entry on a connection means that only this mailbox is not fetched; the log names the error. After the repair choose "retry"; the entry does not go by itself. If fetching still stands, it is back within half an hour. "Discard" is refused (`pz.still_watched`). For a mailbox nobody needs any more, disconnect it, then "retry" clears the entry. A paused drone is not reported as long as it runs; one that is switched off is. A connection whose fetching is paused is not reported.
 
 After `forceRemove` the token can still be in the store of the drone. The drone removes the entry during reconciliation, at the earliest 24 hours after it first noticed that the connection is missing. In this case have the access revoked at Microsoft. The same holds after every `remove`: the connection is deleted afterwards, and i3cm no longer reminds of the revocation.
 
@@ -263,6 +271,7 @@ There is no account check any more. **When a person leaves, nothing happens by i
 
 From kernel 0.13.0-beta.6 on a room can be closed: nobody writes in it, not even the module. For a connection in a closed room this means:
 
+- **Pause the fetching first** on the connections in the room (`pauseFetching`) and resume it after the opening (`resumeFetching`). Then the drone tries nothing there, no entry appears in the failure list, and after resuming it goes on within a minute or two. What follows about fetching holds for connections that are not paused.
 - **Nothing new.** No mailbox is connected there, nobody signs in again, and the drone fetches no mails. No mail is lost: after the room is opened the drone goes on where it stopped, at the latest after 60 minutes.
 - **A deposit** already queued waits until the room is open. If the draft was written just before, it lies in the mailbox once, and `mail` learns of it at the latest 60 minutes after the opening.
 - **An open sign-in** stays as it is and ends after the room is opened.

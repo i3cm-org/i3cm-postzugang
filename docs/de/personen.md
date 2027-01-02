@@ -139,12 +139,24 @@ Der Zustand des Holens steht an der Verbindung (`importState`):
 
 | Zustand (Anzeige) | Bedeutung |
 |---|---|
-| `aus` (Aus) | Noch nichts geholt. |
+| `aus` (Aus) | Noch nichts geholt, oder das Holen ist pausiert. |
 | `läuft` (Läuft) | Ein Durchgang ist noch nicht am Ende. |
 | `fertig` (Aktuell) | Alles bis jetzt ist geholt. |
-| `fehler` (Fehler) | `mail` hat mindestens eine Nachricht abgewiesen, oder das Holen wurde angehalten. Die Kennung steht unter „Fehler beim Holen“. Neue Mails holt die Drohne trotzdem weiter. Abgewiesene Nachrichten versucht sie nach 1 Stunde, nach 4 Stunden und danach täglich erneut. |
+| `fehler` (Fehler) | `mail` hat mindestens eine Nachricht abgewiesen, oder die Drohne musste das Holen anhalten. Die Kennung steht unter „Fehler beim Holen“. Neue Mails holt die Drohne trotzdem weiter. Abgewiesene Nachrichten versucht sie nach 1 Stunde, nach 4 Stunden und danach täglich erneut. |
 
 Die Sicht **Verbindungen** zeigt ihn an der Verbindung als „Holen“, dazu „Fehler beim Holen“.
+
+### Das Holen pausieren
+
+Sie können das Holen eines Postfachs eine Zeit lang anhalten, ohne es zu trennen. Die Anmeldung bleibt bestehen, Sie brauchen danach keinen neuen Code.
+
+1. Wählen Sie an der Verbindung **Holen pausieren**. Das darf, wer die Verbindung bedienen darf oder sie angelegt hat, und die Verwaltung.
+2. Nach wenigen Sekunden holt die Drohne keine Mails mehr. Die Verbindung bleibt „Verbunden“ und zeigt, seit wann sie pausiert ist. Entwürfe werden weiter abgelegt.
+3. Wählen Sie **Holen fortsetzen**, wenn wieder Mails hereinkommen sollen. Das darf, wer die Verbindung bedienen darf. Nach ein bis zwei Minuten macht die Drohne dort weiter, wo sie aufgehört hat, und holt nach, was inzwischen eingegangen ist.
+
+Beispiel: Der Raum „Buchhaltung 2026“ soll abgeschlossen werden. Jemand pausiert das Holen des Postfachs darin, dann wird der Raum abgeschlossen. Ist er wieder offen, wählt die Person **Holen fortsetzen**, und die Mails aus dieser Zeit kommen herein.
+
+Eine neue Anmeldung beendet die Pause nicht. Dauert eine Pause Monate, kann Microsoft die Anmeldung verfallen lassen; dann melden Sie sich neu an.
 
 ## Entwürfe ablegen
 
