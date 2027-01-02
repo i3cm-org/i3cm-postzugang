@@ -255,9 +255,11 @@ impl Host for Mock {
                 continue;
             }
             if let Some(w) = filter.get("where").and_then(Value::as_str) {
-                if w.contains("_frozen = false") && o.frozen {
+                if (w.contains("_frozen = false") || w.ends_with("ToFinish")) && o.frozen {
                     continue;
                 }
+                // the kernel refuses a path over a reference in a free query
+                assert!(!w.contains("owner") && !w.contains("requestedBy."), "{w}");
                 let allowed: Vec<&str> = w.split('\'').skip(1).step_by(2).collect();
                 if w.starts_with("status in")
                     && !allowed.contains(&p.get("status").and_then(Value::as_str).unwrap_or(""))

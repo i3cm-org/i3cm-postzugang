@@ -2047,16 +2047,14 @@ pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "config": config, "created": created, "skipped": skipped }))
 }
 
-/// What `setup` still has to do, by type: objects of earlier versions that it left alone because
+/// What `setup` still has to do, by type and named filter (a free query may not follow references):
+/// objects of earlier versions that it left alone because
 /// their room was closed. The own room of a person needs no more than this: `connect` and `signIn`
 /// see to its assignment.
 const LEFT_BY_SETUP: [(&str, &str); 3] = [
-    (
-        CONNECTION,
-        "(not(importSince.exists()) or status in ('trennen', 'entfernen') or owner.exists()) and _frozen = false",
-    ),
-    (SPACE, "owner.exists() and _frozen = false"),
-    (SIGNIN, "requestedBy.exists() and _frozen = false"),
+    (CONNECTION, "@postzugang:connectionsToFinish"),
+    (SPACE, "@postzugang:spacesToFinish"),
+    (SIGNIN, "@postzugang:signInsToFinish"),
 ];
 
 /// Schedule `finishSetup`: brings up to date what `setup` passed over in closed rooms, once they are

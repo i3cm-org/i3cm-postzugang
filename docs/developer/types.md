@@ -196,6 +196,9 @@ minutes. The page `postzugang` holds the form for `connect`.
 | `signInsOpen` | `postzugang:SignIn` | `status in ('wartet', 'angefordert', 'code') and _frozen = false` | Sign-ins the drone has to work on. |
 | `tokensToForget` | `postzugang:ForgetToken` | `requestedAt.exists()` | The drone, as `@postzugang:tokensToForget` in a lock by filter: connections whose token it has to drop. The lock leaves out failed work and work waiting for its next attempt. |
 | `connectionsAtWork` | `postzugang:Connection` | `(status = 'anmeldung' or (status = 'verbunden' and not(fetchPausedAt.exists()))) and _frozen = false` | Connections the drone works on: with a sign-in running, or connected with fetching on. For views and other modules; the drone does not use it. |
+| `connectionsToFinish` | `postzugang:Connection` | `(not(importSince.exists()) or status in ('trennen', 'entfernen') or owner.exists()) and _frozen = false` | The schedule `finishSetup`: what `setup` left alone in closed rooms. |
+| `spacesToFinish` | `postzugang:Space` | `owner.exists() and _frozen = false` | The same, own rooms. |
+| `signInsToFinish` | `postzugang:SignIn` | `requestedBy.exists() and _frozen = false` | The same, sign-ins. |
 
 ## Rooms
 
