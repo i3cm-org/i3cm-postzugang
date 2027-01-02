@@ -514,7 +514,7 @@ sign-ins in `fertig`, `abgelaufen`, `abgelehnt` or `abgebrochen` more than 30 da
 Those a living object points at with a reference that protects them stay, and so do those in a closed room. If one cannot be deleted for another reason, for example because
 somebody holds a lock on it, the whole run fails and the next one tries again.
 
-One run looks at up to 500, for about three seconds.
+One run looks at up to 500, for about three seconds; when none could go by then, for up to six.
 
 Answer: `{"deleted": [<ids>]}`.
 

@@ -2335,7 +2335,13 @@ pub fn delete_ended_sign_ins(host: &dyn Host, _params: &Value) -> Result<Value, 
         }
         let page = host.query_as_system(SIGNIN, &filter)?;
         for id in ids(&page) {
-            if views.len() == DELETE_PER_RUN || out_of_time(host, started) {
+            // at least one per run, on a slow host in twice the time: those that stay are looked at
+            // first in every run
+            if views.len() == DELETE_PER_RUN
+                || out_of_time(host, started)
+                    && (!views.is_empty()
+                        || host.now() - started >= Duration::seconds(2 * WORK_SECONDS))
+            {
                 break 'pages;
             }
             let si = host.get_as_system(&id)?;

@@ -36,6 +36,8 @@ struct Mock {
     held: RefCell<Vec<String>>,
     /// milliseconds an order takes: a busy host
     slow: RefCell<i64>,
+    /// milliseconds each read of an object takes
+    slow_read: RefCell<i64>,
     /// rooms protected against writing
     closed: RefCell<Vec<String>>,
 }
@@ -78,6 +80,7 @@ impl Mock {
             failed: RefCell::new(Vec::new()),
             held: RefCell::new(Vec::new()),
             slow: RefCell::new(0),
+            slow_read: RefCell::new(0),
             closed: RefCell::new(Vec::new()),
         };
         m.put("r1", "root", ROOM, json!({ "name": "Buchhaltung" }));
@@ -234,6 +237,8 @@ impl Host for Mock {
         Ok(json!({ "postzugang": "modroom" }))
     }
     fn get_as_system(&self, id: &str) -> Result<Value, String> {
+        let took = Duration::milliseconds(*self.slow_read.borrow());
+        *self.now.borrow_mut() += took;
         self.view(id)
             .ok_or_else(|| error_status("object.not_found", "no", json!({}), 404))
     }
@@ -1352,6 +1357,42 @@ fn old_entries_hide_nobody_and_a_lock_is_waited_for() {
 }
 
 #[test]
+fn on_a_slow_host_the_watch_goes_on_where_the_last_run_ended() {
+    // one second per read, then so slow that the time is up before the first connection
+    for ms in [1000, 4000] {
+        let m = Mock::new();
+        run_setup(&m);
+        let (c, _) = connected(&m);
+        beat(&m, json!([c]));
+        for i in 0..5 {
+            let id = format!("a{i}");
+            m.put(&id, "r1", CONNECTION, json!({ "status": "getrennt" }));
+            m.attach(&id, FETCH_CHECK, json!({ "okAt": "2026-01-01T00:00:00Z" }));
+        }
+        for _ in 0..6 {
+            m.later(60);
+            beat(&m, json!([]));
+        }
+        *m.slow_read.borrow_mut() = ms;
+        let mut runs = 0;
+        loop {
+            let began = *m.now.borrow();
+            let failed = still(&m);
+            runs += 1;
+            // the settings, and at least one connection
+            let most = Duration::milliseconds((3 * ms).max(WORK_SECONDS * 1000 + ms));
+            assert!(*m.now.borrow() - began <= most);
+            if failed == json!([c]) {
+                break;
+            }
+            assert_eq!(failed, json!([]));
+            assert!(runs < 7, "{ms}");
+        }
+        assert!(runs > 1, "{ms}");
+    }
+}
+
+#[test]
 fn an_update_during_a_sign_in_starts_the_watch() {
     let m = Mock::new();
     run_setup(&m);
@@ -1601,6 +1642,45 @@ fn ended_sign_ins_are_deleted_after_30_days() {
         eid(&delete_ended_sign_ins(m.as_("anna"), &json!({})).unwrap_err()),
         "pz.system_only"
     );
+}
+
+/// `n` ended sign-ins in the closed room r2, before all others in the order of the kernel, and one
+/// in the open room r1 behind them.
+fn ended_behind_closed(m: &Mock, n: usize) {
+    let ended = json!({ "status": "fertig", "requestedAt": ts(*m.now.borrow()) });
+    for i in 0..n {
+        m.put(&format!("a{i:03}"), "r2", SIGNIN, ended.clone());
+    }
+    m.put("b", "r1", SIGNIN, ended);
+    m.closed.borrow_mut().push("r2".into());
+    m.later(KEEP_ENDED_DAYS * 24 * 60 + 1);
+}
+
+#[test]
+fn sign_ins_that_stay_do_not_hide_one_on_a_later_page() {
+    let m = Mock::new();
+    ended_behind_closed(&m, 250);
+    let r = delete_ended_sign_ins(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(r["deleted"], json!(["b"]));
+}
+
+#[test]
+fn a_slow_host_still_deletes_one_but_the_run_ends() {
+    let run = |before: usize, ms: i64| {
+        let m = Mock::new();
+        ended_behind_closed(&m, before);
+        *m.slow_read.borrow_mut() = ms;
+        let began = *m.now.borrow();
+        let r = delete_ended_sign_ins(m.as_("system"), &json!({})).unwrap();
+        (
+            r["deleted"].clone(),
+            (*m.now.borrow() - began).num_seconds(),
+        )
+    };
+    // the time is up before the first that may go
+    assert_eq!(run(4, 1000), (json!(["b"]), 5));
+    // nothing to delete in twice the time: the next run tries again
+    assert_eq!(run(100, 1000), (json!([]), 2 * WORK_SECONDS));
 }
 
 #[test]
