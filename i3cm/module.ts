@@ -83,6 +83,10 @@ export const filters: Record<string, FilterDef> = {
   tokensToForget: { type: "postzugang:ForgetToken", where: "requestedAt.exists()" },
   /** Connections the drone works on: signed in with fetching on, or with a sign-in running. One whose fetching is paused is not among them. */
   connectionsAtWork: { type: "postzugang:Connection", where: "(status = 'anmeldung' or (status = 'verbunden' and not(fetchPausedAt.exists()))) and _frozen = false" },
+  /** What `setup` left alone in closed rooms, for the schedule `finishSetup`: objects that still carry something from an earlier version. Named, because a query may not follow references. */
+  connectionsToFinish: { type: "postzugang:Connection", where: "(not(importSince.exists()) or status in ('trennen', 'entfernen') or owner.exists()) and _frozen = false" },
+  spacesToFinish: { type: "postzugang:Space", where: "owner.exists() and _frozen = false" },
+  signInsToFinish: { type: "postzugang:SignIn", where: "requestedBy.exists() and _frozen = false" },
 };
 
 export const operations: OperationDef[] = [
