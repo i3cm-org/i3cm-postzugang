@@ -12,7 +12,8 @@ and answers a JSON object. Parameters that are not JSON count as none. Every ope
   Errors of the kernel (for example `version.changed`, `rights.denied`) pass through unchanged.
 - **Versions.** Orders that change a connection or a sign-in carry `expectVersions` for the
   objects they decided on. A concurrent operation on the same object makes the order fail with
-  `version.changed` (409) instead of the last writer winning.
+  `version.changed` (409) instead of the last writer winning; `remove`, `forceRemove`, `pauseFetching` and
+  `resumeFetching` answer `pz.busy` (409) instead.
 - **Not found.** "Does not exist" and "not yours" get the same answer: `pz.not_found` (404),
   params `{id}`.
 - **Persons.** The operations for people require a person account (`base:PersonAccount`) that is
@@ -480,7 +481,7 @@ without `importSince`, in `trennen` or `entfernen`, or with the reference `owner
 sign-ins with `requestedBy`. It finds them by these leftovers, so nothing is noted anywhere. The missing
 task of an expired connection comes from [`checkTasks`](#schedule-checktasks), the assignment at a
 person's own room from the next `connect` or `signIn`, a missing `FetchCheck` from the first fetch in order
-(`alive`). Without `importSince`, mails count from the time the room was opened. Usually there is nothing to do.
+(`alive`). Without `importSince`, mails count from the time of this run. Usually there is nothing to do.
 
 Answer: `{"done": <objects looked at>, "waiting": <those in a closed room>}`, with `"more": true` when
 the time ran out.
@@ -651,7 +652,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.mailbox_connected` | 409 | `connect` |
 | `pz.broken_space` | 409 | `connect`, `signIn` |
 | `pz.sign_in_running` | 409 | `signIn` |
-| `pz.busy` | 409 | `connect`, `signIn`, `remove`, `pauseFetching`, `resumeFetching`; also when two calls at once make the own room of a person or connect the same mailbox, or replace the same connection that never got connected; `cause` in the params then says what the kernel answered |
+| `pz.busy` | 409 | `connect`, `signIn`, `remove`, `forceRemove`, `pauseFetching`, `resumeFetching`; also when two calls at once make the own room of a person or connect the same mailbox, or replace the same connection that never got connected; `cause` in the params then says what the kernel answered |
 | `pz.not_stuck` | 409 | `forceRemove` |
 | `pz.token_not_dropped` | 409 | hook `checkWrite` ("discard" in the failure list) |
 | `pz.still_watched` | 409 | hook `checkWrite` ("discard" in the failure list) |
