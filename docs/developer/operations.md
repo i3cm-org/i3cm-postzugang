@@ -160,10 +160,12 @@ Answer: `{"signIn": "<id>", "status": "abgebrochen"}`.
 ```
 
 `pauseFetching`: a person with `write` on the connection, the person whose account id is `ownerId`, or
-an administrator. It sets `fetchPausedAt = now`, `importState = aus` and `importError = null`. The
+an administrator. It sets `fetchPausedAt` and `importAt` to now, `importState = aus` and `importError = null`. The
 status, the token, sign-ins and deposits stay as they are. `resumeFetching`: only a person with `write`
 on the connection. It clears `fetchPausedAt` and, when the connection is `verbunden`, sets
-`FetchCheck.okAt = now`, so that the watch over a standstill starts anew. Both work in every status,
+`FetchCheck.okAt = now`, so that the watch over a standstill starts anew (also when a new sign-in runs
+that can go back to `verbunden`). When the drone writes the connection at the same moment, both answer
+`pz.busy` (409); try again. Both work in every status,
 and a call that changes nothing is no error.
 
 While `fetchPausedAt` is set, `importState` and `alive` write nothing to the connection,
@@ -477,7 +479,8 @@ objects of earlier versions what `setup` passed over because their room was clos
 without `importSince`, in `trennen` or `entfernen`, or with the reference `owner`; spaces with `owner`;
 sign-ins with `requestedBy`. It finds them by these leftovers, so nothing is noted anywhere. The missing
 task of an expired connection comes from [`checkTasks`](#schedule-checktasks), the assignment at a
-person's own room from the next `connect` or `signIn`. Usually there is nothing to do.
+person's own room from the next `connect` or `signIn`, a missing `FetchCheck` from the first fetch in order
+(`alive`). Without `importSince`, mails count from the time the room was opened. Usually there is nothing to do.
 
 Answer: `{"done": <objects looked at>, "waiting": <those in a closed room>}`, with `"more": true` when
 the time ran out.
@@ -548,7 +551,7 @@ connection in `verbunden`, or with settings that are frozen or lie in a closed r
    a standstill of its connections. `importError` goes into the log of the failure.
 
 A connection in another status waits for a person and has a [task](types.md#task-sign-in-again)
-instead. What is in the list already, frozen, in a closed room, or locked by somebody is left out. One run looks at the
+instead. What is in the list already, paused, frozen, in a closed room, or locked by somebody is left out. One run looks at the
 next 500 with an old `okAt`, for about three seconds, and reports at most 50; where it stops, the next one goes on
 (`checkedAfter`). A failure counts at once, also when the run fails afterwards.
 
@@ -648,7 +651,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.mailbox_connected` | 409 | `connect` |
 | `pz.broken_space` | 409 | `connect`, `signIn` |
 | `pz.sign_in_running` | 409 | `signIn` |
-| `pz.busy` | 409 | `connect`, `signIn`; also when two calls at once make the own room of a person or connect the same mailbox, or replace the same connection that never got connected; `cause` in the params then says what the kernel answered |
+| `pz.busy` | 409 | `connect`, `signIn`, `remove`, `pauseFetching`, `resumeFetching`; also when two calls at once make the own room of a person or connect the same mailbox, or replace the same connection that never got connected; `cause` in the params then says what the kernel answered |
 | `pz.not_stuck` | 409 | `forceRemove` |
 | `pz.token_not_dropped` | 409 | hook `checkWrite` ("discard" in the failure list) |
 | `pz.still_watched` | 409 | hook `checkWrite` ("discard" in the failure list) |

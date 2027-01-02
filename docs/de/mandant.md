@@ -64,7 +64,7 @@ Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein 
 
 ### Update auf die Fassung 0.14.0 und Umstieg der Drohne auf 0.8.0
 
-Aktualisieren Sie zuerst die Drohne, dann das Modul. Neu ist **Holen pausieren** an einer Verbindung: Die Drohne holt aus diesem Postfach keine Mails mehr, die Anmeldung bleibt bestehen. Eine ältere Drohne kennt die Pause nicht und würde weiter holen, obwohl die Verbindung als pausiert angezeigt wird. Vorhandene Verbindungen laufen weiter wie bisher, niemand muss etwas tun.
+Aktualisieren Sie zuerst die Drohne, dann das Modul. Neu ist **Holen pausieren** an einer Verbindung: Die Drohne holt aus diesem Postfach keine Mails mehr, die Anmeldung bleibt bestehen. Eine ältere Drohne kennt die Pause nicht und würde weiter holen, obwohl die Verbindung als pausiert angezeigt wird. Bevor Sie je auf ein älteres Modul zurückgehen, setzen Sie das Holen an allen Verbindungen fort: Es hat dafür keine Operation. Vorhandene Verbindungen laufen weiter wie bisher, niemand muss etwas tun.
 
 Was ein Update ausgelassen hat, weil ein Raum abgeschlossen war, holt das Modul jetzt von selbst nach, innerhalb einer Stunde nach dem Öffnen.
 
@@ -271,7 +271,7 @@ Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht
 
 Ab Kern 0.13.0-beta.6 lässt sich ein Raum abschließen: Niemand schreibt mehr darin, auch das Modul nicht. Für eine Verbindung in einem abgeschlossenen Raum heißt das:
 
-- **Pausieren Sie vorher das Holen** an den Verbindungen im Raum (`pauseFetching`) und setzen Sie es nach dem Öffnen fort (`resumeFetching`). Dann versucht die Drohne dort nichts, es entsteht kein Eintrag in der Fehlerliste, und nach dem Fortsetzen holt sie nach ein bis zwei Minuten weiter. Die folgenden Punkte zum Holen gelten für Verbindungen, die nicht pausiert sind.
+- **Pausieren Sie vorher das Holen** an den Verbindungen im Raum (`pauseFetching`) und setzen Sie es nach dem Öffnen fort (`resumeFetching`). Dann holt die Drohne dort nichts, es entsteht kein Eintrag in der Fehlerliste, und nach dem Fortsetzen holt sie nach ein bis zwei Minuten weiter. Fortsetzen kann nur, wer die Verbindung schreiben darf (`connector` am Raum); die Verwaltung ohne dieses Recht kann nur pausieren. Die folgenden Punkte zum Holen gelten für Verbindungen, die nicht pausiert sind.
 - **Nichts Neues.** Dort wird kein Postfach verbunden, niemand meldet sich neu an, und die Drohne holt keine Mails. Es geht keine Mail verloren: Nach dem Öffnen macht die Drohne dort weiter, wo sie aufgehört hat, spätestens nach 60 Minuten.
 - **Eine Ablage,** die schon eingereiht ist, wartet, bis der Raum offen ist. Wurde der Entwurf kurz vorher geschrieben, liegt er einmal im Postfach, und `mail` erfährt es spätestens 60 Minuten nach dem Öffnen.
 - **Eine offene Anmeldung** bleibt, wie sie ist, und endet nach dem Öffnen.

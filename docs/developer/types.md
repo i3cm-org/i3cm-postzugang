@@ -52,7 +52,7 @@ that room decide who sees and operates it.
 | `mailbox` | `string` | no | Id of the `mail:Mailbox` the drone fetches into and deposits into. A plain string: `mail` does not depend on this module. Set once by `mailboxCreated`. |
 | `importSince` | `DateTime` | no | Mails from this time on are fetched. Only the date counts for the search in the mailbox. Set at `connect`, never changed. |
 | `importState` | `Enum<"aus" \| "läuft" \| "fertig" \| "fehler">` | no | State of fetching, see [Fetch state](#fetch-state). |
-| `importAt` | `DateTime` | no | When the drone last reported `importState`. |
+| `importAt` | `DateTime` | no | When the drone last reported `importState`, or fetching was paused. |
 | `importError` | `string` | no | Error of fetching as compact JSON `{"class":"import","code":"…"}`, only while `importState` is `fehler`. Separate from `lastError`. |
 | `fetchPausedAt` | `DateTime` | no | Since when fetching is paused for this connection ([`pauseFetching`](operations.md#pausefetching-and-resumefetching)). Absent: the drone fetches. |
 
@@ -104,7 +104,7 @@ six hours as a failure.
 
 | Type | On | Field | Value |
 |---|---|---|---|
-| `FetchCheck` | a connection, from its first sign-in on | `okAt` | when the drone last said that fetching is in order, or the last sign-in |
+| `FetchCheck` | a connection, from its first sign-in on | `okAt` | when the drone last said that fetching is in order, or the last sign-in, or when fetching was resumed |
 | `DroneCheck` | the settings | `contactAt` | the last word of the drone |
 | | | `backAt` | when it came back after a silence of at least three hours, or was named with `setDrone` |
 | | | `checkedAfter` | where the next run of `checkFetching` goes on, when the last one did not get through |
@@ -195,7 +195,7 @@ minutes. The page `postzugang` holds the form for `connect`.
 |---|---|---|---|
 | `signInsOpen` | `postzugang:SignIn` | `status in ('wartet', 'angefordert', 'code') and _frozen = false` | Sign-ins the drone has to work on. |
 | `tokensToForget` | `postzugang:ForgetToken` | `requestedAt.exists()` | The drone, as `@postzugang:tokensToForget` in a lock by filter: connections whose token it has to drop. The lock leaves out failed work and work waiting for its next attempt. |
-| `connectionsAtWork` | `postzugang:Connection` | `status = 'anmeldung' or (status = 'verbunden' and not(fetchPausedAt.exists()))` | Connections the drone works on: with a sign-in running, or connected with fetching on. For views and other modules; the drone does not use it. |
+| `connectionsAtWork` | `postzugang:Connection` | `(status = 'anmeldung' or (status = 'verbunden' and not(fetchPausedAt.exists()))) and _frozen = false` | Connections the drone works on: with a sign-in running, or connected with fetching on. For views and other modules; the drone does not use it. |
 
 ## Rooms
 

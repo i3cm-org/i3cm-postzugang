@@ -753,7 +753,13 @@ impl Tenant {
     /// auch dann weiter, darum sperrt sie die Verbindungen einzeln und wartet selbst.
     pub(crate) fn forget_pending(&self, paused: bool, log: &mut Vec<String>) {
         const FILTER: &str = "@postzugang:tokensToForget";
-        let mut ids = match self.k.list("postzugang:ForgetToken", FILTER) {
+        // in der Pause alle: wartende dürfen die übrigen nicht verdecken
+        let found = if paused {
+            self.k.list_all("postzugang:ForgetToken", FILTER, 50_000)
+        } else {
+            self.k.list("postzugang:ForgetToken", FILTER)
+        };
+        let mut ids = match found {
             Ok(x) => x,
             Err(e) => return log.push(format!("Trennen: {e}")),
         };
@@ -1111,6 +1117,14 @@ impl Tenant {
         if conn.fetch_paused {
             return self.rest_paused(c);
         }
+        // eine Pause, die zwischen zwei Blicken lag, hat den Zustand im Kern auf „aus“ gesetzt
+        if part(&view, "postzugang:Connection").is_some_and(|p| s(p, "importState") == "aus") {
+            self.fetch
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .reported
+                .remove(c);
+        }
         // ohne gültiges importSince wird nicht geholt (nie „alles“ aus Versehen)
         let Some(since) = part(&view, "postzugang:Connection")
             .map(|p| s(p, "importSince"))
@@ -1170,7 +1184,7 @@ impl Tenant {
         let paused = std::cell::Cell::new(false);
         let stop = || {
             if !paused.get() && asked.get().elapsed() >= PAUSE_ASK {
-                paused.set(self.fetch_is_paused(c));
+                paused.set(self.fetch_is_paused(c) == Some(true));
                 asked.set(Instant::now());
             }
             paused.get() || crate::STOP.load(Ordering::SeqCst)
@@ -1204,8 +1218,18 @@ impl Tenant {
             ));
         }
         // pausiert und abgeschlossen, während geholt wurde: kein Fehler der Verbindung
-        if paused.get() || (p.stop.is_some() || p.infra.is_some()) && self.fetch_is_paused(c) {
-            return self.rest_paused(c);
+        let failed = p.stop.is_some() || p.infra.is_some();
+        match if paused.get() {
+            Some(true)
+        } else if failed {
+            self.fetch_is_paused(c)
+        } else {
+            None
+        } {
+            Some(true) => return self.rest_paused(c),
+            // der Kern sagt es gerade nicht: bald wieder fragen statt lange zu ruhen
+            None if p.stop.as_deref() == Some("room.protected") => return FETCH_PAUSED,
+            _ => {}
         }
         if p.infra.is_none() {
             self.fetch
@@ -1269,9 +1293,13 @@ impl Tenant {
         next
     }
 
-    /// Hat jemand das Holen dieser Verbindung pausiert? Keine Antwort heißt nein.
-    fn fetch_is_paused(&self, c: &str) -> bool {
-        matches!(self.k.view(c), Ok(Some(v)) if conn_of(&v).is_some_and(|x| x.fetch_paused))
+    /// Hat jemand das Holen dieser Verbindung pausiert? `None`: der Kern antwortet nicht.
+    fn fetch_is_paused(&self, c: &str) -> Option<bool> {
+        let view = self.k.view(c).ok()?;
+        Some(
+            view.and_then(|v| conn_of(&v))
+                .is_some_and(|x| x.fetch_paused),
+        )
     }
 
     /// Eine pausierte Verbindung ruht: kein Lebenszeichen für sie, und nach dem Einschalten erfährt
