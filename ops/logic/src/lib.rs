@@ -142,9 +142,10 @@ fn writable(host: &dyn Host, id: &str, t: &str) -> Result<bool, String> {
     host.may_as_system(id, &format!("write@{t}"))
 }
 
-/// The drone holds the lock on the connection only for a moment.
+/// The drone holds the lock on the connection only for a moment, or reported something between our
+/// look and our order.
 fn or_busy(e: String, id: &str) -> String {
-    if is_error(&e, "lock.held") {
+    if is_error(&e, "lock.held") || is_error(&e, "version.changed") {
         return error_status(
             "pz.busy",
             "the drone is working on this connection",
@@ -1058,7 +1059,8 @@ pub fn pause_fetching(host: &dyn Host, params: &Value) -> Result<Value, String> 
         let now = ts(host.now());
         let values = json!({ "fetchPausedAt": now, "importState": "aus", "importAt": now, "importError": null });
         let op = json!({ "op": "update", "id": id, "types": { CONNECTION: values } });
-        host.order_as_system(&guarded(vec![op], &[&v]))?;
+        host.order_as_system(&guarded(vec![op], &[&v]))
+            .map_err(|e| or_busy(e, &id))?;
     }
     Ok(json!({ "connection": id, "fetching": false }))
 }
@@ -1073,7 +1075,9 @@ pub fn resume_fetching(host: &dyn Host, params: &Value) -> Result<Value, String>
         let mut ops = vec![
             json!({ "op": "update", "id": id, "types": { CONNECTION: { "fetchPausedAt": null } } }),
         ];
-        if status(&v, CONNECTION) == "verbunden" {
+        // also while a new sign-in runs: it may be cancelled
+        let st = status(&v, CONNECTION);
+        if st == "verbunden" || st == "anmeldung" && back_to_before(&v) == "verbunden" {
             ops.push(facet_op(
                 &v,
                 &id,
@@ -1081,7 +1085,8 @@ pub fn resume_fetching(host: &dyn Host, params: &Value) -> Result<Value, String>
                 json!({ "okAt": ts(host.now()) }),
             ));
         }
-        host.order_as_system(&guarded(ops, &[&v]))?;
+        host.order_as_system(&guarded(ops, &[&v]))
+            .map_err(|e| or_busy(e, &id))?;
     }
     Ok(json!({ "connection": id, "fetching": true }))
 }

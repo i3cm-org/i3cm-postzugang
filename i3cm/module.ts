@@ -15,7 +15,7 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["postzugang:Space", "postzugang:Connection", "postzugang:SignIn"] } ] },
   /** Whoever connects mailboxes in a room, assigned at that room (it acts there and below): creates connections, reads and uses them through the operations. Assigned without a room it gives nothing. */
   { name: "connector", assign: "person", rights: [
-    /** write marks who may use a connection (signIn, disconnect, remove); direct writes are still refused by the hook */
+    /** write marks who may use a connection (signIn, pauseFetching, resumeFetching, disconnect, remove); direct writes are still refused by the hook */
     { sign: "+", art: ["create", "read", "write"], types: ["postzugang:Connection"] },
     /** the kernel answers `may` on a room only for whoever can read it; the form lists the rooms */
     { sign: "+", art: ["read"], types: ["base:Room"] } ] },
@@ -82,7 +82,7 @@ export const filters: Record<string, FilterDef> = {
   /** Connections whose token the drone has to drop; it takes them with a lock by this filter, which leaves out failed work. */
   tokensToForget: { type: "postzugang:ForgetToken", where: "requestedAt.exists()" },
   /** Connections the drone works on: signed in with fetching on, or with a sign-in running. One whose fetching is paused is not among them. */
-  connectionsAtWork: { type: "postzugang:Connection", where: "status = 'anmeldung' or (status = 'verbunden' and not(fetchPausedAt.exists()))" },
+  connectionsAtWork: { type: "postzugang:Connection", where: "(status = 'anmeldung' or (status = 'verbunden' and not(fetchPausedAt.exists()))) and _frozen = false" },
 };
 
 export const operations: OperationDef[] = [

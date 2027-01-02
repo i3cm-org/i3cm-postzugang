@@ -990,9 +990,12 @@ fn deposits(opener: &dyn Opener, k: &Kern, b: &mut Backoff, log: &mut Vec<String
 /// Gibt eine Sperre frei, bei einem Netzfehler bis zu dreimal: Eine liegen gebliebene Sperre hielte
 /// alle ihre Objekte bis zu ihrem Ablauf auf, und der Ablauf kann als Fehlversuch zählen.
 pub(crate) fn release(k: &Kern, lock: &str) {
-    for _ in 0..3 {
+    for n in 0..3 {
+        if n > 0 {
+            std::thread::sleep(REPORT_AGAIN / 5);
+        }
         match k.call(k.req("DELETE", &format!("/v1/locks/{lock}")), None) {
-            Err(e) if !refused(&e) => std::thread::sleep(REPORT_AGAIN / 5),
+            Err(e) if !refused(&e) => {}
             _ => return,
         }
     }

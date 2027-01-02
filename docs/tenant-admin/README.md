@@ -64,7 +64,7 @@ A pause is no lock-out: the account keeps its rights and its token. To shut the 
 
 ### Upgrading to version 0.14.0 and the drone to 0.8.0
 
-Update the drone first, then the module. New is **Pause fetching** on a connection: the drone fetches no more mails from this mailbox, and the sign-in stays. An older drone does not know the pause and would go on fetching although the connection shows it as paused. Connections that exist go on as before; nobody has to do anything.
+Update the drone first, then the module. New is **Pause fetching** on a connection: the drone fetches no more mails from this mailbox, and the sign-in stays. An older drone does not know the pause and would go on fetching although the connection shows it as paused. Before you ever go back to an older module, resume all connections: it has no operation for that. Connections that exist go on as before; nobody has to do anything.
 
 What an update passed over because a room was closed, the module now does by itself within an hour after the room is opened.
 
@@ -271,7 +271,7 @@ There is no account check any more. **When a person leaves, nothing happens by i
 
 From kernel 0.13.0-beta.6 on a room can be closed: nobody writes in it, not even the module. For a connection in a closed room this means:
 
-- **Pause the fetching first** on the connections in the room (`pauseFetching`) and resume it after the opening (`resumeFetching`). Then the drone tries nothing there, no entry appears in the failure list, and after resuming it goes on within a minute or two. What follows about fetching holds for connections that are not paused.
+- **Pause the fetching first** on the connections in the room (`pauseFetching`) and resume it after the opening (`resumeFetching`). Then the drone fetches nothing there, no entry appears in the failure list, and after resuming it goes on within a minute or two. Only someone with the right to write the connection (`connector` at the room) can resume; an administrator without it can only pause. What follows about fetching holds for connections that are not paused.
 - **Nothing new.** No mailbox is connected there, nobody signs in again, and the drone fetches no mails. No mail is lost: after the room is opened the drone goes on where it stopped, at the latest after 60 minutes.
 - **A deposit** already queued waits until the room is open. If the draft was written just before, it lies in the mailbox once, and `mail` learns of it at the latest 60 minutes after the opening.
 - **An open sign-in** stays as it is and ends after the room is opened.

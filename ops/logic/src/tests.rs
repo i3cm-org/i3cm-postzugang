@@ -1288,6 +1288,37 @@ fn a_pause_outlasts_a_new_sign_in() {
 }
 
 #[test]
+fn resumed_during_a_sign_in_that_is_cancelled_is_no_standstill() {
+    let m = Mock::new();
+    run_setup(&m);
+    let (c, _) = connected(&m);
+    let p = json!({ "id": c });
+    pause_fetching(m.as_("anna"), &p).unwrap();
+    for _ in 0..8 {
+        m.later(60);
+        beat(&m, json!([]));
+        assert_eq!(still(&m), json!([]));
+    }
+    let si = sign_in(m.as_("anna"), &p).unwrap()["signIn"].clone();
+    resume_fetching(m.as_("anna"), &p).unwrap();
+    cancel_sign_in(m.as_("anna"), &json!({ "id": si })).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("verbunden"));
+    assert_eq!(still(&m), json!([]));
+}
+
+#[test]
+fn a_report_of_the_drone_just_before_the_pause_is_told_as_busy() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    let id = c.clone();
+    *m.before_order.borrow_mut() = Some(Box::new(move |m: &Mock| {
+        m.objs.borrow_mut().get_mut(&id).unwrap().version += 1;
+    }));
+    let e = pause_fetching(m.as_("anna"), &json!({ "id": c })).unwrap_err();
+    assert_eq!(eid(&e), "pz.busy");
+}
+
+#[test]
 fn old_entries_hide_nobody_and_a_lock_is_waited_for() {
     let m = Mock::new();
     run_setup(&m);
