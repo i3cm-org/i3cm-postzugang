@@ -387,8 +387,10 @@ list clears that.
 ```
 
 Since 0.14.1. Calls `mail:createConnectionMailbox` for the connection as the carrier
-`postzugang:system` and passes on its answer (`mailbox`, `created` and others) or its error
-(`mail.connection_not_ready` while the connection is not connected). The carrier holds `create` on
+`postzugang:system` and passes on its answer (`mailbox`, `created` and others). An id that is no
+connection the drone reads gives `pz.not_found` (404). Errors of `mail` and of the kernel pass through
+unchanged, among them `mail.connection_not_ready` (not connected), `mail.connection_unplaced`,
+`mail.connection_mismatch`, `rights.denied` and `version.changed` (two calls at once: call again). The carrier holds `create` on
 `mail:Mailbox` and `dms:Channel`, which `mail` asks for; the drone does not. It changes nothing at
 the connection: the drone reports the id with `mailboxCreated`.
 

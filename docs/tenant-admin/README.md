@@ -64,7 +64,7 @@ A pause is no lock-out: the account keeps its rights and its token. To shut the 
 
 ### Upgrading to version 0.14.1 and the drone to 0.8.1
 
-Update the drone first, then the module. The module now has `mail` create the mailbox of a connection. The profile `postzugang:signer` therefore loses the right to create mailboxes and inbound channels in every room, and the right to read rooms. Nobody has to assign anything. With an older drone this module gets no mailbox for a new connection, and the log of the drone names `rights.denied`; after the update of the drone the mailbox comes by itself. Connections that have a mailbox go on as before.
+Update the drone first, then the module. The module now has `mail` create the mailbox of a connection. The profile `postzugang:signer` therefore loses the right to create mailboxes and inbound channels in every room, and the right to read rooms. Nobody has to assign anything. With an older drone a new connection gets no mailbox under this version of the module, and the log of the drone names `rights.denied`; after the update of the drone the mailbox comes by itself. Connections that have a mailbox go on as before.
 
 ### Upgrading to version 0.14.0 and the drone to 0.8.0
 

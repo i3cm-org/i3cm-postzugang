@@ -1581,11 +1581,15 @@ pub fn connection_state(host: &dyn Host, params: &Value) -> Result<Value, String
 
 /// `makeMailbox {id}`: has `mail` make the mailbox of the connection, or name the one it has. Asked
 /// as the carrier, so the drone needs no right to create mailboxes; `mail` checks the connection
-/// itself (connected, in one room of its own) and its answer or error is passed on.
+/// itself (connected, in one room of its own) and its answer or error is passed on. The carrier
+/// reads every connection, so whether the drone may read this one is asked here.
 pub fn make_mailbox(host: &dyn Host, params: &Value) -> Result<Value, String> {
     drone(host)?;
     let id = id_param(params)?;
     get_typed(host, &id, CONNECTION)?;
+    if !host.may(&id, "read@postzugang:Connection")? {
+        return Err(not_found(&id));
+    }
     host.call_as_system("mail:createConnectionMailbox", &json!({ "connection": id }))
 }
 

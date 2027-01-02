@@ -78,8 +78,9 @@ product/
   deploy/               container definitions for the drone and its tools
 ```
 
-The logic is written against a `Host` trait (`me`, `is_system`, `may`, `rooms`, `get_as_system`,
-`query_as_system`, `ends_as_system`, `order_as_system`, `order_as_assigner`, `now`). The tests run it without a kernel.
+The logic is written against a `Host` trait (`me`, `is_system`, `may`, `may_as_system`, `rooms`,
+`get_as_system`, `query_as_system`, `ends_as_system`, `order_as_system`, `order_as_assigner`, `call_as_system`,
+`fail_as_system`, `blockers_as_system`, `now`). The tests run it without a kernel.
 The component implements `Host` on the kernel's connection; reads and writes of objects go through the
 carrier `postzugang:system`, assignments through `postzugang:assigner`; `me`, `may` and `rooms` use the caller's connection.
 

@@ -222,6 +222,7 @@ For every confirmed entry without mailbox, at most once per hour per connection:
    A module before 0.14.1 answers `module.unknown_operation`; the drone then calls
    `createConnectionMailbox {"connection": "<id>"}` at `mail` itself. The answer carries
    `mailbox` (directly or under `result`): 1 to 64 characters `A-Z`, `a-z`, `0-9`, `-`, `_`.
+   On `version.changed` the drone calls again at once, up to twice.
 2. The drone stores the id in the entry. From then on it fetches only into this mailbox and
    deposits only there.
 3. `mailboxCreated {id, mailbox}` records it at the connection. If the connection shows no mailbox

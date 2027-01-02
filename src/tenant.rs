@@ -988,9 +988,9 @@ impl Tenant {
             {
                 continue;
             }
-            // das Modul fragt mail als sein Träger; die Drohne braucht kein Recht, Postfächer anzulegen
+            // the module asks mail as its carrier; the drone needs no right to create mailboxes
             let create = || match self.op("makeMailbox", json!({"id": c})) {
-                // Modul vor 0.14.1: dort hat die Drohne das Recht noch selbst
+                // a module before 0.14.1: there the drone holds the right itself
                 Err(e) if e.ends_with(": module.unknown_operation") => self.k.op_in(
                     "mail",
                     "createConnectionMailbox",
@@ -2469,6 +2469,10 @@ mod tests {
         let (calls, mailbox) = mailbox_with(Some((404, "module.unknown_operation")));
         assert_eq!(calls, [make, "mail/ops/createConnectionMailbox", tell]);
         assert_eq!(mailbox.as_deref(), Some("mb-old"));
+        // somebody changed the mailbox at the same moment: three calls, then later
+        let (calls, mailbox) = mailbox_with(Some((409, "version.changed")));
+        assert_eq!(calls, [make, make, make]);
+        assert_eq!(mailbox, None);
         // refused: not asked again past the module
         let (calls, mailbox) = mailbox_with(Some((422, "mail.connection_unplaced")));
         assert_eq!(calls, [make]);

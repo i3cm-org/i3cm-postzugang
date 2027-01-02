@@ -1910,6 +1910,12 @@ fn only_the_drone_has_a_mailbox_made_and_only_for_a_connection() {
         eid(&make_mailbox(m.as_("anna"), &p).unwrap_err()),
         "pz.not_the_drone"
     );
+    // a connection the drone does not read is none of its business
+    assert_eq!(
+        eid(&make_mailbox(m.as_("drone"), &p).unwrap_err()),
+        "pz.not_found"
+    );
+    m.allow("drone", "r1");
     assert_eq!(
         make_mailbox(m.as_("drone"), &p).unwrap()["mailbox"],
         json!(format!("mb-{c}"))
