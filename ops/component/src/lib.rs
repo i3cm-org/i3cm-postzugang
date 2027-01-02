@@ -76,6 +76,10 @@ impl postzugang_logic::Host for Kernel<'_> {
         parse(self.0.impersonate(ASSIGNER)?.order(&ops.to_string())?)
     }
 
+    fn call_as_system(&self, op: &str, params: &Value) -> Result<Value, String> {
+        parse(self.0.impersonate(CARRIER)?.call(op, &params.to_string())?)
+    }
+
     fn fail_as_system(&self, id: &str, request: &Value) -> Result<Value, String> {
         parse(
             self.0

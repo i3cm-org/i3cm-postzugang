@@ -49,7 +49,7 @@ Then it repeats a cycle every `PZ_POLL` seconds (default 15):
 | 1. Forget | Connections with `ForgetToken`: drop entries, prove the token is out of `work`, report. | `list @postzugang:tokensToForget`, `POST /v1/locks`, `forgotten`, `POST /v1/objects/{id}/fail` |
 | 2. Start a sign-in | If no sign-in runs, take one waiting sign-in and run it in its own thread. | `list status = 'wartet' and _frozen = false`, then the [sign-in flow](#sign-in-by-device-code) |
 | 3. Deposit | Find drafts folders, then work one deposit order. | [Deposit](#deposit-orders) |
-| 4. Mailboxes | Confirmed entries without mailbox: have `mail` create it. | `mail:createConnectionMailbox`, `mailboxCreated` |
+| 4. Mailboxes | Confirmed entries without mailbox: have `mail` create it. | `makeMailbox`, `mailboxCreated` |
 | 5. Fetch | A slice of at most 30 seconds across all connections. One with `fetchPausedAt` is left out and looked at again after a minute, without a report. During a slice the drone asks every 5 seconds whether somebody paused the connection, and ends it then; an error that comes up at that moment is not reported. | `mail:import`, `importState` |
 | 6. Sign of life | About once an hour, and as soon as a connection recovers after a reported error: first a call without connections, then those with a successful fetch since the last word. If the kernel refuses a call (4xx), each connection of it is named alone. A refused message is no trouble here. A slice that ended before it had looked through a folder or handled a message says nothing. While paused, every connection counts as in order. After an error it waits 5 minutes. | `alive` |
 | 7. Housekeeping | Retrieve renewed tokens every 30 minutes; stop `work` when idle (`PZ_IDLE_MINUTES`, default 20); inject collected entries at most every 5 minutes; stop orphaned runs in both tools. | runner only |
@@ -218,7 +218,9 @@ read or confirm; `mail` does, by the rights of the room.
 
 For every confirmed entry without mailbox, at most once per hour per connection:
 
-1. `POST /v1/modules/mail/ops/createConnectionMailbox {"connection": "<id>"}`. The answer carries
+1. `POST /v1/modules/postzugang/ops/makeMailbox {"id": "<connection id>"}`; the module asks `mail`.
+   A module before 0.14.1 answers `module.unknown_operation`; the drone then calls
+   `createConnectionMailbox {"connection": "<id>"}` at `mail` itself. The answer carries
    `mailbox` (directly or under `result`): 1 to 64 characters `A-Z`, `a-z`, `0-9`, `-`, `_`.
 2. The drone stores the id in the entry. From then on it fetches only into this mailbox and
    deposits only there.

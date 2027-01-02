@@ -62,6 +62,10 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Update auf die Fassung 0.14.1 und Umstieg der Drohne auf 0.8.1
+
+Aktualisieren Sie zuerst die Drohne, dann das Modul. Das Postfach einer Verbindung lässt jetzt das Modul bei `mail` anlegen. Das Profil `postzugang:signer` verliert deshalb das Recht, in jedem Raum Postfächer und Eingangskanäle anzulegen, und das Recht, Räume zu lesen. Niemand muss etwas zuordnen. Mit einer älteren Drohne bekommt eine neue Verbindung bei diesem Modul kein Postfach, im Log der Drohne steht `rights.denied`; nach dem Update der Drohne kommt das Postfach von selbst. Verbindungen mit Postfach laufen weiter wie bisher.
+
 ### Update auf die Fassung 0.14.0 und Umstieg der Drohne auf 0.8.0
 
 Aktualisieren Sie zuerst die Drohne, dann das Modul. Neu ist **Holen pausieren** an einer Verbindung: Die Drohne holt aus diesem Postfach keine Mails mehr, die Anmeldung bleibt bestehen. Eine ältere Drohne kennt die Pause nicht und würde weiter holen, obwohl die Verbindung als pausiert angezeigt wird. Bevor Sie je auf ein älteres Modul zurückgehen, setzen Sie das Holen an allen Verbindungen fort: Es hat dafür keine Operation. Vorhandene Verbindungen laufen weiter wie bisher, niemand muss etwas tun.
@@ -194,7 +198,7 @@ Von der Fassung 0.1.0 des Moduls gilt außerdem:
 | `postzugang:owner` | Personen, vom Modul zugeordnet | Liest, was im eigenen Raum der Person im Modul liegt: ihre Anmeldungen und Verbindungen aus der Fassung 0.1.0. Das Modul ordnet es an diesem Raum zu, beim ersten `connect` oder `signIn`. |
 | `postzugang:admin` | Verwaltung | Liest alle Verbindungen in allen Räumen, alle Anmeldungen und die Einstellungen. Darf `setDrone`, `remove` und `forceRemove` aufrufen. Sieht in der Fehlerliste Token, die die Drohne nicht löschen konnte, und Postfächer, die nicht mehr geholt werden, und darf es erneut versuchen lassen. Wer den Mandanten verwaltet (`base:admin`), zählt ebenfalls. |
 | `postzugang:processOwner` | Wer sich um Verbindungen kümmert, deren Person kein aktives Konto mehr hat | Liest alle Verbindungen und **alle Aufgaben des Mandanten, auch die anderer Module und die, die Personen für sich selbst angelegt haben**. Sparsam zuweisen. Die Aufgabe „neu anmelden“ einer solchen Verbindung geht an diese Rolle. Wer sie hat, sieht, was offen ist; für die neue Anmeldung braucht es auch `connector` am Raum und das Passwort des Postfachs. |
-| `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet über Operationen. An zu löschenden Token darf es auch schreiben, um sie zu sperren und Fehlversuche zu melden. Liest die Namen von Räumen, aber keine Konten. Das und `create` an Postfächern braucht `mail`, bevor es das Postfach einer Verbindung anlegt. |
+| `postzugang:signer` | Das Drohnenkonto, ohne Raum | Liest alle Verbindungen, Anmeldungen und Einstellungen. Meldet über Operationen. An zu löschenden Token darf es auch schreiben, um sie zu sperren und Fehlversuche zu melden. Liest keine Räume und keine Konten und legt nichts an. |
 | `postzugang:keeper` | Die Imperson des Moduls (`postzugang:system`) | Schreibt alle Objekte des Moduls, Verbindungen in jedem Raum. Kein Mensch und keine Drohne erhält dieses Profil. |
 | `postzugang:granter` | Die Imperson `postzugang:assigner` | Ordnet einer Person `owner` an ihrem eigenen Raum zu, sonst nichts. Kein Mensch und keine Drohne erhält dieses Profil. |
 
@@ -228,7 +232,7 @@ Grundsätze:
 
 Alle diese Operationen gelten nur für Personenkonten, nicht für Drohnen- oder Agentenkonten. Andere Konten erhalten `pz.person_required`.
 
-Die Drohne meldet über eigene Operationen: `signInStart`, `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `mailboxCreated`, `importState` und `alive`. Nur das benannte Drohnenkonto darf sie aufrufen.
+Die Drohne meldet über eigene Operationen: `signInStart`, `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `makeMailbox`, `mailboxCreated`, `importState` und `alive`. Nur das benannte Drohnenkonto darf sie aufrufen.
 
 **Kann die Drohne ein Token nicht löschen,** versucht sie es etwa 14 Stunden lang. Danach steht die Verbindung in der Fehlerliste unter „forget“, mit dem Schritt, der scheiterte. Lassen Sie die Drohne vom Betrieb reparieren und wählen Sie dann „Erneut versuchen“. „Verwerfen“ wird abgelehnt (`pz.token_not_dropped`), denn das Token bliebe unbemerkt in der Drohne. Das Profil `postzugang:admin` sieht die Liste und darf erneut versuchen. Unabhängig davon erhält die Person, die das Postfach verbunden hat, nach 24 Stunden die Aufgabe, den Zugriff bei Microsoft zu widerrufen.
 
@@ -249,7 +253,7 @@ Die Adresse einer Verbindung ist im Mandanten eindeutig und unveränderlich.
 
 ### Das Postfach bei `mail`
 
-- Nach der ersten erfolgreichen Anmeldung ruft die Drohne bei `mail` die Operation `createConnectionMailbox` auf. `mail` legt ein Postfach (`mail:Mailbox`) für die Verbindung an.
+- Nach der ersten erfolgreichen Anmeldung bittet die Drohne das Modul um ein Postfach, und das Modul ruft bei `mail` die Operation `createConnectionMailbox` auf. `mail` legt ein Postfach (`mail:Mailbox`) für die Verbindung an.
 - Die Drohne merkt sich die ID in ihrer Ablage und meldet sie mit `mailboxCreated`. Sie steht danach im Feld `mailbox` der Verbindung.
 - Die ID wird einmal gesetzt. Eine andere ID lehnt das Modul später mit `pz.mailbox_differs` ab.
 - Die Drohne holt nur in dieses Postfach und legt Entwürfe nur dorthin ab.
@@ -358,7 +362,7 @@ Wer den Mandanten verwaltet, kann die Schutzmaßnahmen des Moduls umgehen. Postz
 Wer das Token des benannten Drohnenkontos besitzt, kann dem Modul Meldungen schicken. Er kann einer Person den Code eines eigenen Anmeldeablaufs zeigen. Microsoft nennt auch dann „DavMail“; am Namen der Anwendung erkennt die Person den Unterschied nicht. In diesem Fall fehlt aber die Hinweis-Mail im Postfach, oder die Verbindung in i3cm wird nicht „Verbunden“. Mit dem Token des Drohnenkontos lässt sich außerdem Folgendes tun:
 
 - **Mails einliefern.** Mit `mail:fetcher` sieht das Konto, welche Postfächer es bei `mail` gibt, und kann in alle Nachrichten einliefern. Die Mails dort lesen kann es nicht.
-- **Leere Postfächer und Kanäle anlegen.** Er kann bei `mail` Postfächer und bei `dms` Eingangskanäle in jedem Raum anlegen, sie danach aber nicht ändern. `mail` fragt nach beiden Rechten, bevor es das Postfach einer Verbindung anlegt.
+- **Ein Postfach anlegen lassen.** Für eine verbundene Verbindung kann er bei `mail` deren Postfach anlegen lassen, andere Postfächer nicht. Bis zur Fassung 0.14.0 des Moduls konnte er in jedem Raum leere Postfächer bei `mail` und Eingangskanäle bei `dms` anlegen.
 - **Anstehende Ablagen lesen.** Die Drohne holt jeden Ablageauftrag samt Nachricht beim Modul `mail` ab. Wer das Token hat, kann dasselbe.
 - **Ergebnisse von Ablagen melden.** Er kann Ablagen als erledigt oder gescheitert melden, ohne dass etwas abgelegt wurde.
 - **Meldungen der Drohne fälschen.** Er kann Verbindungen als getrennt, abgelaufen oder verbunden melden und den Zustand des Holens setzen. Das Modul vertraut dem benannten Konto. Ein Token für ein Postfach erhält er so nicht.

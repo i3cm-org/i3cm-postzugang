@@ -62,6 +62,10 @@ From kernel 0.13 the configuration of the drone account (`base:DroneConfig`) has
 
 A pause is no lock-out: the account keeps its rights and its token. To shut the drone out, deactivate its account.
 
+### Upgrading to version 0.14.1 and the drone to 0.8.1
+
+Update the drone first, then the module. The module now has `mail` create the mailbox of a connection. The profile `postzugang:signer` therefore loses the right to create mailboxes and inbound channels in every room, and the right to read rooms. Nobody has to assign anything. With an older drone this module gets no mailbox for a new connection, and the log of the drone names `rights.denied`; after the update of the drone the mailbox comes by itself. Connections that have a mailbox go on as before.
+
 ### Upgrading to version 0.14.0 and the drone to 0.8.0
 
 Update the drone first, then the module. New is **Pause fetching** on a connection: the drone fetches no more mails from this mailbox, and the sign-in stays. An older drone does not know the pause and would go on fetching although the connection shows it as paused. Before you ever go back to an older module, resume all connections: it has no operation for that. Connections that exist go on as before; nobody has to do anything.
@@ -194,7 +198,7 @@ From version 0.1.0 of the module the following holds as well:
 | `postzugang:owner` | People, assigned by the module | Reads what lives in the person's own room in the module: their sign-ins and connections from version 0.1.0. The module assigns it at this room with the first `connect` or `signIn`. |
 | `postzugang:admin` | Administrators | Reads all connections in all rooms, all sign-ins and the settings. May call `setDrone`, `remove` and `forceRemove`. Sees in the failure list tokens the drone could not delete and mailboxes that are no longer fetched, and may retry them. Whoever administers the tenant (`base:admin`) counts as well. |
 | `postzugang:processOwner` | People who look after connections whose person has no active account any more | Reads all connections and **all tasks of the tenant, also those of other modules and those people made for themselves**. Assign it sparingly. The task "sign in again" of such a connection goes to this role. The holder sees what is open; signing in again also needs `connector` at the room, and the password of the mailbox. |
-| `postzugang:signer` | The drone account, without a room | Reads all connections, sign-ins and settings. Reports through operations. On tokens to delete it may also write, to lock them and to report failed attempts. Reads the names of rooms, but no accounts. `mail` needs this and `create` on mailboxes before it creates the mailbox of a connection. |
+| `postzugang:signer` | The drone account, without a room | Reads all connections, sign-ins and settings. Reports through operations. On tokens to delete it may also write, to lock them and to report failed attempts. Reads no rooms and no accounts, and creates nothing. |
 | `postzugang:keeper` | The carrier of the module (`postzugang:system`) | Writes all objects of the module, connections in every room. No human and no drone receives this profile. |
 | `postzugang:granter` | The carrier `postzugang:assigner` | Assigns `owner` to a person at that person's own room, nothing else. No human and no drone receives this profile. |
 
@@ -228,7 +232,7 @@ Principles:
 
 All these operations are only for person accounts, not for drone or agent accounts. Other accounts receive `pz.person_required`.
 
-The drone reports through operations of its own: `signInStart`, `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `mailboxCreated`, `importState` and `alive`. Only the named drone account may call them.
+The drone reports through operations of its own: `signInStart`, `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `makeMailbox`, `mailboxCreated`, `importState` and `alive`. Only the named drone account may call them.
 
 **When the drone cannot delete a token,** it tries for about 14 hours. Then the connection is in the failure list under "forget", with the step that failed. Have the operator repair the drone, then choose "retry". "Discard" is refused (`pz.token_not_dropped`), because the token would stay in the drone unnoticed. The profile `postzugang:admin` sees the list and may retry. Independently of that, the person who connected the mailbox gets the task to revoke the access at Microsoft after 24 hours.
 
@@ -249,7 +253,7 @@ The address of a connection is unique in the tenant and cannot be changed.
 
 ### The mailbox at `mail`
 
-- After the first successful sign-in the drone calls the operation `createConnectionMailbox` at `mail`. `mail` creates a mailbox (`mail:Mailbox`) for the connection.
+- After the first successful sign-in the drone asks the module for a mailbox, and the module calls the operation `createConnectionMailbox` at `mail`. `mail` creates a mailbox (`mail:Mailbox`) for the connection.
 - The drone remembers the ID in its store and reports it with `mailboxCreated`. After that it is in the field `mailbox` of the connection.
 - The ID is set once. The module later refuses another ID with `pz.mailbox_differs`.
 - The drone fetches only into this mailbox and deposits drafts only there.
@@ -358,7 +362,7 @@ Whoever administers the tenant can bypass the safeguards of the module. Postzuga
 Whoever holds the token of the named drone account can send reports to the module. They can show a person the code of a sign-in flow of their own. Microsoft names "DavMail" then, too; the person does not recognise the difference by the name of the application. In this case, however, the notice mail is missing in the mailbox, or the connection in i3cm does not become "Connected". With the token of the drone account the following is also possible:
 
 - **Delivering mails.** With `mail:fetcher` the account sees which mailboxes exist at `mail` and can deliver messages into all of them. It cannot read the mails there.
-- **Creating empty mailboxes and channels.** They can create mailboxes at `mail` and inbound channels at `dms` in any room, but cannot change them afterwards. `mail` asks for both rights before it creates the mailbox of a connection.
+- **Having a mailbox made.** For a connection that is connected they can have `mail` create its mailbox. They cannot create other mailboxes. Up to version 0.14.0 of the module they could create empty mailboxes at `mail` and inbound channels at `dms` in any room.
 - **Reading pending deposits.** The drone collects every deposit order including the message from the `mail` module. Whoever has the token can do the same.
 - **Reporting results of deposits.** They can report deposits as done or failed without anything having been deposited.
 - **Forging reports of the drone.** They can report connections as disconnected, expired or connected and set the fetch state. The module trusts the named account. They do not obtain a token for a mailbox this way.

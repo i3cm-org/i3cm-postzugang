@@ -528,6 +528,15 @@ impl Host for Mock {
             .push((id.to_string(), request.clone()));
         Ok(json!({ "failed": true }))
     }
+    fn call_as_system(&self, op: &str, params: &Value) -> Result<Value, String> {
+        assert_eq!(op, "mail:createConnectionMailbox");
+        let c = params["connection"].as_str().unwrap();
+        // mail makes a mailbox only for a connection that is connected
+        if self.a(c, CONNECTION, "status") != json!("verbunden") {
+            return Err(error("mail.connection_not_ready", "", json!({})));
+        }
+        Ok(json!({ "mailbox": format!("mb-{c}"), "created": true }))
+    }
     fn blockers_as_system(&self, ids: &[String]) -> Result<Value, String> {
         // the kernel tries the delete, and that meets the lock of the drone
         if self.held.borrow().iter().any(|h| ids.contains(h)) {
@@ -1890,6 +1899,34 @@ fn own_room_is_not_one_a_placement_rule_added() {
         Some("r1")
     );
     assert_eq!(own_room(&json!({ "room": null, "placements": [] })), None);
+}
+
+#[test]
+fn only_the_drone_has_a_mailbox_made_and_only_for_a_connection() {
+    let m = Mock::new();
+    let (c, s) = connected(&m);
+    let p = json!({ "id": c });
+    assert_eq!(
+        eid(&make_mailbox(m.as_("anna"), &p).unwrap_err()),
+        "pz.not_the_drone"
+    );
+    assert_eq!(
+        make_mailbox(m.as_("drone"), &p).unwrap()["mailbox"],
+        json!(format!("mb-{c}"))
+    );
+    // no connection: mail is not asked
+    for id in [s.as_str(), "r1", "nope"] {
+        assert_eq!(
+            eid(&make_mailbox(m.as_("drone"), &json!({ "id": id })).unwrap_err()),
+            eid(&not_found(id))
+        );
+    }
+    // the refusal of mail is passed on
+    sign_in(m.as_("anna"), &p).unwrap();
+    assert_eq!(
+        eid(&make_mailbox(m.as_("drone"), &p).unwrap_err()),
+        "mail.connection_not_ready"
+    );
 }
 
 #[test]

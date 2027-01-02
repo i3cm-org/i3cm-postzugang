@@ -1,6 +1,6 @@
 # Postzugang für Betreiber
 
-Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.8.0) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.14.0.
+Dieses Dokument beschreibt den Betrieb der Drohne `i3cm-postzugang` (Fassung 0.8.1) mit ihren zwei Werkzeugen, passend zum Modul `postzugang` 0.14.1.
 
 ## Begriffe
 
@@ -254,7 +254,7 @@ Dazu gilt:
 
 ### Das Postfach bei `mail`
 
-Für jeden bestätigten Eintrag ohne Postfach ruft die Drohne bei `mail` die Operation `createConnectionMailbox {connection}` auf.
+Für jeden bestätigten Eintrag ohne Postfach ruft die Drohne die Operation `makeMailbox {id}` des Moduls auf, und das Modul ruft bei `mail` `createConnectionMailbox` auf. Bei einem Modul vor 0.14.1 ruft die Drohne `mail` selbst auf.
 
 - `mail` antwortet mit `{mailbox, created, adopted, reader}`. Die Drohne nutzt daraus nur `mailbox`, die ID des Postfachs.
 - Gibt es bei `mail` ein verwaistes Postfach derselben Adresse, übernimmt `mail` es für die neue Verbindung (`adopted: true`).

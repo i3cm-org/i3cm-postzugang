@@ -106,6 +106,8 @@ pub trait Host {
     fn ends_as_system(&self, id: &str, end: &str) -> Result<Vec<String>, String>;
     fn order_as_system(&self, ops: &Value) -> Result<Value, String>;
     fn order_as_assigner(&self, ops: &Value) -> Result<Value, String>;
+    /// Calls an operation (`ns:op`) of another module as the carrier.
+    fn call_as_system(&self, op: &str, params: &Value) -> Result<Value, String>;
     /// Reports a failed attempt of processing work; counted at once, whatever the operation does.
     fn fail_as_system(&self, id: &str, request: &Value) -> Result<Value, String>;
     /// What would stand in the way of deleting these objects now, as `object.referenced` names it.
@@ -1577,6 +1579,16 @@ pub fn connection_state(host: &dyn Host, params: &Value) -> Result<Value, String
     Ok(json!({ "connection": id, "status": now_is }))
 }
 
+/// `makeMailbox {id}`: has `mail` make the mailbox of the connection, or name the one it has. Asked
+/// as the carrier, so the drone needs no right to create mailboxes; `mail` checks the connection
+/// itself (connected, in one room of its own) and its answer or error is passed on.
+pub fn make_mailbox(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    drone(host)?;
+    let id = id_param(params)?;
+    get_typed(host, &id, CONNECTION)?;
+    host.call_as_system("mail:createConnectionMailbox", &json!({ "connection": id }))
+}
+
 /// `mailboxCreated {id, mailbox}`: the mail mailbox of the connection, as mail made it. Set once;
 /// another id later is refused (the drone keeps the first).
 pub fn mailbox_created(host: &dyn Host, params: &Value) -> Result<Value, String> {
@@ -2392,6 +2404,7 @@ pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
         "signInFailed" => sign_in_failed(host, params),
         "connectionState" => connection_state(host, params),
         "forgotten" => forgotten(host, params),
+        "makeMailbox" => make_mailbox(host, params),
         "mailboxCreated" => mailbox_created(host, params),
         "importState" => import_state(host, params),
         "alive" => alive(host, params),

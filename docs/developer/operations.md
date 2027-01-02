@@ -48,6 +48,7 @@ and answers a JSON object. Parameters that are not JSON count as none. Every ope
 | [`signInFailed`](#signinfailed) | The drone | Report a failed sign-in. |
 | [`connectionState`](#connectionstate) | The drone | Report that a token is no longer usable. |
 | [`forgotten`](#forgotten) | The drone | Report that the token is dropped. |
+| [`makeMailbox`](#makemailbox) | The drone | Have `mail` make the mailbox of a connection. |
 | [`mailboxCreated`](#mailboxcreated) | The drone | Record the mailbox at `mail`. |
 | [`importState`](#importstate) | The drone | Report the state of fetching. |
 | [`alive`](#alive) | The drone | Say that it is there and which connections it fetches without trouble. |
@@ -378,6 +379,18 @@ list clears that.
 | `then = keep` | `ForgetToken` and a task taken off, `revokeHint = true` | `{"connection": "<id>", "status": "getrennt"}` |
 | `then = delete` | Sign-ins and connection deleted | `{"connection": "<id>", "deleted": true}` |
 | none | `pz.wrong_state` (409), hint to keep the token | — |
+
+### `makeMailbox`
+
+```json
+{"id": "<connection id>"}
+```
+
+Since 0.14.1. Calls `mail:createConnectionMailbox` for the connection as the carrier
+`postzugang:system` and passes on its answer (`mailbox`, `created` and others) or its error
+(`mail.connection_not_ready` while the connection is not connected). The carrier holds `create` on
+`mail:Mailbox` and `dms:Channel`, which `mail` asks for; the drone does not. It changes nothing at
+the connection: the drone reports the id with `mailboxCreated`.
 
 ### `mailboxCreated`
 

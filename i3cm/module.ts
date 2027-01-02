@@ -6,7 +6,7 @@ import type { CarrierDef, FilterDef, HookDef, OperationDef, ProfileDef, Schedule
  * The token never lies in the kernel; the module holds the state, the drone holds the token. `mail` does not know this module: it reads a
  * connection as a plain object by id. Not mandatory.
  */
-export const module = { name: "postzugang", requires: ["base", "dms", "mail", "tasks"], version: "0.14.0", minKernel: "0.13.0-beta.5" };
+export const module = { name: "postzugang", requires: ["base", "dms", "mail", "tasks"], version: "0.14.1", minKernel: "0.13.0-beta.5" };
 export const rooms: string[] = ["postzugang"];
 
 export const profiles: ProfileDef[] = [
@@ -39,13 +39,7 @@ export const profiles: ProfileDef[] = [
     { sign: "+", art: ["read"], types: ["postzugang:Connection"], room: "root" },
     /** write to lock the work and to report failed attempts; direct writes are still refused by the hook */
     { sign: "+", art: ["read", "write"], types: ["postzugang:ForgetToken"], room: "postzugang" },
-    { sign: "+", art: ["read", "write"], types: ["postzugang:ForgetToken"], room: "root" },
-    /** a mailbox is created with its channel part; `mail:createConnectionMailbox` asks for both beside the connection. It is a real right: the token of the drone could make empty mailboxes too */
-    { sign: "+", art: ["create"], types: ["mail:Mailbox", "dms:Channel"], room: "postzugang" },
-    { sign: "+", art: ["create"], types: ["mail:Mailbox", "dms:Channel"], room: "root" },
-    /** a view names only rooms whose object the reader reads, and mail takes the room of the connection from the view of the drone */
-    { sign: "+", art: ["read"], types: ["base:Room"], room: "postzugang" },
-    { sign: "+", art: ["read"], types: ["base:Room"], room: "root" } ] },
+    { sign: "+", art: ["read", "write"], types: ["postzugang:ForgetToken"], room: "root" } ] },
   /** The carrier: writes everything of the module, creates the rooms of persons, reads accounts. */
   { name: "keeper",
     selfService: "the carrier of the module writes its objects only through the operations, which check who asks", rights: [
@@ -63,6 +57,9 @@ export const profiles: ProfileDef[] = [
     /** the task "sign in again" on a connection: attached and taken off with its status */
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "postzugang" },
     { sign: "+", art: ["read", "create", "write", "delete"], types: ["tasks:Task"], room: "root" },
+    /** `makeMailbox`: a mailbox is created with its channel part, and `mail:createConnectionMailbox` asks its caller for both at the connection. The carrier holds this right and not the drone, whose token could otherwise make mailboxes anywhere */
+    { sign: "+", art: ["create"], types: ["mail:Mailbox", "dms:Channel"], room: "postzugang" },
+    { sign: "+", art: ["create"], types: ["mail:Mailbox", "dms:Channel"], room: "root" },
     /** finds the assignment of a person at the own room; it assigns nothing itself */
     { sign: "+", art: ["read"], types: ["base:Assignment"], room: "postzugang" },
     /** `base:Registered` marks the rooms of modules, where no connection goes */
@@ -108,6 +105,7 @@ export const operations: OperationDef[] = [
   { name: "signInFailed", impersonates: ["system"] },
   { name: "connectionState", impersonates: ["system"] },
   { name: "forgotten", impersonates: ["system"] },
+  { name: "makeMailbox", impersonates: ["system"] },
   { name: "mailboxCreated", impersonates: ["system"] },
   { name: "importState", impersonates: ["system"] },
   { name: "alive", impersonates: ["system"] },

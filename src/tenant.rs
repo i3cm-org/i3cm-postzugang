@@ -988,13 +988,16 @@ impl Tenant {
             {
                 continue;
             }
-            let create = || {
-                self.k.op_in(
+            // das Modul fragt mail als sein Träger; die Drohne braucht kein Recht, Postfächer anzulegen
+            let create = || match self.op("makeMailbox", json!({"id": c})) {
+                // Modul vor 0.14.1: dort hat die Drohne das Recht noch selbst
+                Err(e) if e.ends_with(": module.unknown_operation") => self.k.op_in(
                     "mail",
                     "createConnectionMailbox",
                     json!({"connection": c}),
                     None,
-                )
+                ),
+                r => r,
             };
             let mut r = create();
             // someone changed the mailbox at the same moment: the next call finds what they made
@@ -2398,6 +2401,78 @@ mod tests {
             .map(|n| forget_wait(n).as_secs())
             .to_vec();
         assert_eq!(secs, [60, 120, 1920, 3600, 3600, 3600]);
+    }
+
+    /// The calls of `ensure_mailboxes` for one entry without a mailbox, and the mailbox it has then.
+    /// `refusal`: what the module answers to `makeMailbox`, if it does not make one.
+    fn mailbox_with(refusal: Option<(u16, &'static str)>) -> (Vec<String>, Option<String>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", server.server_addr().to_ip().unwrap());
+        let calls: Arc<Mutex<Vec<String>>> = Default::default();
+        let seen = calls.clone();
+        std::thread::spawn(move || {
+            for r in server.incoming_requests() {
+                let op = r.url().trim_start_matches("/v1/modules/").to_string();
+                let (code, answer) = match (op.as_str(), refusal) {
+                    ("postzugang/ops/makeMailbox", Some((code, id))) => {
+                        (code, json!({"error_id": id}))
+                    }
+                    ("postzugang/ops/makeMailbox", None) => (200, json!({"mailbox": "mb-new"})),
+                    ("mail/ops/createConnectionMailbox", _) => (200, json!({"mailbox": "mb-old"})),
+                    _ => (200, json!({})),
+                };
+                seen.lock().unwrap().push(op);
+                let _ = r.respond(
+                    tiny_http::Response::from_string(answer.to_string()).with_status_code(code),
+                );
+            }
+        });
+        let tool = |name| Tool {
+            name,
+            runner: base.clone(),
+            imap: "127.0.0.1:1".into(),
+            workdir: "/work/pz".into(),
+            davmail: "/davmail/entrypoint.sh".into(),
+        };
+        let dir = std::env::temp_dir().join(format!("pz-mailbox-{}", crate::random_hex(8)));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store =
+            Store::open_with(dir.join("store").to_str().unwrap(), &[7u8; 48], None, true).unwrap();
+        store.entries.push(Entry {
+            mailbox: None,
+            ..entry()
+        });
+        let t = Tenant::new(
+            Kern::new(base.clone(), "account".into()),
+            tool("signin"),
+            tool("work"),
+            store,
+            None,
+            "demo".into(),
+            true,
+        );
+        t.ensure_mailboxes(&mut Vec::new());
+        let mailbox = t.store.lock().unwrap().entries[0].mailbox.clone();
+        let _ = std::fs::remove_dir_all(dir);
+        let c = calls.lock().unwrap().clone();
+        (c, mailbox)
+    }
+
+    #[test]
+    fn the_module_has_the_mailbox_made_and_an_older_one_leaves_it_to_the_drone() {
+        let make = "postzugang/ops/makeMailbox";
+        let tell = "postzugang/ops/mailboxCreated";
+        let (calls, mailbox) = mailbox_with(None);
+        assert_eq!(calls, [make, tell]);
+        assert_eq!(mailbox.as_deref(), Some("mb-new"));
+        // a module before 0.14.1
+        let (calls, mailbox) = mailbox_with(Some((404, "module.unknown_operation")));
+        assert_eq!(calls, [make, "mail/ops/createConnectionMailbox", tell]);
+        assert_eq!(mailbox.as_deref(), Some("mb-old"));
+        // refused: not asked again past the module
+        let (calls, mailbox) = mailbox_with(Some((422, "mail.connection_unplaced")));
+        assert_eq!(calls, [make]);
+        assert_eq!(mailbox, None);
     }
 
     #[test]

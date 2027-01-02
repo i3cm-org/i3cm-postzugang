@@ -253,8 +253,8 @@ also comes when the drone does not run at all. Once it is closed it stays closed
 | `connector` | People who connect mailboxes | `create`, `read`, `write` on `Connection`; `read` on `base:Room` | that of the assignment and below |
 | `admin` | Tenant administrators | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `write` on `Config` in `postzugang`; `read` and `delete` on `ForgetTokenFailure`, `FetchCheckFailure` and `DroneCheckFailure` in `root` (the failure list and its retry) | `postzugang`, `root` |
 | `processOwner` | People who look after connections without an active person | `read` on `Connection` and on `tasks:Task` (every task of the tenant, also those people made for themselves) | `postzugang`, `root` |
-| `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `read` and `write` on `ForgetToken` in both (to lock the work and to report failed attempts); `create` on `mail:Mailbox` and `dms:Channel` (a mailbox is created with its channel part) and `read` on `base:Room` in both | `postzugang`, `root` |
-| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read`, `create`, `write`, `delete` on `ForgetToken` and `tasks:Task` in both; `read`, `create`, `write`, `delete` on `FetchCheck` in both and on `DroneCheck` in `postzugang`; `read` and `delete` on `ForgetTokenFailure` and `FetchCheckFailure` in both and on `DroneCheckFailure` in `postzugang`; `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
+| `signer` | The drone account | `read` on `Space`, `Connection`, `SignIn`, `Config` in `postzugang`; `read` on `Connection` in `root`; `read` and `write` on `ForgetToken` in both (to lock the work and to report failed attempts) | `postzugang`, `root` |
+| `keeper` | The carrier `postzugang:system` (`selfService`) | `read`, `create`, `write`, `delete`, `place`, `remove` on all four types in `postzugang`; `read`, `create`, `write`, `place`, `remove` on `base:Room` in `postzugang`; `read`, `create`, `write`, `delete` on `Connection` and `SignIn` in `root`; `read`, `create`, `write`, `delete` on `ForgetToken` and `tasks:Task` in both; `read`, `create`, `write`, `delete` on `FetchCheck` in both and on `DroneCheck` in `postzugang`; `read` and `delete` on `ForgetTokenFailure` and `FetchCheckFailure` in both and on `DroneCheckFailure` in `postzugang`; `create` on `mail:Mailbox` and `dms:Channel` in both (for `makeMailbox`: a mailbox is created with its channel part); `read` on `base:Assignment` in `postzugang`; `read` on `base:Room`, `base:Registered`, `base:Carrier`, `base:Account`, `base:PersonAccount`, `base:DroneAccount` in `root` | `postzugang`, `root` |
 | `granter` | The carrier `postzugang:assigner` (`selfService`) | `grant` on `base:Assignment`; `read` on `Space`, `Connection`, `SignIn` | `postzugang` |
 
 Short names stand for `postzugang:<Type>`.
@@ -272,9 +272,10 @@ What the rights mean in the operations:
   count as well. The drone (`signer`) only reads `Config` and is therefore no administrator.
 
 `owner` and `connector` name no room in their rights, so they act at the room of the assignment and
-below; assigned without a room they give nothing. No profile carries a condition. On `signer`,
-`create` is there because `mail:createConnectionMailbox` asks for it. `read` on `base:Room` is there because a view names only the rooms whose
-object the reader reads, and `mail` takes the room of the connection from the view of the drone.
+below; assigned without a room they give nothing. No profile carries a condition. On `keeper`,
+`create` on `mail:Mailbox` and `dms:Channel` is there because `mail:createConnectionMailbox` asks its
+caller for it at the connection. It acts in every room, because a connection may lie in any working
+room; the carrier uses it only in `makeMailbox`. Up to 0.14.0 the drone (`signer`) held it.
 
 ## Carrier
 

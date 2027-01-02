@@ -1,7 +1,7 @@
 # Postzugang developer reference
 
 This reference describes the interfaces of Postzugang as they are built: the module `postzugang`
-in version 0.14.0, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.8.0. It is for developers of modules
+in version 0.14.1, the way module `mail-imap-proposal` in version 0.1.0 and the drone `i3cm-postzugang` in version 0.8.1. It is for developers of modules
 and drones that work with Postzugang, and for reviewers.
 
 How the parts fit together is explained in [architecture.md](../architecture.md). Setup, rights
@@ -27,7 +27,7 @@ holds the tokens and reports every change of state through operations of the mod
 - **Reading.** The drone reads connections and sign-ins with the profile `signer` through the REST
   API (`GET /v1/objects/{id}`, `GET /v1/types/{type}/objects`).
 - **Reporting.** The drone writes nothing directly. It calls the operations `signInStart`,
-  `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `mailboxCreated` and
+  `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `makeMailbox`, `mailboxCreated` and
   `importState` (`POST /v1/modules/postzugang/ops/{op}`). A hook refuses every direct write to the
   objects of the module, for every identity except the module's carrier.
 - **People.** People call `connect`, `signIn`, `cancelSignIn`, `pauseFetching`,
@@ -39,7 +39,7 @@ holds the tokens and reports every change of state through operations of the mod
 | Module | Why |
 |---|---|
 | `base` | Rooms, accounts (`base:PersonAccount`, `base:DroneAccount`), the kernel. |
-| `mail` | Holds one mailbox (`mail:Mailbox`) per connection with the fetched mails, and the deposit orders. The drone calls its operations `createConnectionMailbox`, `import`, `depositJob`, `deposited` and `draftsFolderFound`, and reads the mailboxes. |
+| `mail` | Holds one mailbox (`mail:Mailbox`) per connection with the fetched mails, and the deposit orders. The module calls its operation `createConnectionMailbox` (`makeMailbox`), the drone its operations `import`, `depositJob`, `deposited` and `draftsFolderFound`, and reads the mailboxes. |
 | `tasks` | Its type `tasks:Task` marks a connection whose sign-in expired. See [the task](types.md#task-sign-in-again). |
 | `mail-imap-proposal` (not required) | The way module of the drone that deposits: the profile `depositor` and the lists `readyToDeposit` and `mailboxesWithoutDraftsFolder`. See [its README](../../ways/mail-imap-proposal/README.md). |
 
@@ -116,7 +116,7 @@ in `$KERNEL/tools/typecat` and a signing key (`node $KERNEL/tools/typecat/pack.m
 ```sh
 node $KERNEL/tools/typecat/pack.mjs $KERNEL/types . \
      --wasm ops/target/wasm32-wasip2/release/postzugang_ops.wasm \
-     --version 0.14.0 --out dist \
+     --version 0.14.1 --out dist \
      --module $KERNEL/deploy/modules/src/dms \
      --module <mail repo, package or registry entry> \
      --module <tasks repo, package or registry entry> \

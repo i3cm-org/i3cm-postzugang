@@ -5,7 +5,7 @@
 | this page | containers, networks, secret, store, backup, fetching, shutdown, logs, error codes |
 | [configuration.md](configuration.md) | variables of the stack and of the drone |
 
-This document describes how to operate the drone `i3cm-postzugang` (version 0.8.0) with its two tools, matching the module `postzugang` 0.14.0.
+This document describes how to operate the drone `i3cm-postzugang` (version 0.8.1) with its two tools, matching the module `postzugang` 0.14.1.
 
 The drone writes its log lines and start messages in German. This document quotes them literally and adds the meaning in parentheses.
 
@@ -208,7 +208,7 @@ In addition:
 
 ### The mailbox at `mail`
 
-For every confirmed entry without a mailbox the drone calls the operation `createConnectionMailbox {connection}` at `mail`.
+For every confirmed entry without a mailbox the drone calls the operation `makeMailbox {id}` of the module, and the module calls `createConnectionMailbox` at `mail`. With a module before 0.14.1 the drone calls `mail` itself.
 
 - `mail` answers with `{mailbox, created, adopted, reader}`. Of this the drone uses only `mailbox`, the ID of the mailbox.
 - If `mail` has an orphaned mailbox of the same address, `mail` adopts it for the new connection (`adopted: true`).
