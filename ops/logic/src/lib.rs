@@ -1038,6 +1038,54 @@ pub fn disconnect(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "connection": id, "status": "getrennt" }))
 }
 
+/// Somebody paused the fetching of this connection.
+fn fetch_paused(view: &Value) -> bool {
+    attr(view, CONNECTION, "fetchPausedAt").is_some()
+}
+
+/// `pauseFetching {id}`: the drone fetches no mail of this connection until `resumeFetching`; the
+/// token, the sign-in and the deposits stay. Like ending it, pausing is open to whoever may write the
+/// connection or connected it, and to administrators, who may have to close the room.
+pub fn pause_fetching(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    person(host)?;
+    let id = id_param(params)?;
+    let v = match endable_connection(host, &id) {
+        Ok(v) => v,
+        Err(_) if is_admin(host)? => get_typed(host, &id, CONNECTION)?,
+        Err(e) => return Err(e),
+    };
+    if !fetch_paused(&v) {
+        let now = ts(host.now());
+        let values = json!({ "fetchPausedAt": now, "importState": "aus", "importAt": now, "importError": null });
+        let op = json!({ "op": "update", "id": id, "types": { CONNECTION: values } });
+        host.order_as_system(&guarded(vec![op], &[&v]))?;
+    }
+    Ok(json!({ "connection": id, "fetching": false }))
+}
+
+/// `resumeFetching {id}`: by whoever may write the connection. The drone goes on where it stopped; the
+/// watch over a standstill starts anew.
+pub fn resume_fetching(host: &dyn Host, params: &Value) -> Result<Value, String> {
+    person(host)?;
+    let id = id_param(params)?;
+    let v = writable_connection(host, &id)?;
+    if fetch_paused(&v) {
+        let mut ops = vec![
+            json!({ "op": "update", "id": id, "types": { CONNECTION: { "fetchPausedAt": null } } }),
+        ];
+        if status(&v, CONNECTION) == "verbunden" {
+            ops.push(facet_op(
+                &v,
+                &id,
+                FETCH_CHECK,
+                json!({ "okAt": ts(host.now()) }),
+            ));
+        }
+        host.order_as_system(&guarded(ops, &[&v]))?;
+    }
+    Ok(json!({ "connection": id, "fetching": true }))
+}
+
 /// `remove {id}`: by whoever may write the connection or connected it, or an administrator; the drone drops the token, then the module deletes the connection.
 pub fn remove(host: &dyn Host, params: &Value) -> Result<Value, String> {
     person(host)?;
@@ -1583,6 +1631,10 @@ pub fn import_state(host: &dyn Host, params: &Value) -> Result<Value, String> {
         ));
     }
     let v = get_typed(host, &id, CONNECTION)?;
+    if fetch_paused(&v) {
+        // the end of a slice that was under way: the pause stays what the person sees
+        return Ok(json!({ "connection": id, "importState": "aus" }));
+    }
     let mut a = json!({ "importState": state, "importAt": ts(host.now()) });
     a["importError"] = if state == "fehler" {
         json!(error_value(params))
@@ -1620,7 +1672,11 @@ pub fn alive(host: &dyn Host, params: &Value) -> Result<Value, String> {
         let Ok(v) = get_typed(host, id, CONNECTION) else {
             continue;
         };
-        if status(&v, CONNECTION) != "verbunden" || is_frozen(&v) || noted.contains(&id) {
+        if status(&v, CONNECTION) != "verbunden"
+            || fetch_paused(&v)
+            || is_frozen(&v)
+            || noted.contains(&id)
+        {
             continue;
         }
         ops.push(facet_op(&v, id, FETCH_CHECK, json!({ "okAt": ts(now) })));
@@ -1986,10 +2042,63 @@ pub fn setup(host: &dyn Host, params: &Value) -> Result<Value, String> {
     Ok(json!({ "config": config, "created": created, "skipped": skipped }))
 }
 
+/// What `setup` still has to do, by type: objects of earlier versions that it left alone because
+/// their room was closed. The own room of a person needs no more than this: `connect` and `signIn`
+/// see to its assignment.
+const LEFT_BY_SETUP: [(&str, &str); 3] = [
+    (
+        CONNECTION,
+        "(not(importSince.exists()) or status in ('trennen', 'entfernen') or owner.exists()) and _frozen = false",
+    ),
+    (SPACE, "owner.exists() and _frozen = false"),
+    (SIGNIN, "requestedBy.exists() and _frozen = false"),
+];
+
+/// Schedule `finishSetup`: brings up to date what `setup` passed over in closed rooms, once they are
+/// open. It finds the objects by what they still carry from before, so nothing has to be noted.
+/// Usually there are none.
+pub fn finish_setup(host: &dyn Host, _params: &Value) -> Result<Value, String> {
+    system_only(host)?;
+    let started = host.now();
+    let now = ts(started);
+    let (mut done, mut waiting) = (0, 0);
+    for (t, rest) in LEFT_BY_SETUP {
+        let mut after: Option<String> = None;
+        // those still in a closed room must not hide the others behind them
+        for _ in 0..TASK_PAGES {
+            let mut filter = json!({ "where": rest, "limit": 100 });
+            if let Some(a) = &after {
+                filter["after"] = json!(a);
+            }
+            let page = host.query_as_system(t, &filter)?;
+            for id in ids(&page) {
+                if out_of_time(host, started) {
+                    return Ok(json!({ "done": done, "waiting": waiting, "more": true }));
+                }
+                if !writable(host, &id, t)? {
+                    waiting += 1;
+                    continue;
+                }
+                if t == CONNECTION {
+                    take_over(host, &id, &now)?;
+                } else {
+                    plain_person(host, &id, t)?;
+                }
+                done += 1;
+            }
+            after = page.get("next").and_then(Value::as_str).map(String::from);
+            if after.is_none() {
+                break;
+            }
+        }
+    }
+    Ok(json!({ "done": done, "waiting": waiting }))
+}
+
 /// Schedule `checkFetching`: brings a standstill into the failure list. A silent drone is one entry,
 /// on the settings; only when it is there does each connection count for itself. A connection that
-/// is not `verbunden` waits for a person and has a task instead; one in a closed room is not fetched
-/// and does not count. A run ends after about `WORK_SECONDS`; the next one goes on from there.
+/// is not `verbunden` waits for a person and has a task instead; one that is paused or in a closed room
+/// is not fetched and does not count. A run ends after about `WORK_SECONDS`; the next one goes on from there.
 pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String> {
     system_only(host)?;
     let now = host.now();
@@ -2068,6 +2177,7 @@ pub fn check_fetching(host: &dyn Host, _params: &Value) -> Result<Value, String>
                 since(&v, FETCH_CHECK, "okAt").is_some_and(|t| contact - t.max(back) >= limit);
             if !still
                 || status(&v, CONNECTION) != "verbunden"
+                || fetch_paused(&v)
                 || part(&v, FETCH_FAILURE).is_some()
                 || is_frozen(&v)
                 || !writable(host, &id, FETCH_CHECK)?
@@ -2267,6 +2377,8 @@ pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
         "connect" => connect(host, params),
         "signIn" => sign_in(host, params),
         "cancelSignIn" => cancel_sign_in(host, params),
+        "pauseFetching" => pause_fetching(host, params),
+        "resumeFetching" => resume_fetching(host, params),
         "disconnect" => disconnect(host, params),
         "remove" => remove(host, params),
         "forceRemove" => force_remove(host, params),
@@ -2282,6 +2394,7 @@ pub fn run(host: &dyn Host, op: &str, params: &Value) -> Result<Value, String> {
         "alive" => alive(host, params),
         "checkWrite" => check_write(host, params),
         "setup" => setup(host, params),
+        "finishSetup" => finish_setup(host, params),
         "expireSignIns" => expire_sign_ins(host, params),
         "deleteEndedSignIns" => delete_ended_sign_ins(host, params),
         "checkTasks" => check_tasks(host, params),

@@ -177,12 +177,19 @@ customElements.define("postzugang-value", Value);
 /**
  * <postzugang-when status="code wartet">…</postzugang-when>: shows its content only while the
  * attribute `status` of the shown node has one of the listed values (a finished sign-in shows no
- * code, no link and no cancel).
+ * code, no link and no cancel). With `filled="key"` or `empty="key"` instead of or beside `status`:
+ * only while that attribute has a value, or has none.
  */
 class When extends I3cmElement {
   override update(): void {
-    const wanted = (this.getAttribute("status") ?? "").split(/\s+/).filter(Boolean);
-    this.hidden = !wanted.includes(attr(this, "status"));
+    const status = this.getAttribute("status");
+    const filled = this.getAttribute("filled");
+    const empty = this.getAttribute("empty");
+    this.hidden =
+      (status === null && !filled && !empty) ||
+      (status !== null && !status.split(/\s+/).filter(Boolean).includes(attr(this, "status"))) ||
+      (!!filled && !attr(this, filled)) ||
+      (!!empty && !!attr(this, empty));
   }
 }
 

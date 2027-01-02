@@ -1202,6 +1202,92 @@ fn a_connection_waiting_for_a_person_is_no_standstill() {
 }
 
 #[test]
+fn a_pause_keeps_the_sign_in_and_is_no_standstill() {
+    let m = Mock::new();
+    run_setup(&m);
+    let (c, _) = connected(&m);
+    beat(&m, json!([c]));
+    let p = json!({ "id": c });
+    let done = pause_fetching(m.as_("anna"), &p).unwrap();
+    assert_eq!(done, json!({ "connection": c, "fetching": false }));
+    let since = m.a(&c, CONNECTION, "fetchPausedAt");
+    assert!(since.is_string());
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("verbunden"));
+    assert_eq!(m.a(&c, CONNECTION, "importState"), json!("aus"));
+    // a second call changes nothing
+    m.later(60);
+    pause_fetching(m.as_("anna"), &p).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "fetchPausedAt"), since);
+    // the slice that was under way does not hide the pause, and the drone's word notes nothing
+    let late = json!({ "id": c, "state": "fertig" });
+    assert_eq!(
+        import_state(m.as_("drone"), &late).unwrap()["importState"],
+        json!("aus")
+    );
+    assert_eq!(m.a(&c, CONNECTION, "importState"), json!("aus"));
+    assert_eq!(beat(&m, json!([c])), json!([]));
+    for _ in 0..8 {
+        m.later(60);
+        beat(&m, json!([]));
+        assert_eq!(still(&m), json!([]));
+    }
+    // resumed: six hours from now on
+    let done = resume_fetching(m.as_("anna"), &p).unwrap();
+    assert_eq!(done, json!({ "connection": c, "fetching": true }));
+    assert!(m.a(&c, CONNECTION, "fetchPausedAt").is_null());
+    assert_eq!(still(&m), json!([]));
+    import_state(m.as_("drone"), &late).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "importState"), json!("fertig"));
+    for _ in 0..5 {
+        m.later(60);
+        beat(&m, json!([]));
+        assert_eq!(still(&m), json!([]));
+    }
+    m.later(60);
+    beat(&m, json!([]));
+    assert_eq!(still(&m), json!([c]));
+}
+
+#[test]
+fn who_may_pause_and_who_may_resume() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    let p = json!({ "id": c });
+    m.person("ben", "ben@firma.de");
+    assert_eq!(
+        eid(&pause_fetching(m.as_("ben"), &p).unwrap_err()),
+        "pz.not_found"
+    );
+    assert_eq!(
+        eid(&pause_fetching(m.as_("drone"), &p).unwrap_err()),
+        eid(&disconnect(m.as_("drone"), &p).unwrap_err())
+    );
+    // the administrator who wants to close the room, and the person who connected it without the
+    // right at the room; to let mails in again takes that right
+    pause_fetching(m.as_("admin"), &p).unwrap();
+    assert!(resume_fetching(m.as_("admin"), &p).is_err());
+    resume_fetching(m.as_("anna"), &p).unwrap();
+    m.connectors.borrow_mut().clear();
+    pause_fetching(m.as_("anna"), &p).unwrap();
+    assert!(resume_fetching(m.as_("anna"), &p).is_err());
+    assert!(m.a(&c, CONNECTION, "fetchPausedAt").is_string());
+}
+
+#[test]
+fn a_pause_outlasts_a_new_sign_in() {
+    let m = Mock::new();
+    let (c, _) = connected(&m);
+    let p = json!({ "id": c });
+    pause_fetching(m.as_("anna"), &p).unwrap();
+    expired(&m, &c);
+    resume_fetching(m.as_("anna"), &p).unwrap();
+    assert_eq!(m.a(&c, CONNECTION, "status"), json!("abgelaufen"));
+    pause_fetching(m.as_("anna"), &p).unwrap();
+    sign_in(m.as_("anna"), &p).unwrap();
+    assert!(m.a(&c, CONNECTION, "fetchPausedAt").is_string());
+}
+
+#[test]
 fn old_entries_hide_nobody_and_a_lock_is_waited_for() {
     let m = Mock::new();
     run_setup(&m);
@@ -2414,6 +2500,37 @@ fn check_tasks_and_setup_leave_out_a_closed_room() {
     assert!(m.a("conn001", CONNECTION, "importSince").is_null());
     m.closed.borrow_mut().clear();
     assert_eq!(run(&m), json!(["conn001"]));
+}
+
+#[test]
+fn what_setup_left_in_a_closed_room_is_done_after_it_opens() {
+    let m = Mock::new();
+    let (_, c, _) = before_plain_ids(&m);
+    let own = space_room_of(&m);
+    m.close("r1");
+    m.close(&own);
+    run_setup(&m);
+    assert_eq!(links_to(&m, "anna").len(), 3);
+    let run = |m: &Mock| finish_setup(m.as_("system"), &json!({})).unwrap();
+    assert_eq!(run(&m)["done"], json!(0));
+    assert_eq!(links_to(&m, "anna").len(), 3);
+    m.closed.borrow_mut().clear();
+    run(&m);
+    assert_eq!(links_to(&m, "anna"), Vec::<String>::new());
+    assert_eq!(m.a(&c, CONNECTION, "ownerId"), json!("anna"));
+    assert_eq!(
+        eid(&finish_setup(m.as_("anna"), &json!({})).unwrap_err()),
+        eid(&check_tasks(m.as_("anna"), &json!({})).unwrap_err())
+    );
+}
+
+/// The room the space of a person lies in.
+fn space_room_of(m: &Mock) -> String {
+    let objs = m.objs.borrow();
+    let space = objs.values().find(|o| o.parts.contains_key(SPACE));
+    let sign_in = objs.values().find(|o| o.parts.contains_key(SIGNIN));
+    assert_eq!(space.unwrap().room, sign_in.unwrap().room);
+    sign_in.unwrap().room.clone()
 }
 
 #[test]

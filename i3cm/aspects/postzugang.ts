@@ -8,7 +8,7 @@ export const connections = aspect("connections", {
   entry: { type: "postzugang:Connection", where: "generation >= 0" },
   nodes: {
     "postzugang:Connection": {
-      attributes: { address: "address", label: "label", status: "status", connectedAt: "connectedAt", lastError: "lastError", revokeHint: "revokeHint", importSince: "importSince", importState: "importState", importAt: "importAt", importError: "importError" },
+      attributes: { address: "address", label: "label", status: "status", connectedAt: "connectedAt", lastError: "lastError", revokeHint: "revokeHint", importSince: "importSince", importState: "importState", importAt: "importAt", importError: "importError", fetchPausedAt: "fetchPausedAt" },
       tabs: { signIns: { path: "signIns", columns: { status: "status", userCode: "userCode", expiresAt: "expiresAt", requestedAt: "requestedAt" } } },
       subNodes: { signIns: { path: "signIns" } },
     },

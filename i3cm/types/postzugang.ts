@@ -55,6 +55,8 @@ export class Connection {
   importAt?: DateTime;
   /** Error of fetching (`class/code`), separate from `lastError` of the sign-in. */
   importError?: string;
+  /** Somebody paused fetching for this connection (`pauseFetching`), since then; absent: the drone fetches. The token stays, so `resumeFetching` needs no new sign-in. */
+  fetchPausedAt?: DateTime;
 }
 
 /**
