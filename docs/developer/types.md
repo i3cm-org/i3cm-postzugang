@@ -54,6 +54,7 @@ that room decide who sees and operates it.
 | `importState` | `Enum<"aus" \| "läuft" \| "fertig" \| "fehler">` | no | State of fetching, see [Fetch state](#fetch-state). |
 | `importAt` | `DateTime` | no | When the drone last reported `importState`. |
 | `importError` | `string` | no | Error of fetching as compact JSON `{"class":"import","code":"…"}`, only while `importState` is `fehler`. Separate from `lastError`. |
+| `fetchPausedAt` | `DateTime` | no | Since when fetching is paused for this connection ([`pauseFetching`](operations.md#pausefetching-and-resumefetching)). Absent: the drone fetches. |
 
 `connect` fills `ownerId`, `address`, `status`, `statusBefore`, `statusAt`, `generation`,
 `importSince`, `importState` and, if given, `label`. The drone fills the rest through its
@@ -180,10 +181,10 @@ rooms, each with the sign-ins they may read (their own; administrators and the d
 
 | Node | Entry | Attributes | Tabs and sub-nodes |
 |---|---|---|---|
-| `postzugang:Connection` | `generation >= 0` (all connections) | `address`, `label`, `status`, `connectedAt`, `lastError`, `revokeHint`, `importSince`, `importState`, `importAt`, `importError` | tab `signIns` (path `signIns`; columns `status`, `userCode`, `expiresAt`, `requestedAt`); sub-node `signIns` |
+| `postzugang:Connection` | `generation >= 0` (all connections) | `address`, `label`, `status`, `connectedAt`, `lastError`, `revokeHint`, `importSince`, `importState`, `importAt`, `importError`, `fetchPausedAt` | tab `signIns` (path `signIns`; columns `status`, `userCode`, `expiresAt`, `requestedAt`); sub-node `signIns` |
 | `postzugang:SignIn` | — | `status`, `codeKind`, `userCode`, `expiresAt`, `result` | — |
 
-The UI templates (`ui/postzugang.html`) show buttons for `signIn`, `disconnect` and `remove` on a
+The UI templates (`ui/postzugang.html`) show buttons for `signIn`, `pauseFetching` or `resumeFetching`, `disconnect` and `remove` on a
 connection and `cancelSignIn` on an open sign-in. While a connection is in `anmeldung` or
 carries `ForgetToken` (which the page then says), or a sign-in is open, the node is shown again every 5 seconds, for at most 20
 minutes. The page `postzugang` holds the form for `connect`.
@@ -194,6 +195,7 @@ minutes. The page `postzugang` holds the form for `connect`.
 |---|---|---|---|
 | `signInsOpen` | `postzugang:SignIn` | `status in ('wartet', 'angefordert', 'code') and _frozen = false` | Sign-ins the drone has to work on. |
 | `tokensToForget` | `postzugang:ForgetToken` | `requestedAt.exists()` | The drone, as `@postzugang:tokensToForget` in a lock by filter: connections whose token it has to drop. The lock leaves out failed work and work waiting for its next attempt. |
+| `connectionsAtWork` | `postzugang:Connection` | `status = 'anmeldung' or (status = 'verbunden' and not(fetchPausedAt.exists()))` | Connections the drone works on: with a sign-in running, or connected with fetching on. For views and other modules; the drone does not use it. |
 
 ## Rooms
 
@@ -258,8 +260,8 @@ What the rights mean in the operations:
 
 - `create` of `connector` on a room is what `connect` asks the kernel (`may(room,
   "create@postzugang:Connection")`).
-- `write` of `connector` on a connection marks who may operate it (`signIn`, `disconnect`,
-  `remove`). Direct writes are still refused by the hook.
+- `write` of `connector` on a connection marks who may operate it (`signIn`, `pauseFetching`, `resumeFetching`,
+  `disconnect`, `remove`). Direct writes are still refused by the hook.
 - `read` on `base:Room` lets the form list the rooms; the kernel answers `may` on a room only for
   whoever can read it.
 - `write` of `admin` on `Config` marks the administrators for `setDrone`, `remove` and

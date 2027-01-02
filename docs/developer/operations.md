@@ -35,6 +35,8 @@ and answers a JSON object. Parameters that are not JSON count as none. Every ope
 | [`connect`](#connect) | Person with `create` on the room | Create a connection and start a sign-in. |
 | [`signIn`](#signin) | Person with `write` on the connection | Start a new sign-in. |
 | [`cancelSignIn`](#cancelsignin) | Person who started the sign-in | Cancel an open sign-in. |
+| [`pauseFetching`](#pausefetching-and-resumefetching) | Person with `write` on the connection, its creator, or an administrator | Stop fetching; the token stays. |
+| [`resumeFetching`](#pausefetching-and-resumefetching) | Person with `write` on the connection | Fetch again, without a new sign-in. |
 | [`disconnect`](#disconnect) | Person with `write` on the connection, or its creator | Have the drone drop the token. |
 | [`remove`](#remove) | Person with `write` on the connection, its creator, or an administrator | Drop the token, then delete the connection. |
 | [`forceRemove`](#forceremove) | Administrator | Delete a connection the drone has not confirmed for 7 days, or a frozen one. |
@@ -50,6 +52,7 @@ and answers a JSON object. Parameters that are not JSON count as none. Every ope
 | [`alive`](#alive) | The drone | Say that it is there and which connections it fetches without trouble. |
 | [`checkWrite`](#hook-checkwrite) | The kernel (hook) | Refuse direct writes. |
 | [`setup`](#lifecycle-setup) | The kernel (activate, upgrade) | Bring the stock up to date, create the settings. |
+| [`finishSetup`](#schedule-finishsetup) | The kernel (schedule) | Do what `setup` left out in closed rooms. |
 | [`expireSignIns`](#schedule-expiresignins) | The kernel (schedule) | End sign-ins that ran out. |
 | [`deleteEndedSignIns`](#schedule-deleteendedsignins) | The kernel (schedule) | Delete sign-ins that ended long ago. |
 | [`checkTasks`](#schedule-checktasks) | The kernel (schedule) | Keep the tasks of expired connections open and assigned. |
@@ -149,6 +152,27 @@ Caller: the person in `requestedById`. Anyone else gets `pz.not_found`.
   `statusBefore` (or `getrennt`).
 
 Answer: `{"signIn": "<id>", "status": "abgebrochen"}`.
+
+### `pauseFetching` and `resumeFetching`
+
+```json
+{"id": "<connection id>"}
+```
+
+`pauseFetching`: a person with `write` on the connection, the person whose account id is `ownerId`, or
+an administrator. It sets `fetchPausedAt = now`, `importState = aus` and `importError = null`. The
+status, the token, sign-ins and deposits stay as they are. `resumeFetching`: only a person with `write`
+on the connection. It clears `fetchPausedAt` and, when the connection is `verbunden`, sets
+`FetchCheck.okAt = now`, so that the watch over a standstill starts anew. Both work in every status,
+and a call that changes nothing is no error.
+
+While `fetchPausedAt` is set, `importState` and `alive` write nothing to the connection,
+[`checkFetching`](#schedule-checkfetching) does not count it, and the filter
+[`connectionsAtWork`](types.md#filters) leaves it out. A new sign-in does not end the pause.
+
+The drone has to be 0.8.0 or later: an older one does not know the pause and goes on fetching.
+
+Answer: `{"connection": "<id>", "fetching": false}`, or `true` from `resumeFetching`.
 
 ### `disconnect`
 
@@ -377,7 +401,8 @@ Answer: `{"connection": "<id>", "mailbox": "<id>"}`.
 `state` must be `läuft`, `fertig` or `fehler` (`pz.bad_params`).
 
 State change: `importState = state`, `importAt = now`, `importError` = the error value with
-`fehler`, otherwise `null`. The status of the connection does not change.
+`fehler`, otherwise `null`. The status of the connection does not change. While fetching is
+[paused](#pausefetching-and-resumefetching) nothing changes, and the answer names `aus`.
 
 Answer: `{"connection": "<id>", "importState": "<state>"}`.
 
@@ -392,7 +417,7 @@ The drone calls it about once an hour, also without connections. It names at mos
 
 State change: `contactAt = now` on the settings, unless that was less than 10 minutes ago; with
 `backAt = now` after a silence of at least three hours. `okAt = now` on every connection named that is
-`verbunden` and not frozen; others are left out without an error. Frozen settings are not written. See
+`verbunden`, not paused and not frozen; others are left out without an error. Frozen settings are not written. See
 [`FetchCheck` and `DroneCheck`](types.md#fetchcheck-and-dronecheck).
 
 Answer: `{"connections": [<ids noted>]}`.
@@ -441,9 +466,21 @@ and the kernel calls it again with this `state`. A section that runs twice does 
    Settings without `DroneCheck` get one, unless they are frozen: the drone has its time from now on.
 
 What lies in a closed room (protected against writing) stays as it is; a space there is counted as skipped.
-The next `setup` looks at it again.
+The schedule [`finishSetup`](#schedule-finishsetup) does it once the room is open.
 
 Answer: `{"config": "<id>", "created": <assignments>, "skipped": <spaces>}`.
+
+## Schedule `finishSetup`
+
+Runs every hour (`FREQ=HOURLY;INTERVAL=1`), only as the carrier (`pz.system_only`). It does for the
+objects of earlier versions what `setup` passed over because their room was closed: connections
+without `importSince`, in `trennen` or `entfernen`, or with the reference `owner`; spaces with `owner`;
+sign-ins with `requestedBy`. It finds them by these leftovers, so nothing is noted anywhere. The missing
+task of an expired connection comes from [`checkTasks`](#schedule-checktasks), the assignment at a
+person's own room from the next `connect` or `signIn`. Usually there is nothing to do.
+
+Answer: `{"done": <objects looked at>, "waiting": <those in a closed room>}`, with `"more": true` when
+the time ran out.
 
 ## Schedule `expireSignIns`
 
@@ -604,7 +641,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.not_found` | 404 | all that take an id; `forceRemove` for non-administrators |
 | `pz.person_required` | 403 | operations for people |
 | `pz.not_set_up` | 409 | all that read the settings or the module room |
-| `pz.not_allowed` | 403 | `connect`; `signIn`, `disconnect` and `remove` for who reads the connection but may not write it, also because its room is closed |
+| `pz.not_allowed` | 403 | `connect`; `signIn`, `pauseFetching`, `resumeFetching`, `disconnect` and `remove` for who reads the connection but may not write it, also because its room is closed |
 | `pz.bad_room` | 422 | `connect` |
 | `pz.too_many_signins` | 409 | `connect`, `signIn` |
 | `pz.no_drone` | 409 | `connect`, `signIn` |

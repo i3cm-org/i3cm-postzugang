@@ -30,7 +30,8 @@ holds the tokens and reports every change of state through operations of the mod
   `signInCode`, `signInDone`, `signInFailed`, `connectionState`, `forgotten`, `mailboxCreated` and
   `importState` (`POST /v1/modules/postzugang/ops/{op}`). A hook refuses every direct write to the
   objects of the module, for every identity except the module's carrier.
-- **People.** People call `connect`, `signIn`, `cancelSignIn`, `disconnect`, `remove`,
+- **People.** People call `connect`, `signIn`, `cancelSignIn`, `pauseFetching`,
+  `resumeFetching`, `disconnect`, `remove`,
   `forceRemove` and `setDrone`, through the UI or the API.
 
 ## Dependencies

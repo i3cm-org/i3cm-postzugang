@@ -155,12 +155,24 @@ The fetch state is on the connection (`importState`):
 
 | State (display) | Meaning |
 |---|---|
-| `aus` (Off) | Nothing fetched yet. |
+| `aus` (Off) | Nothing fetched yet, or the fetching is paused. |
 | `läuft` (Running) | A pass has not reached its end yet. |
 | `fertig` (Up to date) | Everything up to now is fetched. |
-| `fehler` (Error) | `mail` refused at least one message, or the fetching was paused. The code is under "Fetching error". The drone still keeps fetching new mails. It retries refused messages after 1 hour, after 4 hours and then daily. |
+| `fehler` (Error) | `mail` refused at least one message, or the drone had to stop fetching. The code is under "Fetching error". The drone still keeps fetching new mails. It retries refused messages after 1 hour, after 4 hours and then daily. |
 
 The view **Connections** shows it on the connection as "Fetching", together with "Fetching error".
+
+### Pausing the fetching
+
+You can stop the fetching of a mailbox for a while without disconnecting it. The sign-in stays, so you need no new code afterwards.
+
+1. Choose **Pause fetching** on the connection. Anyone who may operate the connection, who created it, or who administers the tenant may do that.
+2. Within seconds the drone fetches no more mails. The connection stays "Connected" and shows since when it is paused. Drafts are still deposited.
+3. Choose **Resume fetching** when mails should come in again. Anyone who may operate the connection may do that. After a minute or two the drone goes on where it stopped and fetches what arrived meanwhile.
+
+Example: the room "Accounting 2026" is to be closed. Somebody pauses the fetching of the mailbox there, and the room is closed. When it is opened again, they choose **Resume fetching**, and the mails of that time come in.
+
+A new sign-in does not end the pause. If a pause lasts for months, Microsoft can let the sign-in expire; then you sign in again.
 
 ## Depositing drafts
 

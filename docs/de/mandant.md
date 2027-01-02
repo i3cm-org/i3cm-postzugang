@@ -62,6 +62,12 @@ Ab Kern 0.13 hat die Konfiguration des Drohnenkontos (`base:DroneConfig`) den Sc
 
 Eine Pause sperrt die Drohne nicht aus: Das Konto behält seine Rechte und sein Token. Um die Drohne auszusperren, deaktivieren Sie ihr Konto.
 
+### Update auf die Fassung 0.14.0 und Umstieg der Drohne auf 0.8.0
+
+Aktualisieren Sie zuerst die Drohne, dann das Modul. Neu ist **Holen pausieren** an einer Verbindung: Die Drohne holt aus diesem Postfach keine Mails mehr, die Anmeldung bleibt bestehen. Eine ältere Drohne kennt die Pause nicht und würde weiter holen, obwohl die Verbindung als pausiert angezeigt wird. Vorhandene Verbindungen laufen weiter wie bisher, niemand muss etwas tun.
+
+Was ein Update ausgelassen hat, weil ein Raum abgeschlossen war, holt das Modul jetzt von selbst nach, innerhalb einer Stunde nach dem Öffnen.
+
 ### Umstieg der Drohne auf Fassung 0.7.3
 
 Bis 0.7.2 konnte eine Ablage, deren Meldung abgelehnt wurde, alle anderen Ablagen des Mandanten aufhalten, etwa weil der Raum des Postfachs in diesem Moment abgeschlossen wurde. Jetzt ruht sie, und die anderen gehen weiter. Modul und Wegmodul bleiben, wie sie sind.
@@ -213,6 +219,8 @@ Grundsätze:
 | `connect {room, address, importSince, label?}` | Wer im Raum Verbindungen anlegen darf | Legt die Verbindung im Raum an und startet eine Anmeldung. Höchstens 5 Anmeldungen je Person und Stunde. |
 | `signIn {id}` | Wer die Verbindung schreiben darf | Startet eine neue Anmeldung für eine vorhandene Verbindung. |
 | `cancelSignIn {id}` | Die Person, die die Anmeldung gestartet hat | Bricht die Anmeldung ab. |
+| `pauseFetching {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat, oder die Verwaltung | Die Drohne holt aus diesem Postfach keine Mails mehr. Anmeldung und Ablagen bleiben. |
+| `resumeFetching {id}` | Wer die Verbindung schreiben darf | Die Drohne macht dort weiter, wo sie aufgehört hat, ohne neue Anmeldung. |
 | `disconnect {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat | Die Verbindung wird sofort `getrennt`. Die Drohne löscht das Token. |
 | `remove {id}` | Wer die Verbindung schreiben darf oder sie angelegt hat, oder die Verwaltung | Die Drohne löscht das Token. Danach löscht das Modul die Verbindung. Die Verwaltung darf das in jedem Zustand. |
 | `forceRemove {id}` | Nur die Verwaltung | Löscht eine Verbindung, deren Token die Drohne seit mindestens 7 Tagen nicht gelöscht hat, für den Fall, dass die Drohne nicht mehr antwortet; oder eine eingefrorene Verbindung, sofort. |
@@ -224,7 +232,7 @@ Die Drohne meldet über eigene Operationen: `signInStart`, `signInCode`, `signIn
 
 **Kann die Drohne ein Token nicht löschen,** versucht sie es etwa 14 Stunden lang. Danach steht die Verbindung in der Fehlerliste unter „forget“, mit dem Schritt, der scheiterte. Lassen Sie die Drohne vom Betrieb reparieren und wählen Sie dann „Erneut versuchen“. „Verwerfen“ wird abgelehnt (`pz.token_not_dropped`), denn das Token bliebe unbemerkt in der Drohne. Das Profil `postzugang:admin` sieht die Liste und darf erneut versuchen. Unabhängig davon erhält die Person, die das Postfach verbunden hat, nach 24 Stunden die Aufgabe, den Zugriff bei Microsoft zu widerrufen.
 
-**Steht das Holen** sechs Stunden still, steht es in der Fehlerliste unter „fetch“. Ein Eintrag an den Einstellungen des Moduls heißt, dass die Drohne insgesamt schweigt: Lassen Sie den Betrieb nachsehen. Ein Eintrag an einer Verbindung heißt, dass nur dieses Postfach nicht geholt wird; das Log nennt den Fehler. Wählen Sie nach der Reparatur „Erneut versuchen“; von selbst verschwindet der Eintrag nicht. Steht das Holen immer noch, ist er binnen einer halben Stunde wieder da. „Verwerfen“ wird abgelehnt (`pz.still_watched`). Ein Postfach, das niemand mehr braucht, trennen Sie; dann räumt „Erneut versuchen“ den Eintrag ab. Eine pausierte Drohne wird nicht gemeldet, solange sie läuft; eine abgeschaltete schon.
+**Steht das Holen** sechs Stunden still, steht es in der Fehlerliste unter „fetch“. Ein Eintrag an den Einstellungen des Moduls heißt, dass die Drohne insgesamt schweigt: Lassen Sie den Betrieb nachsehen. Ein Eintrag an einer Verbindung heißt, dass nur dieses Postfach nicht geholt wird; das Log nennt den Fehler. Wählen Sie nach der Reparatur „Erneut versuchen“; von selbst verschwindet der Eintrag nicht. Steht das Holen immer noch, ist er binnen einer halben Stunde wieder da. „Verwerfen“ wird abgelehnt (`pz.still_watched`). Ein Postfach, das niemand mehr braucht, trennen Sie; dann räumt „Erneut versuchen“ den Eintrag ab. Eine pausierte Drohne wird nicht gemeldet, solange sie läuft; eine abgeschaltete schon. Eine Verbindung, deren Holen pausiert ist, wird nicht gemeldet.
 
 Nach `forceRemove` kann das Token noch in der Ablage der Drohne liegen. Die Drohne entfernt den Eintrag beim Abgleich, frühestens 24 Stunden nachdem sie das Fehlen zum ersten Mal bemerkt hat. Lassen Sie in diesem Fall bei Microsoft widerrufen. Dasselbe gilt nach jedem `remove`: Die Verbindung ist danach gelöscht, und i3cm erinnert nicht mehr an den Widerruf.
 
@@ -263,6 +271,7 @@ Eine Kontoprüfung gibt es nicht mehr. **Beim Ausscheiden einer Person geschieht
 
 Ab Kern 0.13.0-beta.6 lässt sich ein Raum abschließen: Niemand schreibt mehr darin, auch das Modul nicht. Für eine Verbindung in einem abgeschlossenen Raum heißt das:
 
+- **Pausieren Sie vorher das Holen** an den Verbindungen im Raum (`pauseFetching`) und setzen Sie es nach dem Öffnen fort (`resumeFetching`). Dann versucht die Drohne dort nichts, es entsteht kein Eintrag in der Fehlerliste, und nach dem Fortsetzen holt sie nach ein bis zwei Minuten weiter. Die folgenden Punkte zum Holen gelten für Verbindungen, die nicht pausiert sind.
 - **Nichts Neues.** Dort wird kein Postfach verbunden, niemand meldet sich neu an, und die Drohne holt keine Mails. Es geht keine Mail verloren: Nach dem Öffnen macht die Drohne dort weiter, wo sie aufgehört hat, spätestens nach 60 Minuten.
 - **Eine Ablage,** die schon eingereiht ist, wartet, bis der Raum offen ist. Wurde der Entwurf kurz vorher geschrieben, liegt er einmal im Postfach, und `mail` erfährt es spätestens 60 Minuten nach dem Öffnen.
 - **Eine offene Anmeldung** bleibt, wie sie ist, und endet nach dem Öffnen.
