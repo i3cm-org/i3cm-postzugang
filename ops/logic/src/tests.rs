@@ -180,6 +180,13 @@ impl Mock {
             }
         }
         let mut v = json!({ "id": id, "room": o.room, "rooms": [o.room], "parts": parts, "references": refs, "_version": o.version, "frozen": o.frozen });
+        if self.closed.borrow().iter().any(|r| *r == o.room || r == id) {
+            v["protectedBy"] = json!(if self.closed.borrow().contains(&o.room) {
+                &o.room
+            } else {
+                id
+            });
+        }
         if let Some(t) = &o.tray {
             v["room"] = json!(t);
             v["rooms"] = json!([t, o.room]);
@@ -213,7 +220,9 @@ impl Host for Mock {
                 let room = self.objs.borrow().get(id).map(|o| o.room.clone());
                 Ok(c.iter().any(|(w, r)| *w == me && Some(r) == room.as_ref()))
             }
-            "create@postzugang:Connection" => Ok(c.iter().any(|(w, r)| *w == me && r == id)),
+            "read@base:Room" | "create@postzugang:Connection" => {
+                Ok(c.iter().any(|(w, r)| *w == me && r == id))
+            }
             "write@postzugang:Connection" => {
                 let room = self
                     .objs
@@ -2662,15 +2671,21 @@ fn who_reads_a_connection_in_a_closed_room_is_not_told_it_is_missing() {
     let (c, _) = connected(&m);
     m.close("r1");
     let e = sign_in(m.as_("anna"), &json!({ "id": c })).unwrap_err();
-    assert_eq!(eid(&e), "pz.not_allowed");
+    assert_eq!(eid(&e), "room.protected");
     m.person("eve", "eve@firma.de");
     let e = sign_in(m.as_("eve"), &json!({ "id": c })).unwrap_err();
     assert_eq!(eid(&e), "pz.not_found");
     let mut p = cp("zwei@firma.de");
     p["room"] = json!("r1");
     let e = connect(m.as_("anna"), &p).unwrap_err();
+    assert_eq!(eid(&e), "room.protected");
+    // nobody learns from it that a room is closed which they do not see
+    let e = connect(m.as_("eve"), &p).unwrap_err();
     assert_eq!(eid(&e), "pz.not_allowed");
-    assert!(e.contains("closed"));
+    // open again, but without the right in it
+    m.closed.borrow_mut().clear();
+    let e = connect(m.as_("eve"), &p).unwrap_err();
+    assert_eq!(eid(&e), "pz.not_allowed");
 }
 
 #[test]
@@ -2727,7 +2742,7 @@ fn who_reads_a_connection_but_may_not_end_it_is_told_so() {
     m.close("r1");
     for end in [disconnect, remove] {
         let e = end(m.as_("ben"), &json!({ "id": c })).unwrap_err();
-        assert_eq!(eid(&e), "pz.not_allowed");
+        assert_eq!(eid(&e), "room.protected");
         // whoever connected it gets as far as the room
         let e = end(m.as_("anna"), &json!({ "id": c })).unwrap_err();
         assert_eq!(eid(&e), "room.protected");

@@ -275,7 +275,7 @@ Ab Kern 0.13.0-beta.6 lässt sich ein Raum abschließen: Niemand schreibt mehr d
 - **Nichts Neues.** Dort wird kein Postfach verbunden, niemand meldet sich neu an, und die Drohne holt keine Mails. Es geht keine Mail verloren: Nach dem Öffnen macht die Drohne dort weiter, wo sie aufgehört hat, spätestens nach 60 Minuten.
 - **Eine Ablage,** die schon eingereiht ist, wartet, bis der Raum offen ist. Wurde der Entwurf kurz vorher geschrieben, liegt er einmal im Postfach, und `mail` erfährt es spätestens 60 Minuten nach dem Öffnen.
 - **Eine offene Anmeldung** bleibt, wie sie ist, und endet nach dem Öffnen.
-- **`disconnect` und `remove` werden abgelehnt** mit `room.protected` oder `pz.not_allowed`, und die Drohne behält das Token. Trennen Sie Postfächer, die niemand mehr braucht, bevor Sie den Raum abschließen. Soll der Zugriff enden, ohne den Raum zu öffnen, entziehen Sie ihn bei Microsoft.
+- **`disconnect` und `remove` werden abgelehnt** mit `room.protected`, und die Drohne behält das Token. Trennen Sie Postfächer, die niemand mehr braucht, bevor Sie den Raum abschließen. Soll der Zugriff enden, ohne den Raum zu öffnen, entziehen Sie ihn bei Microsoft.
 - **Ausnahme nur mit Kern 0.13.0-beta.6: eine Verbindung mit offener Aufgabe.** Sie liegt auch im Aufgabenfach der Person, die sich neu anmelden soll. Dieses Fach ist nicht abgeschlossen, deshalb kann das Modul die Verbindung weiter schreiben, und die Person, die das Postfach verbunden hat, kann es trennen und entfernen. Verlassen Sie sich nicht darauf: Ab Kern 0.13.0-beta.7 ist eine solche Verbindung abgeschlossen wie jede andere.
 - **Nach dem Öffnen** kann in der Fehlerliste einmal stehen, dass sechs Stunden lang keine Mail geholt wurde, wenn der Raum länger abgeschlossen war. Wählen Sie „Erneut versuchen“; läuft das Holen wieder, bleibt der Eintrag weg.
 - **Schließen Sie den Raum `postzugang` des Moduls nicht ab,** auch keinen darüber. Sonst kann sich niemand anmelden, offene Anmeldungen laufen nicht ab, und eine ausgefallene Drohne wird nicht gemeldet.
@@ -289,7 +289,7 @@ Ab Kern 0.13.0-beta.6 lässt sich ein Raum abschließen: Niemand schreibt mehr d
 | `pz.no_drone` | Keine Drohne benannt. | `setDrone` aufrufen. |
 | `pz.not_the_drone` | Ein anderes Konto als das benannte Drohnenkonto meldet. | `setDrone` und das Token der Drohne prüfen. |
 | `pz.not_set_up` | Die Einstellungen oder der Raum des Moduls fehlen. | Modul deaktivieren und wieder aktivieren, oder den Betreiber fragen. |
-| `pz.not_allowed` | `connect`, `signIn`, `disconnect` oder `remove` ohne das Recht, im Raum Verbindungen anzulegen oder zu ändern, oder der Raum ist abgeschlossen. | `connector` zuordnen oder den Raum öffnen. |
+| `pz.not_allowed` | `connect`, `signIn`, `disconnect` oder `remove` ohne das Recht, im Raum Verbindungen anzulegen oder zu ändern. | `connector` zuordnen. |
 | `room.protected` | Der Raum der Verbindung ist abgeschlossen (gegen Schreiben geschützt). | Den Raum öffnen, dann noch einmal versuchen. |
 | `pz.mailbox_connected` | Die Adresse ist im Mandanten schon verbunden. | Rechte am Raum der vorhandenen Verbindung vergeben, oder diese entfernen. |
 | `pz.token_not_dropped` | „Verwerfen“ in der Fehlerliste, obwohl das Token noch nicht gelöscht ist. | Drohne reparieren und erneut versuchen. Nach 7 Tagen geht `forceRemove`. |

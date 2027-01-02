@@ -253,8 +253,8 @@ Nach dem Ende einer Anmeldung löscht i3cm den Code aus dem Objekt.
 | `pz.person_required` | Ihr Konto ist deaktiviert oder kein Personenkonto. | Verwaltung fragen. |
 | `pz.bad_params` | Eine Angabe fehlt oder ist falsch: `room`, `importSince` (fehlt, unlesbar oder in der Zukunft) oder `id`. | Aufruf prüfen. |
 | `pz.bad_address` | Die Adresse folgt nicht dem unterstützten Muster. | Adresse prüfen. Sonst die Verwaltung fragen. |
-| `pz.not_allowed` | Sie dürfen in diesem Raum keine Verbindungen anlegen oder diese nicht ändern, oder der Raum ist abgeschlossen. | Die Verwaltung um das Recht bitten oder darum, den Raum zu öffnen. |
-| `room.protected` | Der Raum der Verbindung ist abgeschlossen (gegen Schreiben geschützt). | Nach dem Öffnen noch einmal versuchen. |
+| `pz.not_allowed` | Sie dürfen in diesem Raum keine Verbindungen anlegen oder diese nicht ändern. | Die Verwaltung um das Recht bitten. |
+| `room.protected` | Der Raum ist abgeschlossen (gegen Schreiben geschützt). | Die Verwaltung bitten, ihn zu öffnen, dann noch einmal versuchen. |
 | `pz.mailbox_connected` | Das Postfach ist im Mandanten schon verbunden. | Fragen, wer es verbunden hat, und um Rechte an dessen Raum bitten. |
 | `pz.not_found` | Das Objekt gibt es nicht, oder Sie dürfen es nicht bedienen. Beide Fälle haben absichtlich dieselbe Antwort. | ID und Rechte prüfen. |
 | `pz.no_drone` | Für den Mandanten ist keine Drohne benannt. | Verwaltung fragen. |

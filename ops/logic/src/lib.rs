@@ -142,6 +142,20 @@ fn writable(host: &dyn Host, id: &str, t: &str) -> Result<bool, String> {
     host.may_as_system(id, &format!("write@{t}"))
 }
 
+/// The kernel's own error for a closed room, when it says that `id` lies in one (or is one): the
+/// person needs no right then, somebody has to open the room.
+fn closed(host: &dyn Host, id: &str, params: Value) -> Result<Option<String>, String> {
+    let v = host.get_as_system(id)?;
+    Ok(v.get("protectedBy").is_some_and(Value::is_string).then(|| {
+        error_status(
+            "room.protected",
+            "the room is closed (protected against writing)",
+            params,
+            403,
+        )
+    }))
+}
+
 /// The drone holds the lock on the connection only for a moment, or reported something between our
 /// look and our order.
 fn or_busy(e: String, id: &str) -> String {
@@ -861,10 +875,20 @@ pub fn connect(host: &dyn Host, params: &Value) -> Result<Value, String> {
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty());
     if !host.may(room, "create@postzugang:Connection")? {
+        // only to whoever sees the room; to others it is one they may not use
+        if host.may(room, &format!("read@{ROOM}"))?
+            && let Some(e) = closed(
+                host,
+                room,
+                json!({ "room": room, "hint": "ask an administrator to open the room" }),
+            )?
+        {
+            return Err(e);
+        }
         return Err(error_status(
             "pz.not_allowed",
             "you may not create connections in this room",
-            json!({ "room": room, "hint": "ask an administrator for the right to connect mailboxes in this room, or whether the room is closed (protected against writing)" }),
+            json!({ "room": room, "hint": "ask an administrator for the right to connect mailboxes in this room" }),
             403,
         ));
     }
@@ -1011,10 +1035,14 @@ fn refused(host: &dyn Host, id: &str) -> Result<String, String> {
     if !host.may(id, "read@postzugang:Connection")? {
         return Ok(not_found(id));
     }
+    let hint = json!({ "connection": id, "hint": "ask an administrator to open the room" });
+    if let Some(e) = closed(host, id, hint)? {
+        return Ok(e);
+    }
     Ok(error_status(
         "pz.not_allowed",
         "you may not change this connection",
-        json!({ "connection": id, "hint": "ask an administrator for the right to connect mailboxes in its room, or whether the room is closed (protected against writing)" }),
+        json!({ "connection": id, "hint": "ask an administrator for the right to connect mailboxes in its room" }),
         403,
     ))
 }

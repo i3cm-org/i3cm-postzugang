@@ -91,7 +91,8 @@ Checks, in this order:
 2. `room` given, else `pz.bad_params`.
 3. Address valid, else `pz.bad_address` (422).
 4. `importSince` readable and not in the future, else `pz.bad_params`.
-5. Right on the room, else `pz.not_allowed` (403), params `{room}`; then the room is neither one that a
+5. Right on the room, else `pz.not_allowed` (403), or `room.protected` (403) when the caller reads the
+   room and it is closed, params `{room}`; then the room is neither one that a
    module declares (`base:Registered`) nor the own room of another person, else `pz.bad_room` (422).
 6. Fewer than 5 sign-ins requested by the caller in the last hour, else `pz.too_many_signins`
    (409), params `{limit: 5}`.
@@ -121,7 +122,7 @@ Answer: `{"connection": "<id>", "signIn": "<id>"}`.
 ```
 
 Caller: a person with `may(id, "write@postzugang:Connection")`. Who only reads the connection gets
-`pz.not_allowed` (403), anyone else `pz.not_found`.
+`pz.not_allowed` (403), or `room.protected` (403) when its room is closed; anyone else gets `pz.not_found`.
 
 | Status of the connection | Result |
 |---|---|
@@ -645,7 +646,7 @@ their connection, or by [`deleteEndedSignIns`](#schedule-deleteendedsignins) 30 
 | `pz.not_found` | 404 | all that take an id; `forceRemove` for non-administrators |
 | `pz.person_required` | 403 | operations for people |
 | `pz.not_set_up` | 409 | all that read the settings or the module room |
-| `pz.not_allowed` | 403 | `connect`; `signIn`, `pauseFetching`, `resumeFetching`, `disconnect` and `remove` for who reads the connection but may not write it, also because its room is closed |
+| `pz.not_allowed` | 403 | `connect`; `signIn`, `pauseFetching`, `resumeFetching`, `disconnect` and `remove` for who reads the connection but may not write it. When its room is closed, the kernel's code `room.protected` (403) instead |
 | `pz.bad_room` | 422 | `connect` |
 | `pz.too_many_signins` | 409 | `connect`, `signIn` |
 | `pz.no_drone` | 409 | `connect`, `signIn` |
