@@ -69,7 +69,7 @@ product/
     i18n/en.ftl, de.ftl
     ui/postzugang.html, postzugang.ts
   ops/
-    wit/module.wit      the kernel's WIT world i3cm:module@0.13.0, unchanged from i3cm-base v0.13.0-beta.5.2;
+    wit/module.wit      the kernel's WIT world i3cm:module@0.13.0, unchanged from i3cm-base v0.13.0-beta.7;
                         SHA256SUMS holds the checksum that release publishes, and the CI compares it
     logic/              crate postzugang-logic: the operations against a small Host trait, with tests
     component/          crate postzugang-ops: the WebAssembly component, Host on the kernel's connection
